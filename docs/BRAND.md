@@ -17,8 +17,8 @@ Keep a product answer, permission to run a command and approval to merge distinc
 
 ## Mark and artwork
 
-The [open D](../mods/director/brand/Director.svg) frames a forward arrow. Use it at least 16 px wide
-with a quarter of its width clear on every side. Tint the [mono mark](../mods/director/brand/Director-mono.svg)
+The [clapperboard mark](../mods/director/brand/Director.svg) pairs a tilted striped slate with a
+play cutout. Use it at least 16 px wide with a quarter of its width clear on every side. Tint the [mono mark](../mods/director/brand/Director-mono.svg)
 for solid backgrounds. Use the [graphite icon](../assets/brand/Director-icon.svg) for New tab and the
 [wordmark](../assets/brand/Director-wordmark.svg) on dark backgrounds at 136 px or wider.
 
@@ -47,7 +47,7 @@ for fallbacks, spacing and interaction details.
 ## Product screenshots
 
 Capture the [Director demo](../README.md#ui-sandbox) with the stand-in lead and devs. Keep the
-product bar and the open D visible in Overview and Board. Use the actual Pi-Bolt icons on dev
+product bar and the Director mark visible in Overview and Board. Use the actual Pi-Bolt icons on dev
 cards. Herdr controls the terminal, tab and palette artwork, so these may differ from the
 launcher icon. Preserve the native appearance in screenshots.
 

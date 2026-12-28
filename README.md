@@ -1,4 +1,4 @@
-![Director — an open coral D with a forward arrow and parallel lines on graphite](assets/brand/Director-banner.png)
+![Director — a coral clapperboard with a play triangle and parallel lines on graphite](assets/brand/Director-banner.png)
 
 # You direct. Your AI team delivers.
 
