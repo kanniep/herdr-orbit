@@ -9,11 +9,11 @@ bar on top shows the project, notices and controls.
 ## Director design system
 
 **You direct. Your AI team delivers.** Keep the lead terminal available from the first prompt.
-Use the clapperboard mark at 16 px or larger with a quarter of its width clear on each side.
-Use `directorMark(t)` for the in-app mark. It draws the original coral SVG by default and the mono
-mask with the current action color for custom accents. Keep the graphite icon in New tab.
+Use the cue-frame mark (four viewfinder corners around a spark) at 16 px or larger with a quarter of its width clear on each side.
+Use `directorMark(t)` for the in-app mark. It tints the mono mask with the theme mark color by
+default, or draws the full-color SVG when tint is disabled. Keep the dark icon in New tab.
 Use the wordmark on dark backgrounds at 136 px or wider. The banner, icon, wordmark and presentation-only motion SVG live in
-`assets/brand/`. Reserve the line pattern for the banner and decision card. Keep reading surfaces plain.
+`assets/brand/`. Reserve the dot grid and diagonal blocks for the banner and presentations. Keep reading surfaces plain.
 
 ### Choosing colors
 

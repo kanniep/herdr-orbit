@@ -17,14 +17,18 @@ Keep a product answer, permission to run a command and approval to merge distinc
 
 ## Mark and artwork
 
-The [clapperboard mark](../mods/director/brand/Director.svg) pairs a tilted striped slate with a
-play cutout. Use it at least 16 px wide with a quarter of its width clear on every side. Tint the [mono mark](../mods/director/brand/Director-mono.svg)
-for solid backgrounds. Use the [graphite icon](../assets/brand/Director-icon.svg) for New tab and the
+The [cue-frame mark](../mods/director/brand/Director.svg) frames a four-point spark with four
+rounded viewfinder corners. Use it at least 16 px wide with a quarter of its width clear on every
+side. Tint the [mono mark](../mods/director/brand/Director-mono.svg) for solid backgrounds. Use the
+[dark icon](../assets/brand/Director-icon.svg) for New tab and the
 [wordmark](../assets/brand/Director-wordmark.svg) on dark backgrounds at 136 px or wider.
 
-Use the [1280 × 420 banner](../assets/brand/Director-banner-v2.png) for the repository and announcements.
-Save [motion](../assets/brand/Director-motion.svg) for presentations. Reserve the line pattern for the
-banner, presentations and decision cards. Keep reading surfaces plain.
+Use the [1280 × 420 banner](../assets/brand/Director-banner-v3.png) for the repository and announcements.
+Save [motion](../assets/brand/Director-motion.svg) for presentations. Reserve the dot grid and
+diagonal blocks for the banner, presentations and announcements. Keep reading surfaces plain.
+
+Artwork uses deep ink `#0B0E1A`, violet `#8E7CFF` and mint `#B8F26D`. The interface palette below
+remains the product theme.
 
 ## Palette
 

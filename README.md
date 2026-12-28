@@ -1,4 +1,4 @@
-![Director — a coral clapperboard with a play triangle and parallel lines on graphite](assets/brand/Director-banner-v2.png)
+![Director — violet viewfinder corners framing a mint spark on deep ink](assets/brand/Director-banner-v3.png)
 
 # You direct. Your AI team delivers.
 
