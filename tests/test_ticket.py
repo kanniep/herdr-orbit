@@ -1360,7 +1360,7 @@ globalThis.H = {
 const { saveTicket, devTerminal } = await import(`${mod}/tickets.js`);
 const { default: Director } = await import(`${mod}/main.js`);
 const view = Object.create(Director.prototype);
-Object.assign(view, { ready: true, inTab: () => null, leadOf: () => ({ terminal: "t1", program: { key: "claude" } }),
+Object.assign(view, { ready: true, inTab: () => null, leadOf: () => ({ terminal: "t1", program: { key: "pi-bolt" } }),
   folder: () => process.env.ROOT, onScreen: () => true });
 const tasks = [];
 const cx = { spawn: (fn) => tasks.push(fn(cx)) };

@@ -7,10 +7,10 @@ import { paneHeader } from "../mods/director/director.js";
 
 const source = readFileSync(new URL("../mods/director/main.js", import.meta.url), "utf8")
   .replace(/^import .*$/gm, "").replace("export default class", "class");
-const engine = { key: "claude", shell: false }, shell = { key: "shell", shell: true };
+const engine = { key: "pi-bolt", shell: false }, shell = { key: "shell", shell: true };
 const space = { space: "s", folder: "/project" };
 const data = "/app/data/director", script = "/tmp/director.0000000000/lead";
-const session = { engine: "claude", account: { dir: "/home/test/.claude" }, session_id: "last-session" };
+const session = { engine: "pi-bolt", session_id: "last-session" };
 
 // The mod types text as no terminal: env -u HC_TERMINAL_ID -u HC_SCOPE hc <args>, never with Herdr's inherited id.
 const anonHc = (args, hc) => {
@@ -20,7 +20,8 @@ const anonHc = (args, hc) => {
 
 function host() {
   const timers = [], tasks = [], calls = [], keys = [], execs = [], storage = {}, shared = {};
-  const files = { "/app/mods/director/lead/LEAD.md": "playbook", "/app/mods/director/activity.py": "monitor" };
+  const files = { "/app/mods/director/lead/LEAD.md": "playbook",
+    "/app/mods/director/lead/lead-prompt.md": "Start {{PROJECT}} {{LEAD_MD}}", "/app/mods/director/activity.py": "monitor" };
   const h = {
     now: 10000, calls, keys, execs, storage, timers, files, writes: [],
     spaces: [{ id: "s", active: true, folder: space.folder, tabs: [{ id: "tab", active: true }] }],
@@ -102,7 +103,7 @@ function host() {
       if (cmd === "env" && args[4] === "hc") return anonHc(args, (a) => { keys.push(a); return { code: 0 }; });
       execs.push([cmd, ...args]);
       if (cmd === "env") return { code: 0, stdout: "/project/.git\n" };
-      if (cmd === "python3" && args[0] === "-I") return { code: 0, stdout: JSON.stringify([[args[4]], args[5], []]) };
+      if (cmd === "python3" && args[0] === "-I") return { code: 0, stdout: JSON.stringify([["pi-bolt"], "", "bash"]) };
       if (cmd === "python3" && args[0].endsWith("/director-status") && args[1] === "t-lead")
         return { code: 0, stdout: JSON.stringify({ "t-lead": h.status }) };
       if (cmd === "test" && args[1] === "-ef") return { code: (h.alias || args[0]) === args[2] ? 0 : 1 };
@@ -164,7 +165,7 @@ async function recover(h, beforeShutdown) {
   assert.equal(splits(h).length, 0);
   assert.deepEqual(sends(h).filter(a => a[1] === lead.term.address).map(a => a[1]), ["t-lead"]);
   assert.doesNotMatch(JSON.stringify(sends(h)), /last-session|first-session/);
-  assert.match(h.files[script], /You are the Director tech lead of \/project/);
+  assert.match(h.files[script], /Start \/project/);
   return { lead, feed };
 }
 
@@ -189,32 +190,24 @@ test("after a reboot with empty storage the labelled login shells recover in pla
 });
 
 test("a reboot resumes the latest verified lead session with a fresh fallback in the same pane", async () => {
-  for (const key of ["claude", "codex"]) {
-    const h = host();
-    await recover(h, async (view, lead) => {
-      lead.pane.program = { key, shell: false };
-      h.files[data + "/state.json"] = JSON.stringify({ projects: { "/project": { lead: { engine: key } } } });
-      h.alias = "/resolved/" + key; // the default account directory is a symlink
-      for (const id of ["first-session", "last-session", "last-session", null]) {
-        h.status = { engine: key, account: { dir: h.alias, label: "private" }, session_id: id };
-        view.poll(h.cx);
-        await h.drain();
-      }
-      assert.equal(h.writes.length, 2);
-      assert.doesNotMatch(h.files[h.writes[0]], /private/);
-      h.status = null;
-    });
-    assert.deepEqual(h.execs.filter(([cmd, , op]) => cmd === "test" && op === "-ef"),
-      [["test", "/home/test/." + key, "-ef", h.alias]]);
-    assert.match(h.files[script], key === "claude"
-      ? /'claude'.*'--append-system-prompt'.*'--resume' 'last-session' \|\| .*'claude'.*'--append-system-prompt'/s
-      : /'codex'.*'resume' 'last-session' \|\| .*'codex'.*'You are the Director tech lead/);
-    assert.doesNotMatch(h.files[script], /first-session/);
-  }
+  const h = host();
+  await recover(h, async (view, lead) => {
+    lead.pane.program = { key: "pi-bolt", shell: false };
+    h.files[data + "/state.json"] = JSON.stringify({ projects: { "/project": { lead: { engine: "pi-bolt" } } } });
+    for (const id of ["first-session", "last-session", "last-session", null]) {
+      h.status = { engine: "pi-bolt", session_id: id };
+      view.poll(h.cx);
+      await h.drain();
+    }
+    assert.equal(h.writes.length, 2);
+    h.status = null;
+  });
+  assert.match(h.files[script], /'pi-bolt'.*'--session' 'last-session'.*\|\| \{ .*'pi-bolt'.*'--append-system-prompt'/s);
+  assert.doesNotMatch(h.files[script], /first-session/);
 });
 
-test("changed settings, a replacement terminal or unreadable session data start fresh in place", async () => {
-  for (const change of ["engine", "account", "marker", "created", "corrupt"]) {
+test("a replacement terminal or unreadable session data starts fresh in place", async () => {
+  for (const change of ["marker", "created", "corrupt"]) {
     const h = host();
     await recover(h, async (view, lead) => {
       h.status = session;
@@ -224,14 +217,8 @@ test("changed settings, a replacement terminal or unreadable session data start 
       if (change === "marker") lead.term.labels["director.marker"] = "director-lead-2";
       if (change === "created") lead.term.created_ms++;
       if (change === "corrupt") h.files[h.writes[0]] = "{";
-      if (change === "engine" || change === "account") {
-        const settings = change === "engine" ? { engine: "codex" } : { account: "/other" };
-        h.files[data + "/state.json"] = JSON.stringify({ projects: { "/project": { lead: settings } } });
-      }
     });
     assert.doesNotMatch(h.files[script], /resume|last-session/, change);
-    if (change === "account") assert.match(h.files[script], /CLAUDE_CONFIG_DIR=\/other/);
-    if (change === "engine") assert.match(h.files[script], /'codex'/);
   }
 });
 
@@ -421,16 +408,13 @@ test("Start lead accepts a restarted shell but still refuses a bash -c wrapper",
   assert.equal(await view.interactiveLeadShell(target), false);
 });
 
-test("only explicit Exit transfers a session to Start lead in a new tab in the same folder and account", async () => {
-  for (const change of ["none", "codex", "ordinary", "folder", "account", "engine"]) {
-    const h = host(), key = change === "codex" ? "codex" : "claude";
-    h.files[data + "/lead-sessions/s.json"] = JSON.stringify({ ...session, engine: key,
-      account: { dir: change === "account" ? "/old" : "/home/test/." + key },
+test("only explicit Exit transfers a session to Start lead in a new tab in the same folder", async () => {
+  for (const change of ["none", "ordinary", "folder"]) {
+    const h = host();
+    h.files[data + "/lead-sessions/s.json"] = JSON.stringify({ ...session,
       folder: change === "folder" ? "/elsewhere" : space.folder, reopen: change !== "ordinary",
       terminal: "old-lead", marker: "old-marker", created: 1 });
-    h.files[data + "/state.json"] = JSON.stringify({ projects: { "/project": { lead: {
-      engine: change === "engine" ? "codex" : key,
-    } } } });
+    h.files[data + "/state.json"] = JSON.stringify({ projects: { "/project": { lead: { engine: "pi-bolt" } } } });
     const view = h.init(space);
     await h.drain();
     h.tick(150);
@@ -446,9 +430,7 @@ test("only explicit Exit transfers a session to Start lead in a new tab in the s
     view.building = null;
     view.startLead(h.cx);
     await h.drain();
-    if (change === "none") assert.match(h.files[script], /'--resume' 'last-session'/);
-    else if (change === "codex") assert.match(h.files[script], /'resume' 'last-session'/);
-    else assert.doesNotMatch(h.files[script], /last-session/);
+    assert.match(h.files[script], /'--session' 'last-session'/);
   }
 });
 

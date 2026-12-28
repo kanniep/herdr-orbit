@@ -111,9 +111,8 @@ test("dev marks and accents follow the engine in both appearances", () => {
   for (const mode of ["dark", "light"]) {
     const t = palette(mode), c = mode === "dark" ? dark : light;
     for (const [engine, symbol, color] of [
-      ["claude", "asterisk", c.action], ["codex", "slashes", c.doing],
-      ["agy", "sparkle", c.attention], ["antigravity", "sparkle", c.attention],
-      ["gemini", "grid", c.review], ["__proto__", "grid", c.review], [undefined, "grid", c.review],
+      ["pi-bolt", "sparkle", c.action],
+      ["claude", "grid", c.review], ["__proto__", "grid", c.review], [undefined, "grid", c.review],
     ]) {
       const identity = agentIdentity(t, engine);
       assert.equal(identity.symbol, symbol);

@@ -45,14 +45,14 @@ def clone(tmp_path):
     def install(*flags, check=True, cwd=repo, **extra):
         # The next Git command won't inherit any of these overrides.
         return run("./install.sh", *flags, cwd=cwd, check=check, HERDR_APP_HOME=str(app), DIRECTOR_BIN=str(tools),
-                   CLAUDE_SKILLS=str(skills), **extra)
+                   **extra)
 
     def git(*args, **kwargs):
         return run("git", *args, **kwargs)
 
     seed = tmp_path / "seed"
     git("init", "-q", "-b", "main", seed, cwd=tmp_path)
-    for folder in ("mods", "skill", "hooks", "migration"):
+    for folder in ("mods", "hooks", "migration"):
         shutil.copytree(ROOT / folder, seed / folder, symlinks=True, ignore=shutil.ignore_patterns("__pycache__"))
     shutil.copy2(ROOT / "install.sh", seed)
     shutil.copy2(ROOT / "VERSION", seed)
@@ -63,7 +63,6 @@ def clone(tmp_path):
     git("checkout", "-qb", "next")
     (repo / "mods/director/main.js").write_text("// updated")
     (repo / "mods/director/lead/LEAD.md").write_text("new lead")
-    (repo / "skill/director/SKILL.md").write_text("new skill")
     script(repo / "mods/director/bin/director-new", "echo updated")
     git("add", ".")
     git("commit", "-qm", "update")
@@ -100,7 +99,7 @@ def test_lead_version_after_checkout_changes(clone, mode):
     def entry():
         return json.loads((c.data / "leads.json").read_text())["t1"]
 
-    dev("_lead", "start", c.data, c.repo, "codex")
+    dev("_lead", "start", c.data, c.repo, "pi-bolt")
     assert entry()["version"] == entry()["installed"]["version"] == expected
     version.write_text("9.1.3\n")
     current = "9.1.3" if linked else original
@@ -113,45 +112,21 @@ def test_lead_version_after_checkout_changes(clone, mode):
 
 
 @pytest.mark.parametrize("flags", [[], ["--link"]])
-def test_extra_claude_skills_on_install_and_lead_launch(clone, flags):
+def test_install_creates_no_skills_and_ignores_claude_skills_env(clone, flags):
     c = clone
-    work = c.home / ".claude-work"
-    work.mkdir()
-    custom = c.home / "other's account"
-    existing = custom / "skills/director"
-    existing.mkdir(parents=True)
-    (existing / "mine").write_text("keep")
-    (c.data / "config.json").write_text(json.dumps({"accounts": {
-        "claude": ["~/.claude-work", str(custom), "~/missing"], "codex": [str(c.home)]}}))
-    c.install("--backup", *flags)
-    dest = work / "skills/director"
-    issues = work / "skills/director-issues"
-    assert issues.readlink() == c.skills / "director-issues"
-    assert (custom / "skills/director-issues").readlink() == c.skills / "director-issues"
-    assert dest.is_symlink() and dest.readlink() == c.skills / "director"
-    assert (dest / "SKILL.md").is_file() and (dest / "LEAD.md").is_file()
-    assert not (c.home / "missing").exists()
-    for action in ("start", "resume"):
-        dest.unlink()
-        issues.unlink()
-        for folder in (work, custom):
-            c.run(c.tools / "director-dev", "_lead", action, c.data, c.repo, "claude",
-                  HC_TERMINAL_ID="t1", CLAUDE_CONFIG_DIR=str(folder))
-        assert dest.readlink() == c.skills / "director"
-        assert issues.readlink() == c.skills / "director-issues"
-        assert not existing.is_symlink() and (existing / "mine").read_text() == "keep"
     moved = c.home / "moved skills"
-    c.run("./install.sh", *flags, HERDR_APP_HOME=str(c.app), DIRECTOR_BIN=str(c.tools), CLAUDE_SKILLS=str(moved))
-    assert dest.readlink() == moved / "director"
-    assert issues.readlink() == moved / "director-issues"
-    c.install("--uninstall")
-    assert not dest.is_symlink() and not issues.is_symlink() and (existing / "mine").read_text() == "keep"
+    c.run("./install.sh", *flags, HERDR_APP_HOME=str(c.app), DIRECTOR_BIN=str(c.tools),
+          CLAUDE_SKILLS=str(moved))
+    assert not c.skills.exists() and not moved.exists()
+    paths = {e["path"] for e in manifest(c)["files"]}
+    assert not any("/skills/" in p or "/account/" in p for p in paths)
+    assert (c.data / "lead/LEAD.md").is_file() and (c.data / "lead/lead-prompt.md").is_file()
 
 
 # Contributor README check
 
 @pytest.mark.parametrize("path", ["install.sh", "mods/director/main.js", "mods/director/lead/LEAD.md",
-                                  "mods/director/bin/director-open", "skill/director/SKILL.md"])
+                                  "mods/director/bin/director-open", "mods/director/lead/lead-prompt.md"])
 def test_docs_hook_requires_staged_readme_or_reason(clone, path):
     c = clone
     c.install("--link")
@@ -168,10 +143,10 @@ def test_docs_hook_requires_staged_readme_or_reason(clone, path):
 def test_docs_hook_checks_git_trailers_and_renames(clone):
     c = clone
     c.install("--link")
-    c.git("mv", "skill/director/SKILL.md", "notes.md")
-    for msg in ("Docs: as subject", "Move skill\n\nDocs:  \t", "Move skill\n\nDocs: example\n\nMore prose"):
+    c.git("mv", "mods/director/lead/lead-prompt.md", "notes.md")
+    for msg in ("Docs: as subject", "Move prompt\n\nDocs:  \t", "Move prompt\n\nDocs: example\n\nMore prose"):
         assert c.git("commit", "-qm", msg, check=False).returncode
-    c.git("commit", "-qm", "Move skill", "-m", "Docs: internal refactor\nAssisted-by: Claude-Code")
+    c.git("commit", "-qm", "Move prompt", "-m", "Docs: internal refactor\nAssisted-by: Claude-Code")
 
 
 def test_docs_hook_skips_merges_in_linked_worktree(clone):
@@ -200,7 +175,7 @@ def test_docs_hook_skips_tests_releases_and_no_verify(clone):
     (c.repo / "mods/director/main.js").write_text("release")
     assert c.git("commit", "-qam", "Ordinary commit", check=False).returncode
     c.git("commit", "-qam", "release: v1.2.3")
-    c.git("rm", "skill/director/SKILL.md")
+    c.git("rm", "mods/director/lead/lead-prompt.md")
     c.git("commit", "--no-verify", "-qm", "Bypass")
 
 
@@ -239,12 +214,12 @@ def test_merge_updates_same_mode_and_destinations(clone, linked):
     assert result.stdout == ""
     # One line says what changed; the installer's own output is not shown.
     assert result.stderr.startswith("Director: updating the install (") and len(result.stderr.splitlines()) == 1
-    assert "mods/director/bin/director-new, mods/director/lead/LEAD.md, mods/director/main.js, …" in result.stderr
+    assert "mods/director/bin/director-new, mods/director/lead/LEAD.md, mods/director/main.js" in result.stderr
     assert mod.is_symlink() == linked
     assert (mod / "main.js").read_text() == "// updated"
     assert (c.tools / "director-new").is_symlink() == linked
     assert os.access(c.tools / "director-new", os.X_OK)
-    assert (c.skills / "director/SKILL.md").read_text() == "new skill"
+    assert not c.skills.exists()
     assert (c.data / "lead/LEAD.md").read_text() == "new lead"
     for name in ("config.json", "state.json"):
         assert (c.data / name).read_text() == '{"keep": true}'
@@ -512,28 +487,16 @@ def test_help(clone):
     assert clone.install("--bogus", check=False).returncode == 1
 
 
-@pytest.mark.parametrize("engines, advice", [
-    ((), "Install and sign in to one"),
-    (("claude",), "Codex CLI not found. Claude Code is enough. In Settings, choose Claude for both roles"),
-    (("codex",), "Claude Code not found. Codex is enough. In Settings, choose Codex for both roles"),
-    (("claude", "codex"), None),
-])
-def test_engine_advice_and_opening_instructions(clone, engines, advice):
+def test_missing_pi_bolt_warning_and_opening_instructions(clone):
     c = clone
     for tool in ("bash", "dirname", "chmod", "git", "python3"):
         (c.home / tool).symlink_to(shutil.which(tool))
-    for engine in engines:
-        script(c.home / engine, "exit 1")
     result = c.install(PATH=str(c.home))
     assert result.stdout.splitlines()[-1] == "Open it in Herdr: New tab -> Director (or search Director in the palette)."
-    if not engines:
-        assert "Warning: neither Claude Code nor the Codex CLI" in result.stderr and advice in result.stderr
-    else:
-        assert not result.stderr
-        if advice:
-            assert advice in result.stdout
-        else:
-            assert "not found" not in result.stdout
+    assert "Warning: pi-bolt was not found on PATH" in result.stderr
+    script(c.home / "pi-bolt", "exit 1")
+    result = c.install(PATH=str(c.home))
+    assert not result.stderr
 
 
 def test_unowned_paths_are_refused_or_backed_up(clone):
@@ -572,14 +535,11 @@ def test_changed_owned_file_is_backed_up(clone):
     c.install()
     playbook = c.data / "lead/LEAD.md"
     playbook.write_text("# my patch\n")
-    skill = c.skills / "director/SKILL.md"
-    other = c.skills / "director/notes.md"
-    other.write_text("mine")
     c.install()
     assert playbook.read_bytes() == (c.repo / "mods/director/lead/LEAD.md").read_bytes()
     saved = list((c.data / "backup").iterdir())
     assert len(saved) == 1 and (saved[0] / "data/director/lead/LEAD.md").read_text() == "# my patch\n"
-    assert skill.is_file() and other.read_text() == "mine"  # the skill folder is not wiped
+    assert not c.skills.exists()
 
 
 def test_removed_tools_are_pruned(clone):
@@ -611,8 +571,7 @@ def test_no_bin(clone):
 
 def test_overlapping_destination_is_refused(clone):
     c = clone
-    result = c.run("./install.sh", check=False, HERDR_APP_HOME=str(c.repo), DIRECTOR_BIN=str(c.tools),
-                   CLAUDE_SKILLS=str(c.skills))
+    result = c.run("./install.sh", check=False, HERDR_APP_HOME=str(c.repo), DIRECTOR_BIN=str(c.tools))
     assert result.returncode == 1 and "overlaps this checkout" in result.stderr
     assert c.git("status", "--porcelain").stdout == ""
 
@@ -815,12 +774,12 @@ def test_uninstall_keeps_settings_and_changes(clone):
     c.app.mkdir(exist_ok=True)
     (c.app / "keys.json").write_text(json.dumps({"global": {"ctrl-q": "quit"}}))
     c.install("--hooks")
+    (c.skills / "director").mkdir(parents=True)
     (c.skills / "director/LEAD.md").write_text("my notes")
     result = c.install("--uninstall")
     assert not (c.app / "mods/director").exists() and not any(c.tools.iterdir())
     assert not (c.data / "lead").exists() and not (c.data / "install.json").exists()
-    assert (c.skills / "director/LEAD.md").read_text() == "my notes" and "left in place" in result.stdout
-    assert not (c.skills / "director/SKILL.md").exists()
+    assert (c.skills / "director/LEAD.md").read_text() == "my notes"
     for name in ("config.json", "state.json"):
         assert (c.data / name).read_text() == '{"keep": true}'
     assert json.loads((c.app / "keys.json").read_text()) == {"global": {"ctrl-q": "quit"}}
@@ -841,8 +800,7 @@ def test_uninstall_keeps_a_changed_menu_entry(clone):
     assert "left in place" in result.stdout
 
 
-TOOLS = ("accounts", "dev", "github", "issue", "open", "restart-lead", "status", "statusline",
-         "ticket", "update", "watch")
+TOOLS = ("dev", "github", "issue", "open", "restart-lead", "rsi", "status", "ticket", "update", "watch")
 
 
 @pytest.mark.parametrize("flags", [[], ["--link"]])
@@ -862,24 +820,18 @@ def test_director_commands_install_rerun_and_remove(clone, flags):
             assert os.access(tool, os.X_OK)
             assert tool.read_bytes() == (c.repo / "mods/director/bin" / tool.name).read_bytes()
             assert str(c.tools / tool.name) in paths
-    books = {"director": "LEAD.md", "director-issues": "ISSUES.md"}
-    assert {p.name for p in c.skills.iterdir()} == set(books)
-    for name, book in books.items():
-        skill = c.skills / name / "SKILL.md"
-        source = c.repo / "mods/director/lead" / book
-        assert f"name: {name}\n" in skill.read_text()
-        assert skill.read_bytes() == (c.repo / "skill" / name / "SKILL.md").read_bytes()
-        assert skill.is_symlink() == (c.skills / name / book).is_symlink() == bool(flags)
-        for folder in (c.skills / name, c.data / "lead", c.app / "mods/director/lead"):
-            assert (folder / book).read_bytes() == source.read_bytes()
+    assert not c.skills.exists()
+    for folder in (c.data / "lead", c.app / "mods/director/lead"):
+        assert (folder / "LEAD.md").read_bytes() == (c.repo / "mods/director/lead/LEAD.md").read_bytes()
+        assert (folder / "lead-prompt.md").read_bytes() == (c.repo / "mods/director/lead/lead-prompt.md").read_bytes()
     c.install("--uninstall")
-    assert not any(c.tools.iterdir()) and not any(c.skills.iterdir())
+    assert not any(c.tools.iterdir()) and not c.skills.exists()
 
 
-def test_check_validates_bundled_commands_and_skills(clone):
+def test_check_validates_bundled_commands_and_lead_files(clone):
     for name in ("mods/director/bin/director-dev", "mods/director/bin/director-ticket",
                  "mods/director/bin/director-issue", "mods/director/bin/director-github",
-                 "skill/director-issues/SKILL.md", "mods/director/lead/ISSUES.md"):
+                 "mods/director/lead/lead-prompt.md", "mods/director/lead/ISSUES.md"):
         path = clone.repo / name
         path.rename(path.with_suffix(".missing"))
         result = clone.install("--check", check=False)
@@ -888,40 +840,21 @@ def test_check_validates_bundled_commands_and_skills(clone):
 
 
 @pytest.mark.parametrize("flags", [[], ["--link"]])
-@pytest.mark.parametrize("conflict", ["foreign", "edited"])
-@pytest.mark.parametrize("name,doc,other", [("director-issues", "ISSUES.md", "director"),
-                                            ("director", "LEAD.md", "director-issues")])
-def test_skill_conflict_is_isolated(clone, flags, conflict, name, doc, other):
+def test_foreign_skills_and_account_links_are_left_alone(clone, flags):
     c = clone
-    primary = c.skills / name
-    skill = primary / "SKILL.md"
-    book = primary / doc
-    if conflict == "foreign":
-        primary.mkdir(parents=True)
-    else:
-        c.install(*flags)
-        book.unlink()
-        (c.repo / "skill" / name / "SKILL.md").write_text("update")
-    book.write_text("my notes")
+    primary = c.skills / "director"
+    primary.mkdir(parents=True)
+    (primary / "SKILL.md").write_text("mine")
     account = c.home / ".claude-team"
-    account.mkdir()
-    (account / ".credentials.json").touch()
-    result = c.install("--backup", *flags)
-    assert str(primary) in result.stderr and book.read_text() == "my notes"
-    if conflict == "foreign":
-        assert not skill.exists()
-    elif not flags:
-        assert skill.read_text() != "update"
-    usable = account / "skills" / other
-    assert usable.readlink() == c.skills / other
-    assert not os.path.lexists(account / "skills" / name)
-    usable.unlink()
-    c.run(c.tools / "director-dev", "_lead", "start", c.data, c.repo, "claude",
-          HC_TERMINAL_ID="t1", CLAUDE_CONFIG_DIR=str(account))
-    assert usable.readlink() == c.skills / other
-    assert not os.path.lexists(account / "skills" / name)
+    (account / "skills").mkdir(parents=True)
+    link = account / "skills/director"
+    link.symlink_to(primary)
+    c.install(*flags)
+    paths = {e["path"] for e in manifest(c)["files"]}
+    assert not any("/skills/" in p or "/account/" in p for p in paths)
+    assert (primary / "SKILL.md").read_text() == "mine" and link.readlink() == primary
     c.install("--uninstall")
-    assert book.read_text() == "my notes" and not skill.exists()
+    assert (primary / "SKILL.md").read_text() == "mine" and link.readlink() == primary
 
 
 def test_foreign_command_inside_the_mod_is_not_overwritten(clone):
@@ -942,15 +875,11 @@ def test_bin_alias_conflict_and_foreign_paths(clone):
     script(foreign, "echo mine")
     equal = alt / "director-dev"
     equal.symlink_to("custom-dev")
-    skill = c.skills / "director"
-    skill.mkdir(parents=True)
-    (skill / "SKILL.md").write_text("mine")
-    env = dict(HERDR_APP_HOME=str(c.app), DIRECTOR_BIN=str(alt), CLAUDE_SKILLS=str(c.skills))
+    env = dict(HERDR_APP_HOME=str(c.app), DIRECTOR_BIN=str(alt))
     for _ in range(2):
         result = c.run("./install.sh", "--backup", **env)
-        assert str(foreign) in result.stderr and str(skill) in result.stderr
+        assert str(foreign) in result.stderr
         assert (alt / "director-update").is_file() and not c.tools.exists()
-        assert not (skill / "LEAD.md").exists()
         assert not {str(equal), str(foreign)}.intersection(e["path"] for e in manifest(c)["files"])
     c.run("./install.sh", **env)
     assert not c.tools.exists()
@@ -960,49 +889,6 @@ def test_bin_alias_conflict_and_foreign_paths(clone):
     c.run("./install.sh", "--backup", **env)
     c.run("./install.sh", "--uninstall", **env)
     assert "echo mine" in foreign.read_text() and equal.is_symlink() and edited.read_text() == "custom"
-    assert (skill / "SKILL.md").read_text() == "mine"
-
-
-@pytest.mark.parametrize("flags", [[], ["--link"]])
-def test_account_link_ownership_and_discovery(clone, flags):
-    c = clone
-    discovered = c.home / ".claude-team"
-    discovered.mkdir()
-    (discovered / ".credentials.json").touch()
-    (discovered / "skills").mkdir()
-    foreign = discovered / "skills/director"
-    foreign.symlink_to(c.skills / "director")  # identical but never installed by us
-    c.install(*flags)
-    assert foreign.is_symlink()
-    assert str(foreign) not in {e["path"] for e in manifest(c)["files"]}
-    late = c.home / "selected after install"
-    other = c.home / "another account"
-    late.mkdir()
-    other.mkdir()
-
-    def launch(account):
-        c.run(c.tools / "director-dev", "_lead", "resume", c.data, c.repo, "claude",
-              HC_TERMINAL_ID="t2", CLAUDE_CONFIG_DIR=str(account))
-
-    launch(late)
-    launch(other)
-    new = late / "skills/director"
-    edited = other / "skills/director"
-    new_issues = late / "skills/director-issues"
-    assert new_issues.readlink() == c.skills / "director-issues"
-    assert new.readlink() == edited.readlink() == c.skills / "director"
-    edited.unlink()
-    edited.symlink_to(c.home / "foreign")
-    launch(other)
-    assert edited.readlink() == c.home / "foreign"
-    moved = c.home / "second skills"
-    c.run("./install.sh", *flags, HERDR_APP_HOME=str(c.app), DIRECTOR_BIN=str(c.tools), CLAUDE_SKILLS=str(moved))
-    assert new_issues.readlink() == moved / "director-issues"
-    assert new.readlink() == moved / "director" and edited.readlink() == c.home / "foreign"
-    assert foreign.readlink() == c.skills / "director"
-    c.install("--uninstall")
-    assert foreign.is_symlink() and edited.is_symlink() and not new.is_symlink()
-    assert not new_issues.is_symlink()
 
 
 def patch_installer(c, match, replacement):
@@ -1021,7 +907,7 @@ def test_live_exchange_rerun_and_rollback(clone):
     old = manifest(c)
     mod = c.app / "mods/director"
     paths = [mod / "main.js", mod / "mod.json", mod / "bin/director-dev",
-             c.data / "lead/LEAD.md", c.skills / "director/LEAD.md"]
+             c.data / "lead/LEAD.md", mod / "lead/lead-prompt.md"]
     initial = [p.read_bytes() for p in paths]
     c.git("checkout", "-q", "next")
     stop = Event()
@@ -1067,7 +953,7 @@ def test_failed_exchange_keeps_previous_install(clone, when):
     original = (mod / "main.js").read_bytes()
     old = manifest(c)
     c.git("checkout", "-q", "next")
-    marker = {"before": "    publish()", "after": "    for dest in sorted(account_links):",
+    marker = {"before": "    publish()", "after": "    for path, unchanged in prune:",
               "manifest": "    write_atomic(manifest, json.dumps(info, indent=2) + \"\\n\")"}[when]
     patch_installer(c, marker, '    raise OSError("injected")\n' + marker)
     result = c.install(check=False)
@@ -1078,26 +964,18 @@ def test_failed_exchange_keeps_previous_install(clone, when):
 
 
 @pytest.mark.parametrize("when", ["before", "manifest"])
-def test_retry_after_failed_update_adding_skill(clone, when):
+def test_retry_after_failed_update_adding_file(clone, when):
     c = clone
-    skill = c.skills / "director-issues"
-    account = c.home / ".claude-work"
-    account.mkdir()
-    (account / ".credentials.json").touch()
-    link = account / "skills/director-issues"
-    # Start with a manifest that owns only the original skill.
-    skill.mkdir(parents=True)
     c.install()
-    assert not os.path.lexists(link)
-    skill.rmdir()
+    assert not (c.tools / "director-new").exists()
     c.git("checkout", "-q", "next")
     marker = "    publish()" if when == "before" else '    write_atomic(manifest, json.dumps(info, indent=2) + "\\n")'
     patch_installer(c, marker, '    raise OSError("injected")\n' + marker)
     assert "injected" in c.install(check=False).stderr
-    assert not skill.exists() and not os.path.lexists(link)
+    assert not (c.tools / "director-new").exists()
     c.git("restore", "install.sh")
     c.install()
-    assert (skill / "SKILL.md").is_file() and link.readlink() == skill
+    assert (c.tools / "director-new").is_file()
 
 
 def test_unsupported_exchange_defers_even_if_idle_and_restores_failed_rename(clone):
@@ -1152,9 +1030,9 @@ def test_apply_inherits_lock_and_preserves_legacy_destinations(clone, linked):
     c.git("commit", "-qam", "release", cwd=c.seed)
     result = c.run(c.tools / "director-update", "apply", HERDR_APP_HOME=str(c.app))
     assert json.loads(result.stdout)["to"] == info["version"]
-    assert manifest(c)["destinations"] == {"bin": str(c.tools), "skills": str(c.skills)}
+    assert manifest(c)["destinations"] == {"bin": str(c.tools)}
     assert (c.app / "mods/director/main.js").read_text() == "// release"
-    assert (c.tools / "director-dev").is_file() and (c.skills / "director/LEAD.md").is_file()
+    assert (c.tools / "director-dev").is_file() and not c.skills.exists()
     assert not (c.home / ".local/bin").exists()
 
 
@@ -1166,12 +1044,83 @@ def test_rollback_verifies_both_copies_before_publishing(clone):
     mod = c.app / "mods/director/main.js"
     current = manifest(c)
     saved = c.data / current["rollback"]
-    skill = c.skills / "director/SKILL.md"
-    skill.write_text("my edits")
+    lead = c.app / "mods/director/lead/LEAD.md"
+    lead.write_text("my edits")
     assert c.install("--rollback", check=False).returncode
-    assert skill.read_text() == "my edits" and mod.read_text() == "// updated"
-    skill.write_text("new skill")
-    next(saved.glob("*/main.js")).write_text("// corrupt")
+    assert lead.read_text() == "my edits" and mod.read_text() == "// updated"
+    lead.write_text("new lead")
+    next(saved.glob("*/lead/LEAD.md")).write_text("// corrupt")
     result = c.install("--rollback", check=False)
     assert result.returncode and "verification" in result.stderr
     assert mod.read_text() == "// updated" and manifest(c) == current
+
+
+def test_pi_sawtooth_hint_and_with_sawtooth_bootstrap(clone):
+    c = clone
+    for tool in ("bash", "dirname", "chmod", "git", "python3"):
+        target = c.home / tool
+        if not target.exists():
+            target.symlink_to(shutil.which(tool))
+    calls = c.home / "pi-bolt-calls.log"
+    agent = c.home / ".pi/agent"
+    settings = agent / "settings.json"
+    script(
+        c.home / "pi-bolt",
+        f"""python3 - "$0" "$@" <<'PY'
+import json, os, sys
+from pathlib import Path
+
+log = Path({str(calls)!r})
+with log.open("a", encoding="utf-8") as f:
+    f.write(" ".join(sys.argv[2:]) + "\\n")
+
+agent = Path(os.environ.get("PI_CODING_AGENT_DIR") or (Path.home() / ".pi/agent"))
+cfg = agent / "settings.json"
+if sys.argv[2:4] == ["install", "git:github.com/kanniep/pi-sawtooth"]:
+    cfg.parent.mkdir(parents=True, exist_ok=True)
+    data = json.loads(cfg.read_text()) if cfg.exists() else {{}}
+    pkgs = list(data.get("packages") or [])
+    pkgs.append("git:github.com/kanniep/pi-sawtooth")
+    data["packages"] = pkgs
+    cfg.write_text(json.dumps(data))
+PY""",
+    )
+
+    # Without pi-sawtooth configured, plain install prints optional stdout hint and clean stderr.
+    r1 = c.install(PATH=str(c.home))
+    assert not r1.stderr
+    assert "Optional: run ./install.sh --with-sawtooth" in r1.stdout
+    assert r1.stdout.splitlines()[-1] == "Open it in Herdr: New tab -> Director (or search Director in the palette)."
+
+    # Malformed existing settings.json fails --with-sawtooth before touching anything.
+    agent.mkdir(parents=True, exist_ok=True)
+    settings.write_text("{corrupt")
+    bad = c.install("--with-sawtooth", PATH=str(c.home), check=False)
+    assert bad.returncode != 0 and "not valid JSON" in bad.stderr
+    assert not calls.exists()
+
+    # Valid existing settings are preserved while installing pi-sawtooth, disabling compaction, and compiling.
+    settings.write_text(json.dumps({"defaultProvider": "google", "compaction": {"enabled": True, "keepRecentTokens": 4000}}))
+    settings.chmod(0o600)
+    r2 = c.install("--with-sawtooth", PATH=str(c.home))
+    assert not r2.stderr
+    assert "Configured pi-sawtooth in Pi-Bolt" in r2.stdout
+    saved = json.loads(settings.read_text())
+    assert saved["defaultProvider"] == "google"
+    assert saved["packages"] == ["git:github.com/kanniep/pi-sawtooth"]
+    assert saved["compaction"] == {"enabled": False, "keepRecentTokens": 4000}
+    assert settings.stat().st_mode & 0o777 == 0o600
+    assert calls.read_text().splitlines() == [
+        "install git:github.com/kanniep/pi-sawtooth",
+        "compile",
+    ]
+
+    # Once configured, plain install omits the hint, and re-running --with-sawtooth skips redundant install.
+    r3 = c.install(PATH=str(c.home))
+    assert "Optional: run ./install.sh --with-sawtooth" not in r3.stdout
+    c.install("--with-sawtooth", PATH=str(c.home))
+    assert calls.read_text().splitlines() == [
+        "install git:github.com/kanniep/pi-sawtooth",
+        "compile",
+        "compile",
+    ]

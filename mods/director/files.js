@@ -1,6 +1,5 @@
 // The side panel of a Director tab (copy {space, folder, part: "files"}, pane "Inspector"): its Files tab shows the
-// changed files and their +/− lines of the main checkout or of a dev's worktree, its Tickets tab the project's tickets,
-// and a Plan usage card at the bottom each polled account's 5h and weekly usage (view.planUsage(): no poll of its own).
+// changed files and their +/− lines of the main checkout or of a dev's worktree, its Tickets tab the project's tickets.
 // Marks and status dots on each worktree chip show which dev works where (a dev's terminal cwd under a `git worktree list` path).
 // Click a file to edit it in Director's editor.
 // Stats: the main checkout is measured against HEAD (the empty tree before the first commit); a dev worktree from
@@ -8,7 +7,7 @@
 // Untracked files count all their lines as added. Every git call is read-only (READ, see gitstat.js).
 // Refresh: watch the shown worktree, poll Git every 10 s and the project ticket count every 2 s on either tab.
 // Must not import main.js: the view it gets is the main class's instance (devs(), folder(), space(), onScreen()).
-import { agentTile, badge, button, smallButton, data, engineIcon, hover, iconButton, initControls, navTab, paneBanner, paneIcon, progressBar, releaseControls, transition } from "./components.js";
+import { agentTile, badge, button, smallButton, data, engineIcon, hover, iconButton, initControls, navTab, paneBanner, paneIcon, releaseControls, transition } from "./components.js";
 import { buttonSize, devEngine, devTerminalName, paneHeader, radius } from "./director.js";
 import { directorTheme } from "./theme.js";
 import { div, svg } from "gpui-kit";
@@ -17,16 +16,14 @@ import { exec, openOverlay, props, run, settings, terminals, watchFolder } from 
 import { READ, EMPTY_TREE, RANK, parseWorktrees, parseNumstatZ, parseNameStatusZ, parseStatusZ, parseCounts, totals, devWorktree, stateOf as fileState } from "./gitstat.js";
 import { openEditor } from "./editor.js";
 import { TicketsPart, ticketCommand } from "./tickets.js";
-import { engineTint, limitName, usageLevel, usageLine, usageStatus } from "./terms.js";
 
-const VIEW_KEY = "director.files.view";      // localStorage: { "<abs folder>": { sel, filter, base, usage } }
+const VIEW_KEY = "director.files.view";      // localStorage: { "<abs folder>": { sel, filter, base } }
 const PER_FOLDER = 500, TOTAL = 5000;       // "All" tree limits
 const MAX_UNTRACKED = 400;                  // untracked files whose lines are counted
 const MAX_ROWS = 2000;                      // rows of the "Changed" list
 const POLL_MS = 10000, DEBOUNCE_MS = 300;
 const FEW_WORKTREES = 6;                    // more than this: the selector shows the useful ones and "+N"
-const USAGE_ROWS = 4, TREE_HEIGHT = 28, CHANGE_HEIGHT = 40;
-const usageColor = (t, level, normal) => level === "out" ? t.danger : level === "high" ? t.attention : normal;
+const TREE_HEIGHT = 28, CHANGE_HEIGHT = 40;
 const fileIcon = (t) => svg("mods/director/brand/file.svg").size(16).flex_none().text_color(t.muted);
 const MARK = { M: "M", T: "M", A: "A", C: "A", "?": "A", D: "D", R: "R", U: "U" };
 
@@ -129,7 +126,7 @@ export class FilesPart {
 
   init(cx) {
     initControls(this, cx, ["prev", "next", "refresh", "collapse", "files", "tickets", "notes", "ticket", "wt-more",
-      "filter-changed", "filter-all", "base-branch", "base-head", "new", "open-existing", "usage-show", "usage-hide"]
+      "filter-changed", "filter-all", "base-branch", "base-head", "new", "open-existing"]
       .map(id => "director-files-" + id));
     this.ready = true;
     this.tabKey = `director.files.tab.${this.view.space()?.id || props()?.space || this.view.folder()}`;
@@ -141,8 +138,6 @@ export class FilesPart {
       const on = this.view.onScreen(), back = on && this.wasOff;
       this.wasOff = !on;
       if (!on) { this.cancelWatch(); return; }
-      const usage = JSON.stringify(this.view.planUsage?.() ?? null); // the main copy's poll, every 4 s
-      if (usage !== this.usageSig) { this.usageSig = usage; cx.notify(); }
       if (this.followReview(cx)) return;
       if (this.fromFiles && !this.tickets?.form && !this.tickets?.saving) {
         this.switchTab(false, cx);
@@ -215,12 +210,11 @@ export class FilesPart {
     this.sel = typeof v.sel === "string" ? v.sel : null;
     this.filter = v.filter === "all" ? "all" : "changed";
     this.baseMode = v.base === "head" ? "head" : "branch";
-    this.usageHidden = v.usage === false;
   }
   saveView() {
     const all = Object.create(null);
     try { Object.assign(all, JSON.parse(localStorage.getItem(VIEW_KEY) || "{}")); } catch {}
-    all[this.view.folder()] = { sel: this.sel, filter: this.filter, base: this.baseMode, ...(this.usageHidden ? { usage: false } : {}) };
+    all[this.view.folder()] = { sel: this.sel, filter: this.filter, base: this.baseMode };
     localStorage.setItem(VIEW_KEY, JSON.stringify(all));
   }
   select(path, cx) {
@@ -242,11 +236,6 @@ export class FilesPart {
   }
   setFilter(f, cx) {
     if (f !== this.filter) { this.filter = f; this.saveView(); if (f === "all") this.refresh(cx); }
-    cx.notify();
-  }
-  showUsage(on, cx) {
-    if (this.usageHidden === !on) return;
-    this.usageHidden = !on; this.saveView();
     cx.notify();
   }
   setBase(m, cx) {
@@ -813,45 +802,7 @@ export class FilesPart {
       }
     }
     root.child(transition(t, body, "opacity", "view"));
-    return editing ? root : root.child(this.usageCard(t));
-  }
-
-  usageBar(t, limit, tint, id) {
-    const used = Math.max(0, Math.min(100, Number(limit.percent))), level = usageLevel(limit);
-    return h_flex().id(id).flex_1().min_w(0).gap(8).items_center().tooltip(usageLine(limit))
-      .child(div().flex_none().text_color(t.muted).child(limit.label === "week" ? "wk" : limitName(limit.label)))
-      .child(div().flex_1().min_w(0).child(progressBar(t, used, usageColor(t, level, tint))))
-      .child(data(t, `${Math.round(used)}%`, 12).flex_none().text_color(usageColor(t, level, t.text)));
-  }
-
-  usageRow(t, row, index) {
-    const status = usageStatus(row.limits), tint = engineTint(row.engine, t);
-    const account = row.account ? `${row.account.label}${row.account.default ? " (default account)" : ""}` : "Default account";
-    const who = row.roles.length > 1 ? "Lead and devs" : row.roles[0] === "lead" ? "Lead" : "Devs";
-    const tip = [`${row.name} · ${who}`, `Account: ${account}`, ...row.limits.map(l => usageLine(l)), status?.text].filter(Boolean).join("\n");
-    const id = `director-files-usage-${row.engine}-${index}`;
-    return v_flex().id(id).gap(4).py(4).tooltip(tip)
-      .child(h_flex().gap(8).items_center()
-        .child(engineIcon(t, row.engine, 18))
-        .child(div().flex_none().text_size(13).font_semibold().child(row.name))
-        .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(cut(row.account?.label ?? "default", 28)))
-        .child(div().flex_none().text_color(usageColor(t, status?.level, t.secondary)).child(status?.label ?? "")))
-      .child(h_flex().gap(16).items_center().children(row.limits.slice(0, 2).map(l => this.usageBar(t, l, tint, id + "-" + l.label))));
-  }
-
-  usageCard(t) {
-    const hidden = this.usageHidden;
-    const card = v_flex().id("director-files-usage").flex_none().border_t_1().border_color(t.divider).px(16).py(4).text_size(11.5)
-      .child(button(t, this, hidden ? "director-files-usage-show" : "director-files-usage-hide", "Plan usage",
-        (_, cx) => this.showUsage(hidden, cx), "ghost").px(0)
-        .tooltip(hidden ? "Show the Plan usage card" : "Hide the Plan usage card")
-        .child(div().flex_1()).child(div().text_color(t.secondary).child(hidden ? "▸" : "▾")));
-    if (hidden) return card;
-    const rows = this.view.planUsage?.();
-    if (!rows?.length) return card.child(div().pb(8).text_color(t.muted)
-      .child(rows == null ? "Waiting for the first usage report…" : "No usage reported yet: it shows after each agent's first session"));
-    return card.child(v_flex().id("director-files-usage-rows").max_h(this.newFile ? 96 : 156).overflow_y_scrollbar()
-      .children(rows.slice(0, USAGE_ROWS).map((row, i) => this.usageRow(t, row, i))));
+    return root;
   }
 
   renderFiles(root, t, w, tags) {

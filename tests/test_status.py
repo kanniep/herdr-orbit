@@ -1,12 +1,11 @@
-"""Tests of bin/director-status and bin/director-statusline (synthetic transcripts, rollouts and snapshots)."""
+"""Tests of bin/director-status with Pi-Bolt session JSONL and model catalogs."""
 import importlib.machinery
 import importlib.util
 import json
 import os
-import subprocess
-import sys
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -22,10 +21,7 @@ def _load(name, file):
 
 
 cs = _load("director_status", "director-status")
-sl = _load("director_statusline", "director-statusline")
-
 NOW_MS = int(time.time() * 1000)
-RESET_5H, RESET_WEEK = NOW_MS // 1000 + 3600, NOW_MS // 1000 + 4 * 86400  # still to come
 
 
 def _jsonl(path: Path, entries) -> Path:
@@ -34,1593 +30,320 @@ def _jsonl(path: Path, entries) -> Path:
     return path
 
 
+def _session(agent: Path, cwd: str, name="2026-12-17T08-00-00-000Z_abc.jsonl"):
+    folder = agent / "sessions" / cs.encode_cwd(cwd)
+    folder.mkdir(parents=True, exist_ok=True)
+    return folder / name
+
+
+def _message(provider="openai", model="gpt-5", inp=100, out=20, read=50, write=10, total=180,
+             cost=0.012, effort="high", ts=NOW_MS):
+    return {"type": "message", "timestamp": "2026-12-17T08:00:00Z", "message": {
+        "role": "assistant", "provider": provider, "model": model, "thinkingLevel": effort,
+        "timestamp": ts, "usage": {"input": inp, "output": out, "cacheRead": read, "cacheWrite": write,
+                                   "totalTokens": total, "cost": {"total": cost}}}}
+
+
 @pytest.fixture
 def env(tmp_path, monkeypatch):
-    """Isolated HOME / XDG cache, no real hc nor /proc."""
-    home = tmp_path / "home"
-    home.mkdir()
-    monkeypatch.setenv("HOME", str(home))
-    monkeypatch.setenv("HERDR_APP_HOME", str(tmp_path / "herdr"))
-    cs.basic_names.cache_clear()
-    monkeypatch.setattr(cs, "mise_bin", lambda: None)  # never ask the real mise; agy lookup tests put it back
+    agent = tmp_path / "agent"
+    agent.mkdir()
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("PI_CODING_AGENT_DIR", str(agent))
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
-    for var in ("CLAUDE_CONFIG_DIR", "CODEX_HOME", "ANTHROPIC_MODEL", "HC_TERMINAL_ID", "DIRECTOR_USER_STATUSLINE",
-                "DIRECTOR_AGY"):
-        monkeypatch.delenv(var, raising=False)
-    terms: dict = {}
-    procs: dict = {}
-    monkeypatch.setattr(cs, "hc_get", lambda addr: terms.get(addr))
-    monkeypatch.setattr(cs, "process_tree", lambda pid: procs.get(pid, []))
-    monkeypatch.setattr(cs, "_proc_env", lambda pid, key: str(home) if key == "HOME" else "")
-    starts: dict = {}
-    monkeypatch.setattr(cs, "_proc_start", lambda pid: starts.get(pid))
-    parents: dict = {}
-    monkeypatch.setattr(cs, "_proc_ppid", lambda pid: parents.get(pid))
-    return {"starts": starts, "parents": parents, "home": home, "cache": tmp_path / "cache", "terms": terms, "procs": procs, "tmp": tmp_path}
+    monkeypatch.delenv("PI_CODING_AGENT_SESSION_DIR", raising=False)
+    monkeypatch.delenv("DIRECTOR_PI_BOLT", raising=False)
+    monkeypatch.delenv("HERDR_APP_HOME", raising=False)
+    monkeypatch.setattr(cs, "SETTINGS_DIR", tmp_path / "herdr/data/director")
+    return SimpleNamespace(agent=agent, tmp=tmp_path, cache=tmp_path / "cache")
 
 
-def _run_status(*addrs):
-    """main() output as a dict."""
-    import io
-    import contextlib
-    buf = io.StringIO()
-    with contextlib.redirect_stdout(buf):
-        assert cs.main(list(addrs)) == 0
-    return json.loads(buf.getvalue())
+def test_encode_cwd():
+    assert cs.encode_cwd("/work/app") == "--work-app--"
+    assert cs.encode_cwd("/a/b:c") == "--a-b-c--"
+    assert cs.encode_cwd("/") == "----"
 
 
-def _assistant(mid, model="claude-opus-5-5", inp=2, read=0, creation=0, out=10, skill=None, effort=None,
-               sidechain=False):
-    content = [{"type": "text", "text": "ok"}]
-    if skill:
-        content.append({"type": "tool_use", "id": "toolu_1", "name": "Skill", "input": {"skill": skill}})
-    entry = {"type": "assistant", "isSidechain": sidechain, "timestamp": "2026-12-17T08:00:00Z",
-             "message": {"id": mid, "model": model, "role": "assistant", "content": content,
-                         "usage": {"input_tokens": inp, "cache_read_input_tokens": read,
-                                   "cache_creation_input_tokens": creation, "output_tokens": out}}}
-    if effort:
-        entry["effort"] = effort
-    return entry
-
-
-def _claude_term(env, addr="t1", cwd="/work/app", pid=100, labels=None, argv=None):
-    env["terms"][addr] = {"address": addr, "cwd": cwd, "created_ms": NOW_MS - 60_000, "pid": pid,
-                          "labels": labels or {}, "status": {"app": "claude-code", "state": "working"},
-                          "foreground": {"argv": ["bash"], "pid": pid}, "argv": ["bash"]}
-    env["procs"][pid] = [(pid, ["bash"]), (pid + 1, argv or ["claude", "--dangerously-skip-permissions"])]
-
-
-@pytest.mark.parametrize("engine,check,forwarded", [
-    ("claude", "system", ["--append-system-prompt", "instructions"]),
-    ("claude", "resume", ["--resume=previous"]),
-    ("codex", "resume", ["resume", "previous"]),
-    ("codex", "playbook", ["Read the playbook and run director-dev lead-sync"]),
-    ("codex", "playbook", ["Read", "the", "playbook", "and", "run", "director-dev", "lead-sync"]),
-])
-def test_lead_wrapper_uses_running_engine_and_current_launch(env, engine, check, forwarded):
-    root = cs._herdr_data()
-    root.mkdir(parents=True)
-    entry = {"started_at": NOW_MS, "engine": engine, "launcher_pid": 101, "wrapper": check + ":mise run lead"}
-    registry = root / "leads.json"
-    registry.write_text(json.dumps({"t1": entry}))
-    _claude_term(env)
-    info = env["terms"]["t1"]
-    info["status"]["app"] = engine
-    actual = ["node", "/bin/" + engine, "--profile", "local"]
-    env["procs"][100] = [(100, ["bash"]), (101, ["bash"]), (102, ["mise", "run", "lead", *forwarded]),
-                         (103, actual)]
-    assert _run_status("t1")["t1"]["dropped_args"] == "mise run lead"
-    actual.extend(forwarded)
-    assert "dropped_args" not in _run_status("t1")["t1"]
-    del actual[:]
-    assert "dropped_args" not in _run_status("t1")["t1"]  # no readable CLI
-    actual.append(engine)
-    for changed in ({"ended_at": NOW_MS}, {"launcher_pid": 99}, {"started_at": 1}, {"wrapper": None}):
-        registry.write_text(json.dumps({"t1": {**entry, **changed}}))
-        assert "dropped_args" not in _run_status("t1")["t1"]
-
-
-@pytest.mark.parametrize("engine,check,forwarded", [
-    ("claude", "model", ["--model=other"]),
-    ("claude", "effort", ["--effort", "high"]),
-    ("codex", "trust", ["-c", 'projects={"work"={trust_level="trusted"}}']),
-    ("agy", "settings", ["--settings", "{}"]),
-])
-def test_dev_wrapper_only_checks_stamped_options(engine, check, forwarded):
-    labels = {"director.role": "dev"}
-    info = {"labels": labels}
-    procs = [(1, ["launch"]), (2, [engine])]
-    assert cs.dropped_args("t1", info, procs, engine) is None
-    labels["director.wrapper"] = check + ":launch"
-    assert cs.dropped_args("t1", info, [(3, [engine, "--version"])], engine) is None
-    assert cs.dropped_args("t1", info, procs, engine) == "launch"
-    procs[1][1].extend(forwarded)
-    assert cs.dropped_args("t1", info, procs, engine) is None
-
-
-# ---------------------------------------------------------------- Claude
-
-
-def test_claude_with_snapshot(env):
-    """The statusline snapshot gives model, cost, context, limits, effort; the transcript gives the skill."""
-    tr = _jsonl(env["tmp"] / "tr.jsonl", [
-        {"type": "user", "message": {"role": "user", "content": "<command-name>/model</command-name>"}},
-        _assistant("m1", skill="director", read=1000),
-        {"type": "permission-mode", "permissionMode": "bypassPermissions"},
+def test_parse_session_file_and_incremental_cache(env):
+    path = _jsonl(env.agent / "s.jsonl", [
+        {"type": "session", "id": "abc", "cwd": "/work/app", "timestamp": "2026-12-17T08:00:00Z"},
+        {"type": "model_change", "provider": "openai", "modelId": "gpt-5"},
+        {"type": "thinking_level_change", "thinkingLevel": "medium"},
+        _message(inp=100, out=20, read=50, write=10, total=180, cost=0.012, effort="high"),
     ])
-    _claude_term(env, labels={"director.role": "dev", "director.wrapper": "model:launch"},
-                 argv=["claude", "--model", "sonnet", "--effort", "low"])
-    snap_dir = env["cache"] / "director" / "claude"
-    snap_dir.mkdir(parents=True)
-    (snap_dir / "t1.json").write_text(json.dumps({
-        "session_id": "s-1", "transcript_path": str(tr), "saved_at": time.time(),
-        "model": {"id": "claude-opus-5-5[1m]", "display_name": "Opus 5.5 (1M context)"},
-        "cost": {"total_cost_usd": 1.6},
-        "effort": {"level": "high"},
-        "context_window": {"context_window_size": 1_000_000, "used_percentage": 9.2,
-                           "current_usage": {"input_tokens": 2000, "cache_read_input_tokens": 90000,
-                                             "cache_creation_input_tokens": 0, "output_tokens": 50}},
-        "rate_limits": {"five_hour": {"used_percentage": 17, "resets_at": RESET_5H},
-                        "seven_day": {"used_percentage": 26.04, "resets_at": RESET_WEEK}},
-    }))
-    st = _run_status("t1")["t1"]
-    assert st["engine"] == "claude" and st["session_id"] == "s-1"
-    assert "dropped_args" not in st  # /model and /effort changed after launch
-    assert st["model"] == "claude-opus-5-5[1m]" and st["model_label"] == "Opus 5.5 (1M context)"
-    assert st["context"] == {"used": 92000, "window": 1_000_000, "percent": 9.2}
-    assert st["cost_usd"] == 1.6 and st["effort"] == "high"
-    assert st["mode"] == "yolo"  # from the transcript's permission-mode, argv has no flag
-    assert st["limits"] == [{"label": "5h", "percent": 17.0, "resets_at": RESET_5H},
-                            {"label": "week", "percent": 26.0, "resets_at": RESET_WEEK}]
-    assert st["skill"] == "director"  # /model is a built-in, not a skill
-    assert st["state"] == "working" and isinstance(st["updated_at"], int)
-
-
-def test_claude_without_snapshot_uses_session_file_and_transcript(env):
-    """No snapshot: <config>/sessions/<pid>.json → transcript → context, tokens, model, effort, skill."""
-    config = env["home"] / ".claude"
-    _claude_term(env, cwd="/work/my.app", pid=200)
-    (config / "sessions").mkdir(parents=True)
-    (config / "sessions" / "201.json").write_text(json.dumps({"pid": 201, "sessionId": "abc-123",
-                                                               "cwd": "/work/my.app"}))
-    (config / "settings.json").write_text(json.dumps({"effortLevel": "xhigh", "model": "opus"}))
-    _jsonl(config / "projects" / "-work-my-app" / "abc-123.jsonl", [
-        {"type": "user", "message": {"role": "user", "content": "<command-name>/linear</command-name>"}},
-        _assistant("m1", inp=5, read=100, creation=50, out=7),
-        _assistant("m1", inp=5, read=100, creation=50, out=7),  # same API message, second content block
-        _assistant("m2", model="claude-sonnet-4-5", inp=3, read=150_000, creation=1000, out=20, effort="high"),
-        _assistant("side", inp=1, read=999_999, sidechain=True),  # subagent: ignored
-    ])
-    st = _run_status("t1")["t1"]
-    assert st["session_id"] == "abc-123"
-    assert st["model"] == "claude-sonnet-4-5" and st["model_label"] == "Sonnet 4.5"  # the last model used
-    assert st["context"] == {"used": 151_003, "window": 200_000, "percent": 75.5}
-    assert st["tokens"] == {"input": 151_158, "output": 27, "cached": 151_150, "total": 151_185}
-    assert st["effort"] == "high"  # per-turn effort of the transcript beats the settings
-    assert st["skill"] == "linear"
-    assert st["mode"] == "yolo"  # --dangerously-skip-permissions
-    assert st["cost_usd"] is None and st["limits"] is None
-
-
-@pytest.mark.parametrize("model, overrides, expected", [
-    ("claude-opus-5-5", {"claude-opus-5-5": {"effortLevel": "high"}}, "high"),
-    ("claude-opus-5-5[1m]", {"claude-opus-5-5": {"effortLevel": "high"}}, "high"),
-    ("claude-opus-5-5[1m]", {"claude-opus-5-5": {"effortLevel": "high"},
-                             "claude-opus-5-5[1m]": {"effortLevel": "low"}}, "low"),
-    ("claude-sonnet-4-5", {"claude-opus-5-5": {"effortLevel": "high"}}, "xhigh"),
-    ("claude-opus-5-5", {"claude-opus-5-5": None}, "xhigh"),
-    ("claude-opus-5-5", [], "xhigh"),
-])
-def test_claude_effort_from_snapshot_model(env, model, overrides, expected):
-    """Without reported effort, use the running model even if the configured model differs."""
-    _claude_term(env)
-    config = env["home"] / ".claude"
-    config.mkdir()
-    (config / "settings.json").write_text(json.dumps({
-        "model": "opus", "effortLevel": "xhigh", "modelSettings": overrides,
-    }))
-    snap_dir = env["cache"] / "director" / "claude"
-    snap_dir.mkdir(parents=True)
-    (snap_dir / "t1.json").write_text(json.dumps({"model": {"id": model}, "saved_at": time.time()}))
-    assert _run_status("t1")["t1"]["effort"] == expected
-
-
-def test_claude_effort_before_first_turn(env):
-    _claude_term(env)
-    assert _run_status("t1")["t1"]["effort"] == "default"
-    config = env["home"] / ".claude"
-    (config / "sessions").mkdir(parents=True)
-    (config / "settings.json").write_text(json.dumps({
-        "effortLevel": "xhigh", "modelSettings": {"claude-opus-5-5": {"effortLevel": "high"}},
-    }))
-    session = config / "sessions" / "101.json"
-    data = {"sessionId": "current", "model": "claude-opus-5-5"}
-    session.write_text(json.dumps(data))
-    assert _run_status("t1")["t1"]["effort"] == "high"
-    session.write_text(json.dumps({**data, "effortLevel": "medium"}))
-    assert _run_status("t1")["t1"]["effort"] == "medium"
-    _claude_term(env, argv=["claude", "--effort", "max"])
-    assert _run_status("t1")["t1"]["effort"] == "max"
-
-
-def test_claude_effort_only_from_matching_session(env):
-    _claude_term(env)
-    config = env["home"] / ".claude"
-    (config / "sessions").mkdir(parents=True)
-    (config / "sessions" / "101.json").write_text(json.dumps({"sessionId": "current", "effort": "medium"}))
-    (config / "settings.json").write_text(json.dumps({"effortLevel": "xhigh"}))
-    snap_dir = env["cache"] / "director" / "claude"
-    snap_dir.mkdir(parents=True)
-    snap = snap_dir / "t1.json"
-    snap.write_text(json.dumps({"session_id": "other", "saved_at": time.time()}))
-    assert _run_status("t1")["t1"]["effort"] == "xhigh"
-    snap.write_text(json.dumps({"session_id": "current", "saved_at": time.time()}))
-    assert _run_status("t1")["t1"]["effort"] == "medium"
-    snap.write_text(json.dumps({"session_id": "current", "saved_at": time.time(), "effort": {"level": "low"}}))
-    assert _run_status("t1")["t1"]["effort"] == "low"
-
-
-def test_claude_transcript_is_parsed_incrementally(env):
-    """A second call only reads what was appended (the cached offset moves) and keeps the totals right."""
-    cache = cs.Cache()
-    path = _jsonl(env["tmp"] / "t.jsonl", [_assistant("a", inp=10, out=1)])
-    first = cs.parse_transcript(str(path), cache)
+    first = cs._parse_session_file(path, None)
+    assert first["session_id"] == "abc" and first["cwd"] == "/work/app"
+    assert first["provider"] == "openai" and first["model_id"] == "gpt-5"
+    assert first["model"] == "openai/gpt-5" and first["effort"] == "high"
+    assert first["context_used"] == 160
+    assert first["tokens_input"] == 100 and first["tokens_output"] == 20
+    assert first["tokens_cached"] == 50 and first["tokens_total"] == 180
+    assert first["cost_usd"] == pytest.approx(0.012)
+    assert first["updated_at"] == int(NOW_MS / 1000)
     assert first["offset"] == path.stat().st_size
-    with path.open("a") as fh:
-        fh.write(json.dumps(_assistant("b", inp=20, out=2, skill="deploy")) + "\n")
-        fh.write('{"type":"assistant","partial')  # line being written: not consumed yet
-    second = cs.parse_transcript(str(path), cache)
-    assert second["committed"]["input"] == 10 and second["last_usage"]["input"] == 20
-    assert second["skill"] == "deploy"
-    assert second["offset"] < path.stat().st_size
+    # Incremental read only consumes complete appended lines.
+    with path.open("a", encoding="utf-8") as f:
+        f.write(json.dumps(_message(inp=5, out=2, read=0, write=0, total=7, cost=0.003)) + "\n")
+    second = cs._parse_session_file(path, first)
+    assert second["tokens_input"] == 105 and second["tokens_output"] == 22
+    assert second["tokens_total"] == 187 and second["cost_usd"] == pytest.approx(0.015)
+    assert second["context_used"] == 5
+    assert second["offset"] == path.stat().st_size
+    # Partial line is ignored until finished.
+    before = path.stat().st_size
+    with path.open("a", encoding="utf-8") as f:
+        f.write('{"type":"message"')
+    third = cs._parse_session_file(path, second)
+    assert third["offset"] == before and third["tokens_total"] == 187
 
 
-def test_claude_window_priority():
-    """Snapshot, explicit context suffix, account catalog, then a legacy estimate."""
-    assert cs.claude_window("claude-sonnet-4-5", "Sonnet 4.5", 1000) == 200_000
-    assert cs.claude_window("next", "Next", 1000, catalog_size=800_000) == 800_000
-    assert cs.claude_window("next[1m]", None, 1000, catalog_size=800_000) == 1_000_000
-    assert cs.claude_window("next", None, 1000, size=64000, catalog_size=800_000) == 64000
-    assert cs.claude_window("claude-opus-4-6", None, 1000) == 200_000
-    assert cs.claude_window("claude-sonnet-4-5[1m]", None, 1000) == 1_000_000
-    assert cs.claude_window("x", "Sonnet 5 (1M context)", 1000) == 1_000_000
-    assert cs.claude_window("claude-haiku-4-5", None, 250_000) == 1_000_000
-    assert cs.claude_window("claude-opus-5-5", None, 10, size=500_000) == 500_000
+def _store(agent: Path):
+    data = {"openai": {"models": [
+        {"id": "gpt-5", "name": "GPT-5", "contextWindow": 400000, "reasoning": True},
+        {"id": "gpt-mini", "name": "GPT-5 mini", "contextWindow": 200000, "reasoning": False},
+    ]}}
+    (agent / "models-store.json").write_text(json.dumps(data))
 
 
-@pytest.mark.parametrize("model, label", [
-    ("claude-opus-5-5", "Opus 5.5"), ("claude-sonnet-4-5-20250929", "Sonnet 4.5"),
-    ("claude-3-5-sonnet-20241022", "Sonnet 3.5"), ("claude-haiku-5-5[1m]", "Haiku 5.5 (1M)"),
-    ("opus", "Opus"), ("weird/model", "weird/model"), (None, None),
-])
-def test_claude_label(model, label):
-    assert cs.claude_label(model) == label
-
-
-def test_claude_fresh_session_real_schema(env):
-    """Turn 0 snapshot as Claude Code 2.1.349 sends it: current_usage null → an empty 1M window, not unknown."""
-    _claude_term(env, argv=["claude"])
-    snap_dir = env["cache"] / "director" / "claude"
-    snap_dir.mkdir(parents=True)
-    (snap_dir / "t1.json").write_text(json.dumps({
-        "session_id": "e9df", "transcript_path": str(env["tmp"] / "none.jsonl"), "cwd": "/work/app",
-        "effort": {"level": "high"}, "model": {"id": "claude-opus-5-5", "display_name": "Opus 5.5"},
-        "workspace": {"current_dir": "/work/app", "project_dir": "/work/app", "added_dirs": []},
-        "version": "2.1.349", "output_style": {"name": "default"},
-        "cost": {"total_cost_usd": 0, "total_duration_ms": 10418},
-        "context_window": {"total_input_tokens": 0, "total_output_tokens": 0, "context_window_size": 1000000,
-                           "current_usage": None, "used_percentage": None, "remaining_percentage": None},
-        "exceeds_200k_tokens": False, "fast_mode": False, "thinking": {"enabled": True},
-        "rate_limits": {"five_hour": {"used_percentage": 27, "resets_at": 1797512400},
-                        "seven_day": {"used_percentage": 28, "resets_at": 1798020000}},
-        "saved_at": time.time(),
-    }))
-    st = _run_status("t1")["t1"]
-    assert st["context"] == {"used": 0, "window": 1_000_000, "percent": 0.0}
-    assert st["cost_usd"] == 0.0 and st["effort"] == "high" and st["mode"] == "safe"
-    assert [lim["label"] for lim in st["limits"]] == ["5h", "week"]
-
-
-def test_claude_safe_mode_and_stale_snapshot(env):
-    """A snapshot older than the terminal is ignored; no bypass anywhere means safe."""
-    _claude_term(env, argv=["claude", "--model", "sonnet"])
-    snap_dir = env["cache"] / "director" / "claude"
-    snap_dir.mkdir(parents=True)
-    (snap_dir / "t1.json").write_text(json.dumps({"saved_at": time.time() - 3600, "session_id": "old",
-                                                  "cost": {"total_cost_usd": 9}}))
-    st = _run_status("t1")["t1"]
-    assert st["session_id"] is None and st["cost_usd"] is None
-    assert st["mode"] == "safe" and st["model"] == "sonnet" and st["model_label"] == "Sonnet"
-
-
-def test_claude_snapshot_of_an_earlier_session_in_the_same_terminal(env):
-    """The lead's shell outlives its Claude sessions: a snapshot saved before the running Claude started is ignored."""
-    _claude_term(env, argv=["claude"])
-    snap_dir = env["cache"] / "director" / "claude"
-    snap_dir.mkdir(parents=True)
-    (snap_dir / "t1.json").write_text(json.dumps({"saved_at": time.time() - 30, "session_id": "old",
-                                                  "rate_limits": {"five_hour": {"used_percentage": 3}}}))
-    env["starts"][101] = time.time() - 5
-    st = _run_status("t1")["t1"]
-    assert st["session_id"] is None and st["limits"] is None
-    env["starts"][101] = time.time() - 60  # the same snapshot, written by the running process: kept
-    st = _run_status("t1")["t1"]
-    assert st["session_id"] == "old" and st["limits"][0]["label"] == "5h"
-
-
-def _limits_snapshot(env, addr, config: Path, age_s=0.0, **windows):
-    """A statusline snapshot of the account in `config`, written `age_s` ago; windows: name=(percent, resets_at)."""
-    folder = env["cache"] / "director" / "claude"
-    folder.mkdir(parents=True, exist_ok=True)
-    path, at = folder / f"{addr}.json", time.time() - age_s
-    path.write_text(json.dumps({"transcript_path": str(config / "projects" / "-work" / "s.jsonl"), "saved_at": at,
-                                "rate_limits": {k: {"used_percentage": p, "resets_at": r}
-                                                for k, (p, r) in windows.items()}}))
-    os.utime(path, (at, at))
-    cs._recent_limits.cache_clear()
-
-
-def _windows(limits):
-    return [(l["label"], l["percent"], l["resets_at"]) for l in limits or []]
-
-
-def test_claude_limits_keep_the_best_value_of_each_window(env):
-    """An idle session's later week-only, lower snapshot neither hides the 5h window nor lowers the week."""
-    config = env["home"] / ".claude"
-    now = int(time.time())
-    soon, later = now + 3600, now + 86400
-    _limits_snapshot(env, "t1", config, age_s=60, five_hour=(12, soon), seven_day=(40, later))
-    _limits_snapshot(env, "t9", config, seven_day=(33, later))
-    want = [("5h", 12.0, soon), ("week", 40.0, later)]
-    assert _windows(_run_status("--profile", "claude")["limits"]) == want
-    _claude_term(env, addr="t9", argv=["claude"])
-    assert _windows(_run_status("t9")["t9"]["limits"]) == want
-    # a new window (later reset) replaces a higher percent of the previous one
-    _limits_snapshot(env, "t3", config, five_hour=(1, soon + 18000), seven_day=(2, later + 604800))
-    assert _windows(_run_status("--profile", "claude")["limits"]) == [("5h", 1.0, soon + 18000),
-                                                                      ("week", 2.0, later + 604800)]
-
-
-def test_claude_limits_remember_a_window_its_only_snapshot_dropped(env):
-    """One terminal, one file: the window it stops reporting stays, at 0 % once reset, until it is too old."""
-    config = env["home"] / ".claude"
-    now = int(time.time())
-    _limits_snapshot(env, "t1", config, five_hour=(70, now - 5), seven_day=(40, now + 86400))
-    assert _windows(cs.profile_of("claude", "", None)["limits"])[0] == ("5h", 0.0, None)
-    _limits_snapshot(env, "t1", config, seven_day=(41, now + 86400))
-    assert _windows(cs.profile_of("claude", "", None)["limits"]) == [("5h", 0.0, None), ("week", 41.0, now + 86400)]
-    memory = env["cache"] / "director" / "claude-limits.json"
-    saved = memory.stat().st_mtime_ns
-    cs.profile_of("claude", "", None)
-    assert memory.stat().st_mtime_ns == saved  # nothing new: not rewritten
-    data = json.loads(memory.read_text())
-    data[str(config.resolve())]["windows"]["5h"]["seen"] = now - cs.LIMITS_MAX_AGE_S - 60
-    memory.write_text(json.dumps(data))
-    assert _windows(cs.profile_of("claude", "", None)["limits"]) == [("week", 41.0, now + 86400)]
-    assert "5h" not in json.loads(memory.read_text())[str(config.resolve())]["windows"]
-
-
-def test_claude_limits_ignore_old_snapshots(env):
-    config = env["home"] / ".claude"
-    _limits_snapshot(env, "t1", config, age_s=cs.LIMITS_MAX_AGE_S + 60, five_hour=(70, int(time.time()) + 3600))
-    assert cs.profile_of("claude", "", None)["limits"] is None
-    _claude_term(env, argv=["claude"])
-    env["terms"]["t1"]["created_ms"] = 0
-    assert _run_status("t1")["t1"]["limits"] is None
-
-
-def test_claude_limits_never_mix_accounts(env):
-    """Per config folder, also when two accounts share one `projects` folder through a symlink."""
-    default, work = env["home"] / ".claude", env["home"] / ".claude-work"
-    (default / "projects").mkdir(parents=True)
-    work.mkdir()
-    (work / "projects").symlink_to(default / "projects")
-    later = int(time.time()) + 3600
-    _limits_snapshot(env, "t1", default, five_hour=(10, later))
-    _limits_snapshot(env, "t2", work, seven_day=(90, later))
-    for _ in range(2):  # from the snapshots, then from memory
-        assert _windows(cs.profile_of("claude", "", None)["limits"]) == [("5h", 10.0, later)]
-        assert _windows(cs.profile_of("claude", str(work), None)["limits"]) == [("week", 90.0, later)]
-
-
-def _sign_in(env, uuid):
-    email = f"{uuid}@example.org"
-    (env["home"] / ".claude.json").write_text(json.dumps({"oauthAccount": {
-        "emailAddress": email, "accountUuid": uuid, "organizationUuid": "org"}, "pad": uuid * 2}))
-
-
-def test_claude_limits_forget_the_previous_account(env):
-    """Another sign-in in the same folder: the old 100 % and 5h window never come back, not even rewritten."""
-    config = env["home"] / ".claude"
-    now = int(time.time())
-    old = {"five_hour": (100, now + 3600), "seven_day": (100, now + 86400)}
-    _sign_in(env, "first")
-    _limits_snapshot(env, "t1", config, age_s=60, **old)
-    assert [l["percent"] for l in cs.profile_of("claude", "", None)["limits"]] == [100.0, 100.0]
-    memory = env["cache"] / "director" / "claude-limits.json"
-    assert "example.org" not in memory.read_text() and "first" not in memory.read_text()
-
-    (env["home"] / ".claude.json").write_text("{")  # unreadable: nothing changes
-    assert len(cs.profile_of("claude", "", None)["limits"]) == 2
-
-    _sign_in(env, "second")
-    _claude_term(env, argv=["claude"])
-    env["terms"]["t1"]["created_ms"] = 0
-    assert _run_status("t1")["t1"]["limits"] is None  # its own snapshot is the previous account's
-    _limits_snapshot(env, "t1", config, **old)  # re-emitted before the session's next response
-    assert _run_status("t1")["t1"]["limits"] is None
-    _limits_snapshot(env, "t2", config, seven_day=(7, now + 7200))  # an earlier reset than the old account's
-    want = [("week", 7.0, now + 7200)]
-    assert _windows(_run_status("t1")["t1"]["limits"]) == want
-    assert _windows(_run_status("--profile", "claude")["limits"]) == want
-
-
-# ---------------------------------------------------------------- Codex
-
-
-def _rollout(home: Path, name: str, cwd: str, start_iso: str, entries, mtime: float | None = None) -> Path:
-    path = home / ".codex" / "sessions" / "2026" / "12" / "17" / name
-    meta = {"timestamp": start_iso, "type": "session_meta",
-            "payload": {"id": name.removesuffix(".jsonl"), "timestamp": start_iso, "cwd": cwd, "base_instructions": {"text": "x" * 5000}}}
-    _jsonl(path, [meta] + entries)
-    if mtime:
-        os.utime(path, (mtime, mtime))
-    return path
-
-
-def _iso(ts: float) -> str:
-    return time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime(ts))
-
-
-def _token_count(inp, cached, out, last_inp, window=258400, primary=None, secondary=None, info=True):
-    payload = {"type": "token_count", "info": None, "rate_limits": None}
-    if info:
-        payload["info"] = {"total_token_usage": {"input_tokens": inp, "cached_input_tokens": cached,
-                                                 "output_tokens": out, "total_tokens": inp + out},
-                           "last_token_usage": {"input_tokens": last_inp, "cached_input_tokens": 0,
-                                                "output_tokens": 5, "total_tokens": last_inp + 5},
-                           "model_context_window": window}
-    if primary or secondary:
-        payload["rate_limits"] = {"primary": primary, "secondary": secondary}
-    return {"type": "event_msg", "payload": payload}
-
-
-def _turn(model="gpt-6.3-astra", effort="low", approval="never", sandbox="danger-full-access"):
-    return {"type": "turn_context", "payload": {"model": model, "effort": effort, "approval_policy": approval,
-                                                "sandbox_policy": {"type": sandbox}}}
-
-
-def _codex_term(env, addr="t2", cwd="/work/wt", created_ms=None, argv=None):
-    env["procs"][300] = [(300, argv or ["codex"])]
-    env["terms"][addr] = {"address": addr, "cwd": cwd, "created_ms": created_ms or NOW_MS - 600_000, "pid": 300,
-                          "labels": {"director.engine": "codex", "director.role": "dev"},
-                          "status": {"app": "codex", "state": "idle"},
-                          "foreground": {"argv": argv or ["mise", "codex"], "pid": 300}, "argv": argv or ["mise", "codex"]}
-
-
-def test_codex_rollout_selection_by_cwd_and_time(env):
-    """Ambiguous until an explicit ID is verified. Other folders and stale files are skipped."""
-    created = NOW_MS / 1000 - 600
-    _codex_term(env)
-    _rollout(env["home"], "rollout-a-before0001.jsonl", "/work/wt", _iso(created - 3600),
-             [_turn(model="old-model")], mtime=created - 3000)  # finished before the terminal
-    _rollout(env["home"], "rollout-b-othercwd01.jsonl", "/elsewhere", _iso(created + 120),  # newest, wrong cwd
-             [_turn(model="other-cwd")])
-    _rollout(env["home"], "rollout-c-first00001.jsonl", "/work/wt", _iso(created + 5), [_turn(model="first")])
-    _rollout(env["home"], "rollout-d-newest0001.jsonl", "/work/wt", _iso(created + 60),
-             [_turn(), _token_count(1000, 800, 50, 400)])
-    st = _run_status("t2")["t2"]
-    assert st["session_id"] is None and st["model"] is None
-    env["terms"]["t2"]["status"]["session_id"] = "rollout-d-newest0001"
-    assert _run_status("t2")["t2"]["model_label"] == "GPT-6.3 Astra"
-    env["procs"][300] = [(301, ["codex", "resume", "rollout-c-first00001"])]
-    st = _run_status("t2")["t2"]
-    assert st["model"] == "first" and st["session_id"] == "rollout-c-first00001"
-    env["procs"][300] = [(301, ["codex", "resume", "missing"])]
-    assert _run_status("t2")["t2"]["session_id"] is None
-
-
-def test_codex_resumed_session_falls_back_to_latest_modified(env):
-    """A session started before the terminal but written since (codex resume) is still found."""
-    created = NOW_MS / 1000 - 600
-    _codex_term(env)
-    _rollout(env["home"], "rollout-r-resumed001.jsonl", "/work/wt", _iso(created - 86400), [_turn(model="resumed")])
-    assert _run_status("t2")["t2"]["model"] == "resumed"
-
-
-def test_codex_token_count_and_limits(env):
-    """token_count: totals, context from last_token_usage input, window, 5h + week limits; last values win."""
-    created = NOW_MS / 1000 - 600
-    _codex_term(env)
-    _rollout(env["home"], "rollout-t-tokens0001.jsonl", "/work/wt", _iso(created + 1), [
-        _turn(effort="medium"),
-        _token_count(10, 0, 1, 10, primary={"used_percent": 1, "window_minutes": 300, "resets_at": 1}),
-        _turn(effort="high"),
-        _token_count(108837, 102006, 738, 16669,
-                     primary={"used_percent": 17.0, "window_minutes": 300, "resets_at": RESET_5H},
-                     secondary={"used_percent": 29.04, "window_minutes": 10080, "resets_at": 1797971899}),
-        _token_count(0, 0, 0, 0, info=False),  # rate-limit only event without info: info stays the last one
+def test_status_of_reads_pi_session(env, monkeypatch):
+    _store(env.agent)
+    path = _session(env.agent, "/work/app")
+    _jsonl(path, [
+        {"type": "session", "id": "abc", "cwd": "/work/app", "timestamp": "2026-12-17T08:00:00Z"},
+        _message(),
     ])
-    st = _run_status("t2")["t2"]
-    assert st["effort"] == "high" and st["mode"] == "yolo"
-    assert st["context"] == {"used": 16669, "window": 258400, "percent": 6.5}
-    assert st["tokens"] == {"input": 108837, "output": 738, "cached": 102006, "total": 109575}
-    assert st["limits"] == [{"label": "5h", "percent": 17.0, "resets_at": RESET_5H},
-                            {"label": "week", "percent": 29.0, "resets_at": 1797971899}]
-    assert st["skill"] is None and st["cost_usd"] is None and st["state"] == "idle"
+    info = {"cwd": "/work/app", "created_ms": NOW_MS, "pid": 100, "labels": {},
+            "status": {"app": "pi", "state": "working"},
+            "foreground": {"argv": ["pi-bolt", "--session-id", "abc", "--model", "openai/gpt-5"], "pid": 100,
+                           "cwd": "/work/app"}}
+    monkeypatch.setattr(cs, "_hc_get", lambda addr: info if addr == "t1" else None)
+    monkeypatch.setattr(cs, "_pi_process", lambda pid, argv: (pid, argv) if argv else (None, None))
+    monkeypatch.setattr(cs, "_proc_environ", lambda pid: {"PI_CODING_AGENT_DIR": str(env.agent)})
+    monkeypatch.setattr(cs, "_place_of", lambda cwd: {"cwd": cwd, "repo_name": "app"})
+    cache = {}
+    out = cs.status_of("t1", cache)
+    assert out["engine"] == "pi-bolt"
+    assert out["session_id"] == "abc"
+    assert out["model"] == "openai/gpt-5" and out["model_label"] == "GPT-5"
+    assert out["effort"] == "high"
+    assert out["context"] == {"used": 160, "window": 400000, "percent": 0.0}
+    assert out["tokens"] == {"input": 100, "output": 20, "cached": 50, "total": 180}
+    assert out["cost_usd"] == pytest.approx(0.012)
+    assert out["state"] == "working" and out["place"] == {"cwd": "/work/app", "repo_name": "app"}
+    assert str(path) in cache
+    assert "permission_mode" not in out and "account" not in out and "limits" not in out
 
 
-def test_codex_safe_mode_and_tail_across_chunks(env, monkeypatch):
-    """Approvals on → safe; the backwards reader stitches lines split across chunks."""
-    monkeypatch.setattr(cs, "TAIL_CHUNK", 64)
-    created = NOW_MS / 1000 - 600
-    _codex_term(env)
-    _rollout(env["home"], "rollout-s-safe000001.jsonl", "/work/wt", _iso(created + 1),
-             [_turn(approval="on-request", sandbox="workspace-write"), _token_count(5, 0, 1, 5)]
-             + [{"type": "response_item", "payload": {"type": "message", "text": "y" * 300}}] * 5)
-    st = _run_status("t2")["t2"]
-    assert st["mode"] == "safe" and st["tokens"]["input"] == 5
+def test_status_of_model_from_argv_without_session(env, monkeypatch):
+    _store(env.agent)
+    info = {"cwd": "/work/app", "created_ms": NOW_MS, "pid": 100, "status": {"app": "pi-bolt", "state": "idle"},
+            "foreground": {"argv": ["pi-bolt", "--model", "openai/gpt-mini", "--thinking", "low"],
+                           "pid": 100, "cwd": "/work/app"}}
+    monkeypatch.setattr(cs, "_hc_get", lambda addr: info)
+    monkeypatch.setattr(cs, "_pi_process", lambda pid, argv: (pid, argv))
+    monkeypatch.setattr(cs, "_proc_environ", lambda pid: {})
+    monkeypatch.setattr(cs, "_place_of", lambda cwd: None)
+    out = cs.status_of("t1", {})
+    assert out["model"] == "openai/gpt-mini" and out["model_label"] == "GPT-5 mini"
+    assert out["effort"] == "low" and out["context"] is None
+    assert out["session_id"] is None
 
 
-def test_codex_no_rollout_uses_argv(env):
-    """No rollout yet: mode and effort come from the command line."""
-    _codex_term(env, argv=["codex", "--dangerously-bypass-approvals-and-sandbox", "-c", 'model_reasoning_effort="xhigh"'])
-    st = _run_status("t2")["t2"]
-    assert st["engine"] == "codex" and st["mode"] == "yolo" and st["effort"] == "xhigh"
-    assert st["context"] is None and st["session_id"] is None
+def test_status_of_ignores_other_apps_and_reports_dropped_args(env, monkeypatch):
+    info = {"status": {"app": "bash", "state": "working"}, "foreground": {"argv": ["bash"], "pid": 1}}
+    monkeypatch.setattr(cs, "_hc_get", lambda addr: info)
+    monkeypatch.setattr(cs, "_pi_process", lambda pid, argv: (None, None))
+    assert cs.status_of("t1", {})["engine"] is None
+    env_dir = env.tmp / "herdr/data/director"
+    env_dir.mkdir(parents=True)
+    (env_dir / "leads.json").write_text(json.dumps({"t1": {
+        "started_at": NOW_MS, "engine": "pi-bolt", "launcher_pid": 1,
+        "wrapper": "resume:mise run lead"}}))
+    argv = ["pi-bolt", "--herdr-pi"]
+    assert cs._lead_dropped_args("t1", argv) == "mise run lead"
+    assert cs._lead_dropped_args("t1", ["pi-bolt", "--session", "abc"]) is None
+    (env_dir / "leads.json").write_text(json.dumps({"t1": {"wrapper": "system:lead.sh", "ended_at": NOW_MS}}))
+    assert cs._lead_dropped_args("t1", argv) is None
 
 
-@pytest.mark.parametrize("minutes, label", [(300, "5h"), (10080, "week"), (1440, "day"), (90, "90m"),
-                                            (2880, "2d"), (None, "?")])
-def test_limit_label(minutes, label):
-    assert cs.limit_label(minutes) == label
-
-
-# ---------------------------------------------------------------- engine detection and robustness
-
-
-def test_engine_detection_order(env):
-    """Label first, then hc's agent, then argv; nothing known → null engine."""
-    info = {"labels": {"director.engine": "codex"}, "status": {"app": "claude-code"}}
-    assert cs.detect_engine(info, []) == "codex"
-    assert cs.detect_engine({"status": {"app": "claude-code"}}, []) == "claude"
-    assert cs.detect_engine({"foreground": {"argv": ["mise", "codex"]}}, []) == "codex"
-    assert cs.detect_engine({}, [(1, ["bash"]), (2, ["/usr/bin/claude", "-c"])]) == "claude"
-    assert cs.detect_engine({"argv": ["bash"]}, []) is None
-    assert cs.detect_engine({"status": {"app": "gemini"}}, []) == "gemini"
-
-
-def test_basic_status_and_profile_skip_accounts(env, monkeypatch):
-    folder = env["tmp"] / "herdr/data/director"
-    folder.mkdir(parents=True)
-    agent = {"key": "cursor", "name": "Cursor", "run": ["agent"], "installed": True}
-    (folder / "agents.json").write_text(json.dumps({"agents": [agent, None]}))
-    # A wrapper or the underlying app must never override the selected engine label.
-    _claude_term(env, labels={"director.engine": "cursor"})
-    monkeypatch.setattr(cs, "process_tree", lambda pid: pytest.fail("no process inspection for basic engines"))
-    st = _run_status("t1")["t1"]
-    assert (st["engine"], st["engine_name"], st["state"]) == ("cursor", "Cursor", "working")
-    assert all(st[k] is None for k in ("account", "limits", "model", "effort", "mode"))
-    assert st["place"]["cwd"] == "/work/app"
-    (folder / "config.json").write_text(json.dumps({"engines": {"cursor": {"name": "Work Cursor"}}}))
-    assert _run_status("--profile", "cursor", "--account", "/other") == {
-        "engine": "cursor", "engine_name": "Work Cursor", "account": None, "limits": None}
-    (folder / "agents.json").write_text("oops")
-    assert _run_status("t1")["t1"]["engine_name"] == "cursor"
-
-
-def test_engine_proc_skips_wrappers():
-    """`mise claude` is a wrapper: the claude process is the one below it."""
-    procs = [(1, ["bash", "-c", "mise claude"]), (2, ["mise", "claude"]), (3, ["claude", "--effort", "high"])]
-    assert cs.engine_proc(procs, "claude") == (3, ["claude", "--effort", "high"])
-    assert cs.engine_proc([(4, ["node", "/x/bin/codex.js"])], "codex")[0] == 4
-
-
-def test_never_fails_on_garbage(env):
-    """Unknown terminals, garbage files and a broken cache still give a full JSON answer."""
-    cache_dir = env["cache"] / "director"
-    (cache_dir / "claude").mkdir(parents=True)
-    (cache_dir / "status-cache.json").write_text("{not json")
-    (cache_dir / "claude" / "t1.json").write_text("[1, 2")
-    tr = env["tmp"] / "bad.jsonl"
-    tr.write_bytes(b'\x00\xff garbage\n{"type":"assistant","message":"nope"}\n[1]\n{"type":"permission-mode"}\n')
-    _claude_term(env)
-    (env["home"] / ".claude" / "sessions").mkdir(parents=True)
-    (env["home"] / ".claude" / "sessions" / "101.json").write_text('{"sessionId": 5}')
-    _codex_term(env)
-    sessions = env["home"] / ".codex" / "sessions" / "2026" / "12" / "17"
-    sessions.mkdir(parents=True)
-    (sessions / "rollout-x.jsonl").write_bytes(b"\xff\xfe not json\n")
-    env["terms"]["t3"] = {"labels": "nope", "status": None, "pid": "x", "created_ms": "y"}
-    out = _run_status("t1", "t2", "t3", "missing")
-    assert set(out) == {"t1", "t2", "t3", "missing"}
-    for st in out.values():
-        assert set(st) == set(cs.empty_status())
-    assert out["missing"]["engine"] is None
-    assert cs.parse_transcript(str(tr), cs.Cache()).get("last_usage") is None
-
-
-def test_never_fails_when_engine_code_raises(env, monkeypatch):
-    """An exception inside an engine reader leaves nulls but keeps the engine and state."""
-    _claude_term(env)
-    monkeypatch.setattr(cs, "claude_status", lambda *a: 1 / 0)
-    st = _run_status("t1")["t1"]
-    assert st["engine"] == "claude" and st["state"] == "working" and st["model"] is None
-
-
-def test_cli_runs_as_script(tmp_path):
-    """The executable itself prints JSON and exits 0, even for terminals hc does not know."""
-    env = dict(os.environ, XDG_CACHE_HOME=str(tmp_path), PATH=str(tmp_path))
-    res = subprocess.run([sys.executable, str(BIN / "director-status"), "no-such-terminal-zz"],
-                         capture_output=True, text=True, env=env, timeout=10, check=False)
-    assert res.returncode == 0
-    assert json.loads(res.stdout)["no-such-terminal-zz"]["engine"] is None
-
-
-# ---------------------------------------------------------------- director-statusline
-
-STATUS_JSON = {
-    "hook_event_name": "Status", "session_id": "s-9", "transcript_path": "/tmp/x.jsonl", "cwd": "/nowhere",
-    "model": {"id": "claude-opus-5-5", "display_name": "Opus 5.5"},
-    "workspace": {"current_dir": "/nowhere", "project_dir": "/nowhere"},
-    "cost": {"total_cost_usd": 1.6},
-    "context_window": {"context_window_size": 200000, "used_percentage": 9.4},
-}
-
-
-def _statusline(tmp_path, stdin: bytes, **extra):
-    home = tmp_path / "home"
-    (home / ".claude").mkdir(parents=True, exist_ok=True)
-    env = {"HOME": str(home), "XDG_CACHE_HOME": str(tmp_path / "cache"), "PATH": os.environ.get("PATH", "")}
-    env.update(extra)
-    start = time.monotonic()
-    res = subprocess.run([sys.executable, str(BIN / "director-statusline")], input=stdin, capture_output=True,
-                         env=env, timeout=20, check=False)
-    return res, time.monotonic() - start, home
-
-
-def test_statusline_saves_snapshot_and_passes_through(tmp_path):
-    """The user's command gets the same stdin; its output is printed as is; the snapshot is saved."""
-    home = tmp_path / "home"
-    (home / ".claude").mkdir(parents=True)
-    script = tmp_path / "mine.sh"
-    script.write_text('#!/bin/sh\nprintf "MINE:"; wc -c | tr -d " "\n')
-    script.chmod(0o755)
-    (home / ".claude" / "settings.json").write_text(json.dumps({"statusLine": {"type": "command", "command": str(script)}}))
-    raw = json.dumps(STATUS_JSON).encode()
-    res, _, _ = _statusline(tmp_path, raw, HC_TERMINAL_ID="t42")
-    assert res.returncode == 0
-    assert res.stdout.decode().strip() == f"MINE:{len(raw)}"
-    snap = json.loads((tmp_path / "cache" / "director" / "claude" / "t42.json").read_text())
-    assert snap["session_id"] == "s-9" and abs(snap["saved_at"] - time.time()) < 30
-    assert not list((tmp_path / "cache" / "director" / "claude").glob(".*tmp"))
-
-
-def test_basic_statusline_skips_claude(tmp_path):
-    data = dict(STATUS_JSON, engine="gemini", engine_name="Gemini", state="blocked")
-    res, _, _ = _statusline(tmp_path, json.dumps(data).encode(), HC_TERMINAL_ID="t4",
-                            DIRECTOR_USER_STATUSLINE="echo unexpected")
-    assert res.returncode == 0 and res.stdout.decode().strip() == "Gemini · blocked"
-    assert not (tmp_path / "cache" / "director" / "claude").exists()
-    assert sl.compact_line({"engine": "agy"}) == "agy"
-
-
-def test_statusline_config_dir_and_self_reference(tmp_path):
-    """$CLAUDE_CONFIG_DIR settings are used; a statusLine that is director-statusline itself is ignored."""
-    conf = tmp_path / "conf"
-    conf.mkdir()
-    (conf / "settings.json").write_text(json.dumps({"statusLine": {"command": "director-statusline"}}))
-    res, _, _ = _statusline(tmp_path, json.dumps(STATUS_JSON).encode(), CLAUDE_CONFIG_DIR=str(conf))
-    assert res.stdout.decode().strip() == "Opus 5.5 · ctx 9% · $1.60"
-    (conf / "settings.json").write_text(json.dumps({"statusLine": {"command": "echo from-conf"}}))
-    res, _, _ = _statusline(tmp_path, json.dumps(STATUS_JSON).encode(), CLAUDE_CONFIG_DIR=str(conf))
-    assert res.stdout.decode().strip() == "from-conf"
-
-
-def test_statusline_fallback_line_and_no_terminal(tmp_path):
-    """No user command → compact line; no HC_TERMINAL_ID → nothing saved; fast."""
-    data = dict(STATUS_JSON)
-    data.pop("context_window")
-    data["context_window"] = {"context_window_size": 1_000_000,
-                              "current_usage": {"input_tokens": 1000, "cache_read_input_tokens": 91000}}
-    res, elapsed, _ = _statusline(tmp_path, json.dumps(data).encode())
-    assert res.returncode == 0
-    assert res.stdout.decode().strip() == "Opus 5.5 · ctx 9% · $1.60"
-    assert not (tmp_path / "cache" / "director" / "claude").exists()
-    assert elapsed < 2  # interpreter start included; the own overhead is far below
-
-
-def test_statusline_user_command_fails_or_prints_nothing(tmp_path):
-    """A failing user command falls back to the compact line."""
-    res, _, _ = _statusline(tmp_path, json.dumps(STATUS_JSON).encode(), DIRECTOR_USER_STATUSLINE="exit 3")
-    assert res.stdout.decode().strip() == "Opus 5.5 · ctx 9% · $1.60"
-
-
-@pytest.mark.parametrize("stdin", [b"", b"not json", b"[1,2]", b"\xff\xfe", b'{"model": 5, "cost": "x"}'])
-def test_statusline_never_fails_on_garbage(tmp_path, stdin):
-    """Garbage on stdin still prints a line and exits 0 (and saves nothing unless it is a JSON object)."""
-    res, _, _ = _statusline(tmp_path, stdin, HC_TERMINAL_ID="t1")
-    assert res.returncode == 0 and res.stdout.decode().strip()
-
-
-def test_compact_line_parts():
-    assert sl.compact_line({}) == "Claude"
-    assert sl.compact_line({"model": "x", "cost": {"total_cost_usd": 1234.5}}) == "x · $1,234.50"
-
-
-# ---------------------------------------------------------------- permission modes, access presets, accounts
-
-
-@pytest.mark.parametrize("perm", ["default", "acceptEdits", "plan", "auto", "bypassPermissions", "dontAsk"])
-def test_claude_permission_mode_raw(env, perm):
-    """Keep the raw permission mode as well as the matching Director profile."""
-    config = env["home"] / ".claude"
-    _claude_term(env, cwd="/work/app", pid=200, argv=["claude"])
-    (config / "sessions").mkdir(parents=True)
-    (config / "sessions" / "201.json").write_text(json.dumps({"sessionId": "pm-1", "cwd": "/work/app"}))
-    _jsonl(config / "projects" / "-work-app" / "pm-1.jsonl", [
-        {"type": "permission-mode", "permissionMode": "plan"},
-        {"type": "user", "permissionMode": perm, "message": {"role": "user", "content": "go"}},
-        _assistant("m1"),
+def test_defaults_settings_and_last_session(env):
+    _store(env.agent)
+    (env.agent / "settings.json").write_text(json.dumps({
+        "defaultProvider": "openai", "defaultModel": "gpt-5", "defaultThinkingLevel": "medium",
+        "modelThinkingLevels": {"openai/gpt-5": "high"}}))
+    data = cs.defaults_of()
+    assert data["engine"] == "pi-bolt" and data["model"] == "openai/gpt-5"
+    assert data["model_label"] == "GPT-5" and data["effort"] == "high"
+    assert data["source"] == {"model": "config", "effort": "config"}
+    assert "account" not in data
+    (env.agent / "settings.json").unlink()
+    _jsonl(_session(env.agent, "/old"), [
+        {"type": "session", "id": "old", "cwd": "/old"},
+        _message(provider="openai", model="gpt-mini", effort="low"),
     ])
-    st = _run_status("t1")["t1"]
-    assert st["permission_mode"] == perm
-    assert st["mode"] == {"bypassPermissions": "yolo", "auto": "auto"}.get(perm, "safe")
-    assert st["approval"] is None and st["sandbox"] is None
+    fallback = cs.defaults_of()
+    assert fallback["model"] == "openai/gpt-mini" and fallback["effort"] == "low"
+    assert fallback["source"] == {"model": "last_session", "effort": "last_session"}
 
 
-def test_claude_permission_mode_from_flags_or_unknown(env):
-    """No transcript: --dangerously-skip-permissions → bypassPermissions; nothing at all → null."""
-    _claude_term(env)
-    assert _run_status("t1")["t1"]["permission_mode"] == "bypassPermissions"
-    _claude_term(env, argv=["claude", "--permission-mode", "acceptEdits"])
-    assert _run_status("t1")["t1"]["permission_mode"] == "acceptEdits"
-    _claude_term(env, argv=["claude"])
-    st = _run_status("t1")["t1"]
-    assert st["permission_mode"] is None and st["mode"] == "safe"
-
-
-@pytest.mark.parametrize("approval, sandbox, want", [
-    ("never", "danger-full-access", ("never", "danger-full-access")),
-    ("on-request", "workspace-write", ("on-request", "workspace-write")),
-    ("untrusted", "read-only", ("untrusted", "read-only")),
-    ({"granular": {"sandbox_approval": False}}, "workspace-write", ("granular", "workspace-write")),
-])
-def test_codex_approval_and_sandbox_from_turn_context(env, approval, sandbox, want):
-    created = NOW_MS / 1000 - 600
-    _codex_term(env)
-    _rollout(env["home"], "rollout-p-policy0001.jsonl", "/work/wt", _iso(created + 1),
-             [{"type": "turn_context", "payload": {"model": "m", "approval_policy": approval,
-                                                   "sandbox_policy": {"type": sandbox, "network_access": False}}}])
-    st = _run_status("t2")["t2"]
-    assert (st["approval"], st["sandbox"]) == want
-    assert st["mode"] != "auto"
-    assert st["permission_mode"] is None
-
-
-@pytest.mark.parametrize("policy,sandbox,mode", [
-    ("on-request", "workspace-write", "auto"), ("never", "danger-full-access", "yolo"),
-    ("on-request", "read-only", "safe"),
-])
-def test_codex_engine_review_respects_live_policy(env, policy, sandbox, mode):
-    _codex_term(env, argv=["codex", "--approve-for-me"])
-    st = _run_status("t2")["t2"]
-    assert (st["mode"], st["sandbox"]) == ("auto", "workspace-write")
-    _rollout(env["home"], "rollout-p-policy0001.jsonl", "/work/wt", _iso(NOW_MS / 1000 - 599),
-             [{"type": "turn_context", "payload": {"approval_policy": policy, "sandbox_policy": {"type": sandbox}}}])
-    st = _run_status("t2")["t2"]
-    assert (st["mode"], st["approval"], st["sandbox"]) == (mode, policy, sandbox)
-
-
-@pytest.mark.parametrize("argv, want", [
-    (["codex", "--dangerously-bypass-approvals-and-sandbox"], ("never", "danger-full-access")),
-    (["mise", "codex", "--yolo"], ("never", "danger-full-access")),
-    (["codex", "--full-auto"], ("on-request", "workspace-write")),
-    (["codex", "-a", "untrusted", "--sandbox=read-only"], ("untrusted", "read-only")),
-    (["codex", "-c", 'approval_policy="on-request"', "-c", "sandbox_mode=workspace-write"], ("on-request", "workspace-write")),
-    (["bash", "-s", "x"], (None, None)),
-    (["mise", "codex"], (None, None)),
-])
-def test_codex_approval_and_sandbox_from_argv(env, argv, want):
-    """No rollout yet: the launch flags; a shell's own flags are not Codex's."""
-    _codex_term(env, argv=argv)
-    st = _run_status("t2")["t2"]
-    assert (st["approval"], st["sandbox"]) == want
-
-
-@pytest.mark.parametrize("engine, var", [("claude", "CLAUDE_CONFIG_DIR"), ("codex", "CODEX_HOME")])
-def test_unset_engine_account_overrides_status_environment(env, monkeypatch, engine, var):
-    """env -u on the engine must win even if the status reader inherited the variable."""
-    monkeypatch.setenv(var, str(env["home"] / "other"))
-    env["terms"]["t1"] = {"pid": 42}
-    env["procs"][42] = [(42, [engine])]
-    account = _run_status("t1")["t1"]["account"]
-    assert account["default"] and account["dir"] == str(env["home"] / f".{engine}")
-
-
-def test_claude_account_default_and_config_dir(env, monkeypatch):
-    """Default dir: ~/.claude.json email; CLAUDE_CONFIG_DIR of the process: <dir>/.claude.json, else the dir name."""
-    home = env["home"]
-    (home / ".claude").mkdir()
-    (home / ".claude.json").write_text(json.dumps({"oauthAccount": {"emailAddress": "me@work.com"}}))
-    _claude_term(env, argv=["claude"])
-    acc = _run_status("t1")["t1"]["account"]
-    assert acc == {"dir": os.path.realpath(home / ".claude"), "label": "me@work.com", "default": True}
-
-    personal = home / ".claude-personal"
-    personal.mkdir()
-    monkeypatch.setattr(cs, "_proc_env", lambda pid, key: str(personal) if key == "CLAUDE_CONFIG_DIR" else None)
-    acc = _run_status("t1")["t1"]["account"]
-    assert acc == {"dir": os.path.realpath(personal), "label": "claude-personal", "default": False}
-    (personal / ".claude.json").write_text(json.dumps({"oauthAccount": {"emailAddress": "me@example.com"}}))
-    assert _run_status("t1")["t1"]["account"]["label"] == "me@example.com"
-
-
-def test_claude_account_default_without_email(env):
-    _claude_term(env, argv=["claude"])
-    acc = _run_status("t1")["t1"]["account"]
-    assert acc["label"] == "default" and acc["default"] is True
-
-
-def test_account_label_is_cached_by_mtime_and_size(env, monkeypatch):
-    """The big ~/.claude.json is parsed once while it does not change."""
-    home = env["home"]
-    (home / ".claude.json").write_text(json.dumps({"oauthAccount": {"emailAddress": "a@b.com"}}))
+def test_model_choices_uses_enabled_models_and_list_models_cache(env, monkeypatch):
+    _store(env.agent)
+    (env.agent / "settings.json").write_text(json.dumps({"enabledModels": ["openai/gpt-mini"]}))
     calls = []
-    real = cs._claude_identity
-    monkeypatch.setattr(cs, "_claude_identity", lambda p: calls.append(p) or real(p))
-    cache = cs.Cache()
-    for _ in range(3):
-        assert cs.account_of("claude", home / ".claude", cache)["label"] == "a@b.com"
+
+    def fake_run(argv, **kwargs):
+        calls.append(argv)
+        return SimpleNamespace(returncode=0, stdout=(
+            "provider model window context maxoutput thinking\n"
+            "openai gpt-5 400k text yes\n"
+            "anthropic claude-x 200k text no\n"))
+
+    monkeypatch.setattr(cs.subprocess, "run", fake_run)
+    choices = cs.model_choices()
+    assert choices[0] == {"id": "openai/gpt-mini", "label": "GPT-5 mini"}
+    assert any(c["id"] == "anthropic/claude-x" for c in choices)
+    assert calls == [["pi-bolt", "--list-models"]]
+    # Cached for the day: a second call does not invoke pi-bolt.
+    assert cs.model_choices() == choices
     assert len(calls) == 1
-    (home / ".claude.json").write_text(json.dumps({"oauthAccount": {"emailAddress": "new@b.com"}}))
-    assert cs.account_of("claude", home / ".claude", cache)["label"] == "new@b.com"
+    details = cs.model_choices(details=True)
+    assert details["source"] == "pi-bolt"
+    assert details["effort_fallback"] is False
+    assert "off" in details["efforts"] and "max" in details["efforts"]
+    mini = next(m for m in details["models"] if m["id"] == "openai/gpt-mini")
+    assert mini["efforts"] == []
+    full = next(m for m in details["models"] if m["id"] == "openai/gpt-5")
+    assert full["efforts"] == list(cs.THINKING_LEVELS)
 
 
-def _jwt(claims: dict) -> str:
-    import base64
-    enc = lambda d: base64.urlsafe_b64encode(json.dumps(d).encode()).decode().rstrip("=")
-    return f"{enc({'alg': 'none'})}.{enc(claims)}.sig"
+def test_parse_session_file_resets_on_truncation(env):
+    path = _jsonl(env.agent / "trunc.jsonl", [
+        {"type": "session", "id": "t1", "cwd": "/work/app"},
+        _message(inp=100, out=20, read=0, write=0, total=120, cost=0.01),
+        _message(inp=200, out=40, read=0, write=0, total=240, cost=0.02),
+    ])
+    first = cs._parse_session_file(path, None)
+    assert first["tokens_total"] == 360 and first["cost_usd"] == pytest.approx(0.03)
+    # Truncate/rewrite the file to a smaller size: totals must reset, not double-count.
+    with path.open("w", encoding="utf-8") as f:
+        f.write(json.dumps({"type": "session", "id": "t1", "cwd": "/work/app"}) + "\n")
+        f.write(json.dumps(_message(inp=10, out=5, read=0, write=0, total=15, cost=0.001)) + "\n")
+    second = cs._parse_session_file(path, first)
+    assert second["tokens_total"] == 15 and second["cost_usd"] == pytest.approx(0.001)
 
 
-def test_codex_account_jwt_label(env, monkeypatch):
-    """Codex: the email claim of auth.json's id_token (else the profile claim); CODEX_HOME of the process."""
-    home = env["home"]
-    (home / ".codex").mkdir()
-    (home / ".codex" / "auth.json").write_text(json.dumps({"tokens": {"id_token": _jwt({"email": "dev@openai.example"}),
-                                                                        "access_token": "secret"}}))
-    _codex_term(env)
-    acc = _run_status("t2")["t2"]["account"]
-    assert acc == {"dir": os.path.realpath(home / ".codex"), "label": "dev@openai.example", "default": True}
-
-    other = home / ".codex-work"
-    other.mkdir()
-    (other / "auth.json").write_text(json.dumps({"tokens": {"id_token": _jwt(
-        {"https://api.openai.com/profile": {"email": "w@corp.example"}})}}))
-    monkeypatch.setattr(cs, "_proc_env", lambda pid, key: str(other) if key == "CODEX_HOME" else None)
-    env["procs"][300] = [(300, ["mise", "codex"]), (301, ["codex"])]
-    acc = _run_status("t2")["t2"]["account"]
-    assert acc == {"dir": os.path.realpath(other), "label": "w@corp.example", "default": False}
-    cache_text = (env["cache"] / "director" / "status-cache.json").read_text()
-    assert "secret" not in cache_text and "id_token" not in cache_text
+def test_dropped_args_lead_playbook_and_dev_wrapper(env):
+    env_dir = env.tmp / "herdr/data/director"
+    env_dir.mkdir(parents=True)
+    (env_dir / "leads.json").write_text(json.dumps({
+        "t1": {"started_at": NOW_MS, "wrapper": "playbook:mise run lead"},
+        "t2": {"started_at": NOW_MS, "wrapper": "argument:wrapper.sh"},
+    }))
+    argv = ["pi-bolt", "--herdr-pi"]
+    assert cs._lead_dropped_args("t1", argv) == "mise run lead"
+    assert cs._lead_dropped_args("t2", argv) == "wrapper.sh"
+    assert cs._lead_dropped_args("t1", ["pi-bolt", "--append-system-prompt", "hi"]) is None
+    # Dev terminal wrapper label triggers when --model or --thinking was dropped.
+    assert cs._lead_dropped_args("d1", argv, {"director.wrapper": "model:my-pi"}) == "my-pi"
+    assert cs._lead_dropped_args("d1", ["pi-bolt", "--model", "p/m"], {"director.wrapper": "model:my-pi"}) is None
+    assert cs._lead_dropped_args("d1", argv, {"director.wrapper": "effort:my-pi"}) == "my-pi"
+    assert cs._lead_dropped_args("d1", ["pi-bolt", "--thinking", "high"], {"director.wrapper": "effort:my-pi"}) is None
 
 
-@pytest.mark.parametrize("token", [None, "", "a.b", "x.!!!.y", 5])
-def test_codex_account_bad_token(env, token):
-    home = env["home"]
-    (home / ".codex").mkdir()
-    (home / ".codex" / "auth.json").write_text(json.dumps({"tokens": {"id_token": token}}))
-    assert cs.account_of("codex", home / ".codex", None) == {"dir": os.path.realpath(home / ".codex"),
-                                                             "label": "default", "default": True}
+def test_status_of_app_pi_without_proc_argv_and_session_dir_env(env, monkeypatch):
+    _store(env.agent)
+    custom_sessions = env.tmp / "custom-sessions"
+    monkeypatch.setenv("PI_CODING_AGENT_SESSION_DIR", str(custom_sessions))
+    path = custom_sessions / cs.encode_cwd("/work/app") / "2026-12-17T08-00-00Z_abc.jsonl"
+    _jsonl(path, [
+        {"type": "session", "id": "abc", "cwd": "/work/app"},
+        _message(),
+    ])
+    info = {"cwd": "/work/app", "created_ms": NOW_MS, "pid": 100, "labels": {},
+            "status": {"app": "pi", "state": "idle"}, "foreground": {"pid": 100, "cwd": "/work/app"}}
+    monkeypatch.setattr(cs, "_hc_get", lambda addr: info)
+    monkeypatch.setattr(cs, "_pi_process", lambda pid, argv: (None, None))
+    monkeypatch.setattr(cs, "_place_of", lambda cwd: None)
+    out = cs.status_of("t1", {})
+    assert out["engine"] == "pi-bolt" and out["session_id"] == "abc"
+    assert out["model"] == "openai/gpt-5" and out["state"] == "idle"
+    assert out["dropped_args"] is None
 
 
-def test_unknown_engine_has_null_account(env):
-    env["terms"]["t9"] = {"address": "t9", "cwd": "/x", "pid": 900, "status": {"state": "idle"}, "argv": ["bash"]}
-    st = _run_status("t9")["t9"]
-    assert st["engine"] is None and st["account"] is None and set(st) == set(cs.empty_status())
+def test_list_models_splits_multiword_director_pi_bolt(env, monkeypatch):
+    monkeypatch.setenv("DIRECTOR_PI_BOLT", "env FOO=1 pi-bolt --flag")
+    seen = []
+
+    def fake_run(argv, **kwargs):
+        seen.append(argv)
+        return SimpleNamespace(returncode=0, stdout="provider model ctx max think\np m 100k 16k yes\n")
+
+    monkeypatch.setattr(cs.subprocess, "run", fake_run)
+    rows = cs._list_models(refresh=True)
+    assert seen == [["env", "FOO=1", "pi-bolt", "--flag", "--list-models"]]
+    assert rows and rows[0]["id"] == "p/m"
 
 
-# ---------------------------------------------------------------- place
-
-
-def test_place_of_main_checkout_worktree_and_plain_folder(tmp_path):
-    """Repository, branch and worktree flag read from the .git files; a plain folder gives only its cwd."""
-    import subprocess
-    repo = tmp_path / "proj"
-    env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
-    run = lambda *a, cwd=repo: subprocess.run(a, cwd=cwd, env=env, check=True, capture_output=True)
-    repo.mkdir()
-    run("git", "init", "-q", "-b", "main")
-    run("git", "-c", "user.name=t", "-c", "user.email=t@e", "commit", "-q", "--allow-empty", "-m", "x")
-    run("git", "worktree", "add", "-q", ".director/worktrees/fix", "-b", "director/fix")
-    (repo / "src").mkdir()
-    p = cs.place_of(str(repo / "src"))
-    assert (p["repo_name"], p["branch"], p["worktree"], p["root"]) == ("proj", "main", False, str(repo))
-    w = cs.place_of(str(repo / ".director/worktrees/fix"))
-    assert (w["repo"], w["branch"], w["worktree"]) == (str(repo.resolve()), "director/fix", True)
-    plain = tmp_path / "plain"
-    plain.mkdir()
-    assert cs.place_of(str(plain)) == {"cwd": str(plain), "root": None, "repo": None, "repo_name": None,
-                                       "branch": None, "worktree": False}
-    assert cs.place_of(None) is None
-
-
-# ---------------------------------------------------------------- profile
-
-
-def test_profile_codex_newest_rollout_limits_and_expired_window(env):
-    """--profile: the account and the newest rollout's limits; a window already reset reads 0 %."""
-    now = time.time()
-    _rollout(env["home"], "rollout-old.jsonl", "/x", _iso(now - 7200),
-             [_token_count(1, 0, 1, 1, secondary={"used_percent": 90, "window_minutes": 10080, "resets_at": int(now + 9999)})],
-             mtime=now - 7200)
-    _rollout(env["home"], "rollout-new.jsonl", "/y", _iso(now - 60),
-             [_token_count(1, 0, 1, 1, primary={"used_percent": 70, "window_minutes": 300, "resets_at": int(now - 5)},
-                           secondary={"used_percent": 30, "window_minutes": 10080, "resets_at": int(now + 9999)})],
-             mtime=now - 60)
-    import io
+def test_main_prints_json(env, monkeypatch):
     import contextlib
+    import io
+    monkeypatch.setattr(cs, "status_of", lambda addr, cache: {"engine": "pi-bolt", "addr": addr})
     buf = io.StringIO()
     with contextlib.redirect_stdout(buf):
-        assert cs.main(["--profile", "codex"]) == 0
-    out = json.loads(buf.getvalue())
-    assert out["engine"] == "codex" and out["account"]["default"] is True
-    assert out["limits"] == [{"label": "5h", "percent": 0.0, "resets_at": None},
-                             {"label": "week", "percent": 30.0, "resets_at": int(now + 9999)}]
+        assert cs.main(["t1", "t2"]) == 0
+    data = json.loads(buf.getvalue())
+    assert data["t1"]["addr"] == "t1" and data["t2"]["addr"] == "t2"
+    assert cs.main(["--bad"]) == 2
 
 
-def test_profile_claude_uses_a_snapshot_of_that_account_only(env):
-    """--profile claude --account DIR: limits from the snapshots whose transcript lives in DIR."""
-    personal = env["home"] / ".claude-personal"
-    (personal / "projects").mkdir(parents=True)
-    snap_dir = env["cache"] / "director" / "claude"
-    snap_dir.mkdir(parents=True)
-    (snap_dir / "t1.json").write_text(json.dumps({"transcript_path": str(personal / "projects" / "a.jsonl"),
-        "rate_limits": {"five_hour": {"used_percentage": 12, "resets_at": int(time.time() + 600)}}}))
-    (snap_dir / "t2.json").write_text(json.dumps({"transcript_path": str(env["home"] / ".claude/projects/b.jsonl"),
-        "rate_limits": {"five_hour": {"used_percentage": 99}}}))
-    (env["home"] / "alias").symlink_to(personal)
-    out = cs.profile_of("claude", "~/alias", None)
-    for account in ("default", "~/gone"):
-        profile = cs.profile_of("claude", account, None)
-        assert profile["account"]["default"] and profile["limits"][0]["percent"] == 99
-        assert cs.defaults_of("claude", account)["account"] == profile["account"]
-    assert out["account"]["dir"] == str(personal) and [l["percent"] for l in out["limits"]] == [12.0]
-    assert cs.profile_of("nope", "", None) == {"engine": None, "account": None, "limits": None}
-
-
-@pytest.mark.parametrize("engine", ["claude", "codex"])
-@pytest.mark.parametrize("procs", [False, True])
-def test_unverified_process_never_assumes_account(env, monkeypatch, engine, procs):
-    monkeypatch.setenv("CODEX_HOME", "/helper")
-    monkeypatch.setenv("CLAUDE_CONFIG_DIR", "/helper")
-    monkeypatch.setattr(cs, "_proc_env", lambda pid, key: None)
-    env["terms"]["t"] = {"pid": 42, "labels": {"director.engine": engine}, "cwd": "/work",
-                         "argv": ["env", "CODEX_HOME=/other", "CLAUDE_CONFIG_DIR=/other", engine]}
-    env["procs"][42] = [(42, [engine])] if procs else []
-    _rollout(env["home"], "rollout-other.jsonl", "/work", _iso(time.time()), [_turn()])
-    st = _run_status("t")["t"]
-    assert st["engine"] == engine and st["account"] is None and st["session_id"] is None
-    assert st["model_default"] is None and st["model_label"] is None
-
-
-def _non_dumpable_engine(env, monkeypatch, engine, wrapper_env, wrapper=None, engine_pid=301):
-    """Terminal 300 = `mise <engine>` (readable environment) whose child, the engine, denies its environment."""
-    env["terms"]["t"] = {"pid": 300, "labels": {"director.engine": engine}, "cwd": "/work",
-                         "argv": wrapper or ["mise", engine]}
-    env["procs"][300] = [(300, wrapper or ["mise", engine]), (engine_pid, [engine, "--yolo"]), (302, ["rg", "x"])]
-    env["parents"].update({engine_pid: 300, 302: engine_pid, 300: 1})
-    monkeypatch.setattr(cs, "_proc_env", lambda pid, key: wrapper_env.get(key, "") if pid == 300 else None)
-    return _run_status("t")["t"]["account"]
-
-
-@pytest.mark.parametrize("engine, key", [("codex", "CODEX_HOME"), ("claude", "CLAUDE_CONFIG_DIR")])
-def test_non_dumpable_engine_reads_its_wrapper_environment(env, monkeypatch, engine, key):
-    """Codex 0.178 makes its process non-dumpable (/proc/<pid>/environ denied): read the env/mise wrapper it inherits
-    its environment from, inside the terminal's own tree."""
-    other = env["home"] / f".{engine}-work"
-    other.mkdir()
-    acc = _non_dumpable_engine(env, monkeypatch, engine, {"HOME": str(env["home"]), key: str(other)})
-    assert acc["dir"] == os.path.realpath(other) and acc["default"] is False
-    acc = _non_dumpable_engine(env, monkeypatch, engine, {"HOME": str(env["home"])})
-    assert acc["dir"] == os.path.realpath(env["home"] / f".{engine}") and acc["default"] is True
-
-
-def test_non_dumpable_codex_full_status_from_wrapper(env, monkeypatch):
-    """Account, session and model found again once the account dir comes from the wrapper."""
-    created = NOW_MS / 1000 - 600
-    _rollout(env["home"], "rollout-a-session0001.jsonl", "/work", _iso(created + 5),
-             [_turn(), _token_count(1000, 800, 50, 400, primary={"used_percent": 12, "window_minutes": 300})])
-    _non_dumpable_engine(env, monkeypatch, "codex", {"HOME": str(env["home"])})
-    env["terms"]["t"]["created_ms"] = created * 1000
-    st = _run_status("t")["t"]
-    assert st["account"]["default"] and st["session_id"] == "rollout-a-session0001"
-    assert st["model"] == "gpt-6.3-astra" and st["limits"][0]["percent"] == 12.0
-
-
-@pytest.mark.parametrize("engine", ["claude", "codex"])
-@pytest.mark.parametrize("wrapper", [["bash"], ["bash", "-c", "CODEX_HOME=/x CLAUDE_CONFIG_DIR=/x codex claude"],
-                                     ["mise", "run", "dev"], ["zsh", "-l"]])
-def test_non_dumpable_engine_never_trusts_a_shell_or_foreign_parent(env, monkeypatch, engine, wrapper):
-    """A shell can prefix or export variables its child gets and it lacks itself: no account rather than a guess."""
-    assert _non_dumpable_engine(env, monkeypatch, engine, {"HOME": str(env["home"])}, wrapper=wrapper) is None
-
-
-@pytest.mark.parametrize("engine", ["claude", "codex"])
-def test_non_dumpable_engine_never_reads_outside_the_terminal_tree(env, monkeypatch, engine):
-    """The engine is the terminal's root: its parent (Herdr) is not the terminal's and never supplies the account."""
-    env["terms"]["t"] = {"pid": 301, "labels": {"director.engine": engine}, "cwd": "/work", "argv": [engine]}
-    env["procs"][301] = [(301, [engine])]
-    env["parents"][301] = 300
-    monkeypatch.setattr(cs, "_proc_env", lambda pid, key: str(env["home"]) if pid == 300 and key == "HOME" else
-                        ("" if pid == 300 else None))
-    assert _run_status("t")["t"]["account"] is None
-
-
-@pytest.mark.parametrize("engine, key", [("codex", "CODEX_HOME"), ("claude", "CLAUDE_CONFIG_DIR")])
-def test_macos_ps_non_dumpable_engine_uses_wrapper(tmp_path, monkeypatch, engine, key):
-    """ps shows no environment for the engine: the `mise <engine>` parent's applies."""
-    monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
-    monkeypatch.setattr(cs, "HAS_PROC", False)
-    cs._ps_table.cache_clear()
-    monkeypatch.setattr(cs, "hc_get", lambda addr: {"pid": 20, "cwd": "/work"})
-    start = "Thu Dec 17 10:11:12 2026"
-    account = tmp_path / "acct"
-    rows = f" 20 1 {start} mise {engine}\n 21 20 {start} /opt/bin/{engine}\n"
-
-    def run(args, **kw):
-        if args[1] == "eww":
-            if args[-1] == "20":
-                return subprocess.CompletedProcess(args, 0, f"PID TT STAT TIME COMMAND\n 20 s003 S+ 0:02.03 "
-                                                            f"mise {engine} HOME={tmp_path} {key}={account}")
-            return subprocess.CompletedProcess(args, 0, "PID TT STAT TIME COMMAND\n")
-        return subprocess.CompletedProcess(args, 0, rows)
-    monkeypatch.setattr(cs.subprocess, "run", run)
-    try:
-        assert _run_status("t")["t"]["account"]["dir"] == str(account)
-    finally:
-        cs._ps_table.cache_clear()
-
-
-@pytest.mark.parametrize("engine, key", [("codex", "CODEX_HOME"), ("claude", "CLAUDE_CONFIG_DIR")])
-def test_macos_ps(tmp_path, monkeypatch, engine, key):
-    monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
-    monkeypatch.setattr(cs, "HAS_PROC", False)
-    monkeypatch.setattr(cs, "hc_get", lambda addr: {"pid": 20, "cwd": "/work"})
-    start = "Thu Dec 17 10:11:12 2026"
-    command = f"/opt/bin/{engine} --model custom"
-    account = tmp_path / "my account"
-    rows = f" 20 1 {start} mise {engine}\n garbage\n 21 20 {start} {command}\n 99 1 {start} claude"
-    environ = f"HOME={tmp_path} {key}={account} PATH=/bin"
-
-    def run(args, **kw):
-        assert kw["env"]["LC_ALL"] == "C"
-        if args[1] == "eww":
-            assert args == ["ps", "eww", "-p", "21"]
-            data = f"PID TT STAT TIME COMMAND\n 21 s003 S+ 0:02.03 {command} {environ}"
-        else:
-            assert str(os.getuid()) in args and args[-1] == "pid=,ppid=,lstart=,command="
-            data = rows
-        return subprocess.CompletedProcess(args, 0, data)
-    monkeypatch.setattr(cs.subprocess, "run", run)
-    st = _run_status("t")["t"]
-    assert st["model"] == "custom" and st["account"]["dir"] == str(account)
-    assert cs._proc_start(21) == time.mktime(time.strptime(start, "%a %b %d %H:%M:%S %Y"))
-    assert cs._proc_env(123, key) is None
-    environ = f"HOME={tmp_path} PATH=/bin"
-    assert _run_status("t")["t"]["account"]["default"]
-    environ = ""
-    assert _run_status("t")["t"]["account"] is None
-
-
-def test_profile_codex_global_mtime_and_cached_limits(env, monkeypatch):
-    now = time.time()
-    for i, pct in enumerate([5, 83]):
-        path = _rollout(env["home"], f"rollout-{pct}.jsonl", "/work", _iso(now - 3600),
-                        [_token_count(1, 0, 1, 1, primary={"used_percent": pct}),
-                         _token_count(1, 0, 1, 1, primary={"used_percent": None})], mtime=now - 100 + i)
-        if pct == 83:
-            older = path.parent.parent / "01"
-            older.mkdir()
-            path.rename(older / path.name)
-    for i in range(25):
-        _rollout(env["home"], f"rollout-empty-{i}.jsonl", "/work", _iso(now), [_turn()])
-    assert _run_status("--profile", "codex")["limits"][0]["percent"] == 83
-    monkeypatch.setattr(cs, "read_rollout_tail", lambda p: pytest.fail("unchanged rollout parsed again"))
-    assert _run_status("--profile", "codex")["limits"][0]["percent"] == 83
-
-
-def test_statusline_ignores_both_project_settings(tmp_path):
-    project = tmp_path / "repo"
-    (project / ".claude").mkdir(parents=True)
-    for file in ("settings.local.json", "settings.json"):
-        (project / ".claude" / file).write_text('{"statusLine":{"command":"echo PROJECT"}}')
-    raw = json.dumps({"workspace": {"project_dir": str(project)}, "cwd": str(project)}).encode()
-    res, _, home = _statusline(tmp_path, raw)
-    assert res.stdout.strip() == b"Claude"
-    (home / ".claude/settings.json").write_text('{"statusLine":{"command":"echo HOME"}}')
-    assert _statusline(tmp_path, raw)[0].stdout.strip() == b"HOME"
-    assert _statusline(tmp_path, raw, DIRECTOR_USER_STATUSLINE="echo MINE")[0].stdout.strip() == b"MINE"
-    assert _statusline(tmp_path, raw, DIRECTOR_USER_STATUSLINE="")[0].stdout.strip() == b"Claude"
-
-
-def test_private_concurrent_saves(env, monkeypatch):
-    from concurrent.futures import ThreadPoolExecutor
-    monkeypatch.setenv("HC_TERMINAL_ID", "t1")
-    root = cs.cache_root()
-    (root / "claude").mkdir(parents=True)
-    victim = env["tmp"] / "victim"
-    victim.write_text("unchanged")
-    for path in (root / f".status-cache.json.{os.getpid()}.tmp", root / "claude" / f".t1.{os.getpid()}.tmp"):
-        path.symlink_to(victim)
-
-    def save(i):
-        sl.save_snapshot({"id": i})
-        cache = cs.Cache()
-        cache.put("entry", {"id": i})
-        cache.save()
-
-    with ThreadPoolExecutor(max_workers=4) as pool:
-        list(pool.map(save, range(16)))
-    assert victim.read_text() == "unchanged"
-    for path in (root / "status-cache.json", root / "claude/t1.json"):
-        assert json.loads(path.read_text())
-        assert path.stat().st_mode & 0o777 == 0o600
-    before = set(root.rglob("*"))
-    monkeypatch.setattr(os, "replace", lambda *args: (_ for _ in ()).throw(OSError()))
-    with pytest.raises(OSError):
-        sl.save_snapshot({"id": 2})
-    cache = cs.Cache()
-    cache.put("bad", {})
-    cache.save()
-    assert set(root.rglob("*")) == before
-
-
-# ---------------------------------------------------------------- account defaults
-
-
-@pytest.mark.parametrize("engine, filename", [("claude", "settings.json"), ("codex", "config.toml")])
-def test_defaults_unknown_and_read_only(env, engine, filename):
-    folder = env["home"] / f".{engine}"
-    folder.mkdir()
-    (folder / filename).write_bytes(b"\xffbroken")
-    out = _run_status("defaults", "--engine", engine, "--json")
-    assert out == {"engine": engine, "account": {"dir": os.path.realpath(folder), "default": True, "label": "default"},
-                   "model": None, "model_label": None, "effort": None, "source": {"model": "unknown", "effort": "unknown"}}
-    assert not env["cache"].exists()
-    assert list(folder.iterdir()) == [folder / filename]
-
-
-def test_claude_defaults_account_and_environment(env, monkeypatch):
-    folder = env["home"] / ".claude-work"
-    folder.mkdir()
-    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(folder))
-    monkeypatch.setenv("ANTHROPIC_MODEL", "claude-sonnet-4-5")
-    (folder / "settings.json").write_text(json.dumps({
-        "model": "claude-opus-5-5[1m]", "effortLevel": "medium",
-        "modelSettings": {"claude-opus-5-5": {"effortLevel": "high"}},
+def test_model_choices_includes_models_json_cost_and_enabled_filter(env, monkeypatch):
+    (env.agent / "models-store.json").write_text(json.dumps({
+        "google": {"models": [
+            {"id": "gemini-carbon", "name": "Gemini Carbon", "contextWindow": 1048576,
+             "maxTokens": 32768, "reasoning": True, "input": ["text", "image"],
+             "cost": {"input": 4, "output": 20, "cacheRead": 0.2, "cacheWrite": 0}},
+            {"id": "gemini-unlisted", "name": "Gemini Unlisted", "contextWindow": 500000,
+             "reasoning": False},
+        ]},
     }))
-    out = _run_status("defaults", "--engine", "claude")
-    assert out["account"]["dir"] == os.path.realpath(folder)
-    assert (out["model"], out["model_label"], out["effort"]) == ("claude-opus-5-5[1m]", "Opus 5.5 (1M)", "high")
-    assert out["source"] == {"model": "settings", "effort": "settings"}
-    out = _run_status("defaults", "--engine", "claude", "--account", "default")
-    assert out["account"]["default"] and out["model_label"] == "Sonnet 4.5"
-    assert out["source"] == {"model": "settings", "effort": "unknown"}
-    _claude_term(env)
-    assert _run_status("t1")["t1"]["model_default"] is None  # status reader's environment is unrelated
-
-
-def test_claude_defaults_alias_and_live_override(env):
-    folder = env["home"] / ".claude"
-    tr = _jsonl(folder / "projects" / "-work" / "old.jsonl", [_assistant("old", effort="max")])
-    (folder / "settings.json").write_text(json.dumps({
-        "model": "opus", "effortLevel": "xhigh", "modelSettings": {"claude-opus-5-5": {"effortLevel": "high"}},
+    (env.agent / "models.json").write_text(json.dumps({
+        "providers": {
+            "alibaba-maas": {"models": [
+                {"id": "deepseek-flash", "name": "DeepSeek Flash", "contextWindow": 1048576,
+                 "maxTokens": 65536, "reasoning": True, "input": ["text"],
+                 "cost": {"input": 0.3, "output": 1.2, "cacheRead": 0.006, "cacheWrite": 0}},
+            ]},
+        },
     }))
-    out = _run_status("defaults", "--engine", "claude")
-    assert (out["model"], out["model_label"], out["effort"]) == ("opus", "Opus 5.5", "high")
-    _claude_term(env, argv=["claude"])
-    st = _run_status("t1")["t1"]
-    assert st["model_default"] == st["model_label"] == "Opus 5.5" and st["effort"] == "high"
-    _claude_term(env, argv=["claude", "--model", "sonnet", "--effort", "low"])
-    st = _run_status("t1")["t1"]
-    assert (st["model_label"], st["model_default"], st["effort"]) == ("Sonnet", "Opus 5.5", "low")
-    _jsonl(tr, [_assistant("new", model="claude-sonnet-4-5")])
-    out = _run_status("defaults", "--engine", "claude")
-    assert (out["model_label"], out["effort"]) == ("Opus", "xhigh")
-    project = env["tmp"] / "project"
-    (project / ".claude").mkdir(parents=True)
-    (project / ".claude/settings.local.json").write_text('{"effortLevel":"low"}')
-    _claude_term(env, cwd=str(project), argv=["claude"])
-    assert _run_status("t1")["t1"]["effort"] == "low"
+    (env.agent / "settings.json").write_text(json.dumps({
+        "enabledModels": ["alibaba-maas/deepseek-flash", "google/gemini-carbon"],
+        "modelThinkingLevels": {"google/gemini-carbon": "xhigh"},
+    }))
+    monkeypatch.setattr(cs, "_list_models", lambda refresh=False: [])
 
+    # Full details includes all models with enabled flags, costs, and modalities from Pi files only.
+    full = cs.model_choices("pi-bolt", details=True)
+    assert full["enabled_models"] == ["alibaba-maas/deepseek-flash", "google/gemini-carbon"]
+    assert [m["id"] for m in full["models"]] == [
+        "alibaba-maas/deepseek-flash", "google/gemini-carbon", "google/gemini-unlisted"
+    ]
+    by_id = {m["id"]: m for m in full["models"]}
+    assert by_id["alibaba-maas/deepseek-flash"]["cost"] == {
+        "input": 0.3, "output": 1.2, "cache_read": 0.006, "cache_write": 0.0
+    }
+    assert by_id["alibaba-maas/deepseek-flash"]["input"] == ["text"]
+    assert by_id["alibaba-maas/deepseek-flash"]["max_output"] == 65536
+    assert by_id["alibaba-maas/deepseek-flash"]["enabled"] is True
+    assert by_id["google/gemini-carbon"]["default_effort"] == "xhigh"
+    assert by_id["google/gemini-unlisted"]["enabled"] is False
 
-def test_claude_defaults_latest_transcript_and_snapshot_by_account(env, monkeypatch):
-    monkeypatch.setattr(cs, "TAIL_CHUNK", 49)
-    folder = env["home"] / ".claude-work"
-    tr = _jsonl(folder / "projects" / "-work" / "a.jsonl", [
-        _assistant("old", effort="medium"), _assistant("main", model="claude-sonnet-4-5"),
-        {"type": "user", "message": {"content": "<local-command-stdout>Set effort level to max</local-command-stdout>"}},
-        _assistant("side", effort="low", sidechain=True), _assistant("fake", model="<synthetic>"),
-    ])
-    os.utime(tr, (100, 100))
-    snaps = env["cache"] / "director" / "claude"
-    snaps.mkdir(parents=True)
-    data = {"transcript_path": str(tr), "model": {"id": "claude-opus-5-5"}, "effort": {"level": "high"}}
-    (snaps / "other.json").write_text(json.dumps({**data, "transcript_path": str(folder) + "-2/tr.jsonl"}))
-    args = ("defaults", "--engine", "claude", "--account", "~/.claude-work")
-    out = _run_status(*args)
-    assert (out["model_label"], out["effort"]) == ("Sonnet 4.5", "max")
-    assert out["source"] == {"model": "last_session", "effort": "last_session"}
-    (snaps / "ours.json").write_text(json.dumps({"transcript_path": str(tr), "effort": data["effort"]}))
-    out = _run_status(*args)
-    assert (out["model_label"], out["effort"]) == ("Sonnet 4.5", "high")
-    (snaps / "ours.json").write_text(json.dumps(data))
-    (folder / "settings.json").write_text('{"effortLevel":"low"}')
-    out = _run_status(*args)
-    assert (out["model_label"], out["effort"]) == ("Opus 5.5", "low")
-    assert out["source"] == {"model": "last_session", "effort": "settings"}
-    assert not (snaps.parent / "status-cache.json").exists()
+    # --enabled restricts to enabledModels when configured.
+    scoped = cs.model_choices("pi-bolt", details=True, enabled_only=True)
+    assert [m["id"] for m in scoped["models"]] == [
+        "alibaba-maas/deepseek-flash", "google/gemini-carbon"
+    ]
 
-
-@pytest.mark.parametrize("legacy", [False, True])
-def test_codex_defaults_profile_and_live_flags(env, monkeypatch, legacy):
-    if legacy:
-        monkeypatch.setattr(cs, "tomllib", None)
-    folder = env["home"] / ".codex"
-    folder.mkdir()
-    (folder / "config.toml").write_text("""
-model = "gpt-5.4"
-model_reasoning_effort = 'medium' # fallback
-profile = "work"
-[profiles.work]
-model = 'gpt-6.3-astra'
-[profiles.other]
-model_reasoning_effort = "high"
-[unrelated]
-model = "wrong"
-""")
-    monkeypatch.setenv("CODEX_HOME", str(env["home"] / "other"))
-    assert _run_status("defaults", "--engine", "codex")["model"] is None
-    out = _run_status("defaults", "--account", str(folder), "--engine", "codex")
-    assert (out["model"], out["model_label"], out["effort"]) == ("gpt-6.3-astra", "GPT-6.3 Astra", "medium")
-    assert out["source"] == {"model": "config", "effort": "config"}
-    _codex_term(env, argv=["codex", "-p", "other"])
-    st = _run_status("t2")["t2"]
-    assert st["model_default"] == st["model_label"] == "GPT-5.4" and st["effort"] == "high"
-    _codex_term(env, argv=["codex", "-m", "chosen", "-c", 'model_reasoning_effort="low"'])
-    st = _run_status("t2")["t2"]
-    assert (st["model_label"], st["model_default"], st["effort"]) == ("chosen", "GPT-6.3 Astra", "low")
-    _rollout(env["home"], "rollout-live.jsonl", "/work/wt", _iso(time.time()), [_turn("live", "xhigh")])
-    st = _run_status("t2")["t2"]
-    assert (st["model_label"], st["model_default"], st["effort"]) == ("live", "GPT-6.3 Astra", "xhigh")
-
-
-def test_codex_defaults_resumed_rollout_and_partial_config(env, monkeypatch):
-    folder = env["home"] / ".codex-alt"
-    monkeypatch.setenv("CODEX_HOME", str(folder))
-    _jsonl(folder / "sessions/2026/12/18/rollout-old.jsonl", [_turn("wrong")])
-    tr = _jsonl(folder / "sessions/2026/01/01/rollout-resumed.jsonl", [_turn("first"), _turn("last", "high")])
-    os.utime(tr, (time.time() + 10,) * 2)
-    empty = _jsonl(folder / "sessions/2026/12/19/rollout-empty.jsonl", [{"type": "session_meta"}])
-    os.utime(empty, (time.time() + 20,) * 2)
-    args = ("defaults", "--engine", "codex", "--json")
-    out = _run_status(*args)
-    assert out["account"]["dir"] == os.path.realpath(folder)
-    assert (out["model"], out["effort"]) == ("last", "high")
-    assert out["source"] == {"model": "last_session", "effort": "last_session"}
-    (folder / "config.toml").write_text('model = "chosen"')
-    out = _run_status(*args)
-    assert (out["model"], out["effort"]) == ("chosen", "high")
-    assert out["source"] == {"model": "config", "effort": "last_session"}
-    assert not env["cache"].exists()
-
-
-def test_defaults_fallback_is_not_a_live_session(env):
-    _claude_term(env)
-    _codex_term(env)
-    _jsonl(env["home"] / ".claude/projects/elsewhere/old.jsonl", [_assistant("old", effort="high")])
-    _rollout(env["home"], "rollout-old.jsonl", "/elsewhere", _iso(time.time()), [_turn()])
-    batch = _run_status("t1", "t2")
-    for addr, label, level in (("t1", "Opus 5.5", "high"), ("t2", "GPT-6.3 Astra", "low")):
-        st = batch[addr]
-        assert st["model_label"] == st["model_default"] == label and st["effort"] == level
-        assert st["model"] is None and st["session_id"] is None and st["tokens"] is None
-
-
-# ---------------------------------------------------------------- Antigravity CLI (agy)
-
-AGY_USAGE = {"status": "SUCCESS", "response": "Gemini Models\tWeekly Limit Remaining\t75%\t2030-01-08T10:00:00Z\n",
-             "command": {"name": "usage", "data": {"groups": [
-                 {"name": "Gemini Models", "buckets": [{"id": "g-weekly", "name": "Weekly Limit Remaining",
-                                                        "window": "weekly", "remaining_fraction": 0.75,
-                                                        "reset_time": "2030-01-08T10:00:00Z"}]},
-                 {"name": "Other Models", "buckets": [{"window": "daily", "remaining_fraction": "0.1",
-                                                       "reset_time": "2030-01-02T10:00:00Z"},
-                                                      {"window": "weekly", "remaining_fraction": None}]}]}}}
-AGY_MODELS = "Fetching available models...\nmodel-a-high\tModel A (High)\nmodel-a-low\tModel A (Low)\n"
-
-
-def _agy_home(env, settings=None, log=""):
-    home = env["home"] / ".gemini" / "antigravity-cli"
-    (home / "log").mkdir(parents=True)
-    if settings is not None:
-        (home / "settings.json").write_text(json.dumps(settings))
-    if log:
-        (home / "log" / "cli-20300101_100000.log").write_text(log)
-    return home
-
-
-def _fake_agy(env, monkeypatch, outputs):
-    """agy on PATH answers from outputs ({subcommand: stdout}); every call is recorded."""
-    calls = []
-    monkeypatch.setattr(cs, "agy_command", lambda: ["agy"])
-
-    def run(argv, **kw):
-        calls.append(argv)
-        out = outputs.get(argv[1])
-        return subprocess.CompletedProcess(argv, 0 if out is not None else 1, out or "", "")
-    monkeypatch.setattr(cs.subprocess, "run", run)
-    return calls
-
-
-def test_agy_usage_json_and_text():
-    limits = cs.parse_agy_usage(AGY_USAGE)
-    assert limits == [{"label": "day", "percent": 90.0, "resets_at": 1893578400, "group": "Other Models"},
-                      {"label": "week", "percent": 25.0, "resets_at": 1894096800, "group": "Gemini Models"}]
-    assert cs.parse_agy_usage_text(AGY_USAGE["response"]) == [
-        {"label": "week", "percent": 25.0, "resets_at": 1894096800, "group": "Gemini Models"}]
-    assert cs.parse_agy_usage({"command": {"data": {"groups": "x"}}}) is None
-    assert cs.parse_agy_usage_text("garbage\nA\tB\tnope") is None
-
-
-def test_agy_limits_refresh_in_the_background(env, monkeypatch):
-    """A stale cache starts one detached refresh and returns at once; the refresh caches the limits."""
-    started = []
-    monkeypatch.setattr(cs, "agy_command", lambda: ["agy"])
-    monkeypatch.setattr(cs.subprocess, "Popen", lambda argv, **kw: started.append((argv, kw)))
-    assert _run_status("--profile", "agy")["limits"] is None
-    assert len(started) == 1 and started[0][0][-1] == "_agy-usage" and started[0][1]["start_new_session"]
-    assert _run_status("--profile", "agy")["limits"] is None and len(started) == 1  # still refreshing
-    calls = _fake_agy(env, monkeypatch, {"usage": json.dumps(AGY_USAGE)})
-    assert cs.main(["_agy-usage"]) == 0
-    assert calls == [["agy", "usage", "--json"]]
-    out = _run_status("--profile", "agy", "--account", "/ignored")
-    assert out["engine"] == "agy" and out["limits"][1]["label"] == "week" and len(started) == 1
-    assert out["account"] == {"dir": str(env["home"] / ".gemini/antigravity-cli"), "label": "default", "default": True}
-    # A failed refresh keeps the last limits.
-    _fake_agy(env, monkeypatch, {})
-    cs.refresh_agy_usage()
-    assert _run_status("--profile", "agy")["limits"][1]["percent"] == 25.0
-
-
-def test_agy_limits_without_agy_never_spawn(env, monkeypatch):
-    monkeypatch.setattr(cs, "agy_command", lambda: None)
-    monkeypatch.setattr(cs.subprocess, "Popen", lambda *a, **k: pytest.fail("agy is not installed"))
-    assert _run_status("--profile", "agy")["limits"] is None
-
-
-def test_agy_models_cached_a_day(env, monkeypatch):
-    calls = _fake_agy(env, monkeypatch, {"models": AGY_MODELS})
-    want = [{"id": "model-a-high", "label": "Model A (High)"}, {"id": "model-a-low", "label": "Model A (Low)"}]
-    assert _run_status("models", "--engine", "agy") == want
-    assert _run_status("models", "--engine", "agy", "--json") == want and len(calls) == 1
-    _fake_agy(env, monkeypatch, {})
-    assert _run_status("models", "--engine", "agy", "--refresh") == want  # a failure keeps the cache
-
-
-MISE_BIN = cs.mise_bin
-
-
-def _exe(path):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text("#!/bin/sh\n")
-    path.chmod(0o755)
-    return str(path)
-
-
-def test_agy_command_from_env_and_config(env, monkeypatch):
-    on_path: dict = {}
-    monkeypatch.setattr(cs.shutil, "which", lambda name: on_path.get(name))
-    monkeypatch.setattr(cs, "MISE_HOMES", ())
-    monkeypatch.setattr(cs, "mise_bin", MISE_BIN)
-    assert cs.agy_command() is None
-    folder = env["tmp"] / "herdr/data/director"
-    folder.mkdir(parents=True)
-    (folder / "config.json").write_text(json.dumps({"agy": "FOO=$HOME/x mise x -- agy --sandbox"}))
-    assert cs.agy_command() is None  # mise is nowhere: the launcher cannot run
-    on_path["mise"] = "/usr/bin/mise"
-    assert cs.agy_command() == ["env", f"FOO={env['home']}/x", "mise", "x", "--", "agy"]
-    agy = _exe(env["home"] / "bin/antigravity")
-    monkeypatch.setenv("DIRECTOR_AGY", "~/bin/antigravity --flag")
-    assert cs.agy_command() == [agy]
-    monkeypatch.setenv("DIRECTOR_AGY", "wrapper-without-agy")
-    assert cs.agy_command()[:3] == ["env", f"FOO={env['home']}/x", "mise"]  # falls through to config.json
-
-
-def test_agy_command_without_mise_on_path(env, monkeypatch):
-    """Herdr's PATH has neither mise nor its shims: mise runs from its install path, a bare agy is mise-resolved once."""
-    monkeypatch.setattr(cs.shutil, "which", lambda name: None)
-    mise = _exe(env["home"] / ".local/bin/mise")
-    monkeypatch.setattr(cs, "MISE_HOMES", ("~/.local/bin/mise",))
-    monkeypatch.setattr(cs, "mise_bin", MISE_BIN)
-    folder = env["tmp"] / "herdr/data/director"
-    folder.mkdir(parents=True)
-    (folder / "config.json").write_text(json.dumps({"agy": "mise x -- agy"}))
-    assert cs.agy_command() == [mise, "x", "--", "agy"]
-    real = _exe(env["home"] / ".local/share/mise/installs/agy/latest/agy")
-    calls = []
-
-    def fake_run(argv, **kw):
-        calls.append(argv)
-        return subprocess.CompletedProcess(argv, 0, stdout=f"{real}\n", stderr="")
-    monkeypatch.setattr(cs.subprocess, "run", fake_run)
-    (folder / "config.json").write_text(json.dumps({"agy": "agy"}))
-    assert cs.agy_command() == [real]
-    (folder / "config.json").write_text("{}")
-    assert cs.agy_command() == [real] and calls == [[mise, "which", "agy"]]  # cached in agy-path.json
-    Path(real).unlink()
-    monkeypatch.setattr(cs.subprocess, "run", lambda argv, **kw: subprocess.CompletedProcess(argv, 1, "", "no agy"))
-    assert cs.agy_command() is None
-
-
-def test_agy_defaults_settings_log_and_auth(env, monkeypatch):
-    """settings.json's model as the CLI resolved it; effort from its label; sign-in from the newest log."""
-    monkeypatch.setattr(cs, "agy_command", lambda: None)
-    log = ('I0101 auth.go] applyAuthResult: email=user@example.com, authMethod=consumer, quotaProject=\n'
-           'I0101 model_resolver.go] model alias "Model Old (High)" resolved to "Model A (High)"\n')
-    _agy_home(env, {"model": "Model Old (High)"}, log)
-    out = _run_status("defaults", "--engine", "agy", "--account", "/ignored")
-    assert out == {"engine": "agy", "account": {"dir": str(env["home"] / ".gemini/antigravity-cli"),
-                                                "label": "user@example.com", "default": True},
-                   "model": "Model A (High)", "model_label": "Model A (High)", "effort": "high",
-                   "source": {"model": "settings", "effort": "settings"},
-                   "auth": "Signed in with Google", "auth_method": "consumer"}
-    # Once agy models is cached, the id is known.
-    _fake_agy(env, monkeypatch, {"models": AGY_MODELS})
-    _run_status("models", "--engine", "agy")
-    assert _run_status("defaults", "--engine", "agy")["model"] == "model-a-high"
-
-
-def test_agy_defaults_unknown_method_and_last_session(env):
-    log = ('applyAuthResult: email=, authMethod=somethingelse, quotaProject=\n'
-           'Propagating selected model override to backend: label="Model B (Low)"\n')
-    _agy_home(env, {}, log)
-    out = _run_status("defaults", "--engine", "agy")
-    assert (out["model_label"], out["effort"], out["source"]["model"]) == ("Model B (Low)", "low", "last_session")
-    assert (out["auth"], out["auth_method"], out["account"]["label"]) == (None, "somethingelse", "default")
-
-
-def test_agy_defaults_nothing_known(env):
-    out = _run_status("defaults", "--engine", "agy")
-    assert out["model"] is None and out["effort"] is None and out["auth"] is None
-    assert out["source"] == {"model": "unknown", "effort": "unknown"}
-
-
-def test_agy_dev_status_from_flags(env, monkeypatch):
-    """Herdr reports the app as antigravity; the label names the engine agy; flags give model, effort and mode."""
-    monkeypatch.setattr(cs, "agy_command", lambda: None)
-    _agy_home(env, {"model": "Model A (High)"})
-    env["terms"]["t5"] = {"address": "t5", "cwd": "/work/app", "created_ms": NOW_MS, "pid": 50,
-                          "labels": {"director.engine": "agy"}, "status": {"app": "antigravity", "state": "done"}}
-    env["procs"][50] = [(50, ["python3", "director-dev", "_feed", "agy"]),
-                        (51, ["/opt/agy", "--dangerously-skip-permissions", "--model", "model-a-low",
-                              "--effort", "low", "--settings", "{}"])]
-    st = _run_status("t5")["t5"]
-    assert (st["engine"], st["engine_name"], st["state"]) == ("agy", "Antigravity", "done")
-    assert (st["model"], st["model_label"], st["effort"], st["mode"]) == ("model-a-low", "model-a-low", "low", "yolo")
-    assert st["account"]["default"] and st["limits"] is None
-    env["procs"][50] = [(51, ["/opt/antigravity", "--settings", "{}"])]
-    del env["terms"]["t5"]["labels"]["director.engine"]
-    st = _run_status("t5")["t5"]
-    assert (st["engine"], st["model"], st["model_default"], st["effort"], st["mode"]) == (
-        "agy", None, "Model A (High)", "high", "safe")
-    assert cs.detect_engine({}, [(1, ["/usr/local/bin/agy"])]) == "agy"
-
-
-def test_codex_catalog_scope_levels_and_rollout(env, monkeypatch):
-    folder, other = env["home"] / ".codex", env["tmp"] / "other"
-    folder.mkdir()
-    other.mkdir()
-    monkeypatch.setenv("CODEX_HOME", str(other))
-    monkeypatch.setattr(cs, "_codex_email", lambda *_: pytest.fail("unexpected identity lookup"))
-    (other / "models_cache.json").write_text('{"models":[{"slug":"other","visibility":"list"}]}')
-    cache = folder / "models_cache.json"
-    cache.write_text(json.dumps({"models": [None, {"visibility": "hide", "slug": "hidden"},
-        {"slug": "new", "display_name": "New Model", "visibility": "list", "context_window": 450000,
-         "default_reasoning_level": "deep-v2", "supported_reasoning_levels": [
-            {"effort": "deep-v2"}, {"effort": "persistent"}, {}, {"effort": "deep-v2"}]},
-        {"visibility": "list", "slug": "tiny", "supported_reasoning_levels": []}]}))
-    args = ("models", "--engine", "codex")
-    assert _run_status(*args) == [{"id": "other", "label": "other"}]
-    assert _run_status(*args, "--account", str(other / "missing")) == []
-    data = _run_status(*args, "--account", "default", "--details")
-    assert data["models"] == [
-        {"id": "new", "label": "New Model", "window": 450000, "default_effort": "deep-v2",
-         "efforts": ["deep-v2", "persistent"]},
-        {"id": "tiny", "label": "tiny", "efforts": []}]
-    (folder / "config.toml").write_text('model = "new"\nmodel_reasoning_effort = "deep-v2"')
-    assert _run_status("defaults", "--engine", "codex", "--no-identity", "--account", "default")["model_label"] == "New Model"
-    monkeypatch.setattr(cs, "account_of", lambda *_: {})
-    _codex_term(env)
-    _rollout(env["home"], "rollout-a-new0000001.jsonl", "/work/wt", _iso(time.time()),
-             [_turn(model="new"), _token_count(1, 0, 1, 4500, window=None)])
-    st = _run_status("t2")["t2"]
-    assert st["model_label"] == "New Model" and st["context"]["percent"] == 1
-    cache.write_text('{"models":42}')
-    assert _run_status(*args, "--account", "default", "--details")["source"] == "fallback"
-    cache.unlink()
-    cache.symlink_to(other / "models_cache.json")
-    assert _run_status(*args, "--account", "default") == []
-
-
-def test_claude_catalog_newest_picker_companion_and_split_account(env, monkeypatch):
-    folder = env["home"] / ".claude"
-    catalog = folder / "cache/model-catalog"
-    catalog.mkdir(parents=True)
-    (env["home"] / ".claude.json").write_text(json.dumps({"additionalModelOptionsCache": [
-        {"value": "custom", "label": "Custom"}, {"value": "new"}, 42]}))
-    (folder / "settings.json").write_text('{"model":"opus"}')
-    config = {"provider_alias_targets": {"opus": {"default": "new"}, "future": {"default": "new"}},
-              "settings_vocabulary": {"effort_level": {"extra": 2, "short": 1}},
-              "models": [{"id": "new", "name": "Fresh", "runtime": {"max_input_tokens": 400000,
-                          "effort_levels": ["short"], "default_effort": "short"}}, {"id": "old"}]}
-    for i, (stamp, data) in enumerate([(10, {"models": [{"id": "removed"}]}), (20, config),
-                                      (20, {"models": [{"id": "new"}, None, {"id": []}]}), (30, {})]):
-        path = catalog / f"{i}.json"
-        path.write_text(json.dumps({"fetchedAt": stamp, "catalog": {"config": data}}))
-        os.utime(path, (i + 1, i + 1))
-    (catalog / "broken.json").write_text("{")
-    args = ("models", "--engine", "claude", "--details")
-    other = env["tmp"] / "profile"
-    other.mkdir()
-    (other / ".claude.json").write_text('{"additionalModelOptionsCache":[{"value":"local"}]}')
-    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(other))
-    fallback = _run_status(*args)
-    assert fallback["source"] == "fallback"
-    assert [r["id"] for r in fallback["models"]] == ["opus", "sonnet", "haiku", "fable", "local"]
-    data = _run_status(*args, "--account", "default")
-    assert data["efforts"] == ["short", "extra"]
-    rows = {r["id"]: r for r in data["models"]}
-    assert list(rows) == ["opus", "future", "new", "custom"]
-    assert rows["custom"]["label"] == "Custom"
-    assert rows["opus"] == {"id": "opus", "target": "new", "label": "Fresh", "efforts": ["short"],
-                            "default_effort": "short", "window": 400000}
-    assert _run_status("defaults", "--engine", "claude", "--account", "default")["model_label"] == "Fresh"
-    _claude_term(env, argv=["claude", "--model", "opus"])
-    snapshots = env["cache"] / "director/claude"
-    snapshots.mkdir(parents=True)
-    (snapshots / "t1.json").write_text(json.dumps({"saved_at": time.time(),
-        "context_window": {"current_usage": {"input_tokens": 4000}},
-        "rate_limits": {"seven_day_future": {"used_percentage": 12}}}))
-    st = _run_status("t1")["t1"]
-    assert st["model_label"] == "Fresh" and st["context"]["percent"] == 1
-    assert st["limits"][0]["label"] == "week future"
-
-
-def test_agy_details_refresh_help_and_stale_cache(env, monkeypatch):
-    calls = _fake_agy(env, monkeypatch, {"models": "next\tNext (Extra)\n",
-                                       "--help": "  --effort   Reasoning effort (none|extra)"})
-    args = ("models", "--engine", "agy", "--refresh", "--details")
-    data = _run_status(*args)
-    assert data["efforts"] == ["none", "extra"] and data["source"] == "agy"
-    assert cs._agy_effort_of("Next (Extra)") == "extra"
-    assert _run_status(*args) == data
-    assert calls == [["agy", "models"], ["agy", "--help"]] * 2
-    _fake_agy(env, monkeypatch, {})
-    assert _run_status(*args) == {**data, "source": "cached"}
-
-
-def test_claude_catalog_disables_unsupported_options(env):
-    folder = env["home"] / ".claude/cache/model-catalog"
-    folder.mkdir(parents=True)
-    (folder / "current.json").write_text(json.dumps({"catalog": {"config": {
-        "provider_alias_targets": {"small": {"default": "lite"}},
-        "models": [{"id": "lite", "thinking": {"type": "none"}, "auto_permission_mode": "unavailable"},
-                   {"id": "plus", "thinking": {"effort_options": [{"id": "new-level"}]}}]}}}))
-    alias, lite, plus = _run_status("models", "--engine", "claude", "--details")["models"]
-    assert alias["auto_unavailable"] and lite["auto_unavailable"]
-    assert alias["efforts"] == lite["efforts"] == []
-    assert plus["efforts"] == ["new-level"] and "auto_unavailable" not in plus
+    # When enabledModels is empty, --enabled falls back to the full catalog.
+    (env.agent / "settings.json").write_text(json.dumps({"enabledModels": []}))
+    fallback = cs.model_choices("pi-bolt", details=True, enabled_only=True)
+    assert len(fallback["models"]) == 3

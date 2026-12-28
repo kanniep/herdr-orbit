@@ -34,14 +34,14 @@ COMMANDS = {
     "ticket": "add list show set done comment progress stats learned board next enqueue ack report implement ci decide",
     "github": "list show reply skip",
     "watch": "scan observe ack release ci",
-    "status": "defaults models --profile",
+    "status": "defaults models",
     "update": "check changelog apply",
-    "accounts": "", "restart-lead": "", "statusline": "", "open": "",
+    "restart-lead": "", "open": "",
 }
 SITES = ("settings", "board", "status", "events", "inbox", "lead", "tickets", "brief", "update", "devs")
 COMPONENTS = sorted(set(COMMANDS) | set(SITES) | {"mod", "files", "editor", "layout", "install"})
 JS_ERRORS = ("TypeError", "RangeError", "ReferenceError", "SyntaxError", "URIError")
-ENGINES = ("claude", "codex", "agy")
+ENGINES = ("pi-bolt",)
 OFFLINE = "Temporary · GitHub unreachable. Retrying automatically."
 LOGIN = "Paused · GitHub login expired. Run gh auth login"
 PERMISSION = "Paused · Grant GitHub access to write issues."

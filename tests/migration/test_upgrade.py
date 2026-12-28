@@ -34,7 +34,7 @@ def publish(lab, *, rename, revision=None):
     elif rename:
         # Use the actual moved sources. Simulate a later removal of the temporary tracked ignore.
         lab.git("rm", "-qr", "mods", "skill", cwd=seed)
-        for name in ("migration", "hooks", "mods/director", "skill"):
+        for name in ("migration", "hooks", "mods/director"):
             shutil.copytree(REPO / name, seed / name, dirs_exist_ok=True, symlinks=True,
                             ignore=shutil.ignore_patterns("__pycache__", "*.d.ts"))
         shutil.copy2(REPO / "install.sh", seed)

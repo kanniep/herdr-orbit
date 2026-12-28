@@ -1,31 +1,44 @@
 # Director contracts (v3)
 
-Every part of Director (the Herdr mod, `director-dev`, `director-status`, `director-statusline`, the lead
-instructions) agrees on what is below. Change a contract here first, then every reader and writer.
+Every part of Director (the Herdr mod, `director-dev`, `director-status`, the lead instructions)
+agrees on what is below. Change a contract here first, then every reader and writer. Director
+runs one engine: Pi-Bolt (`pi-bolt`, display **Pi-Bolt**) for both the lead and every dev.
 
 ## Runtime and migration
 
-The commands in `mods/director/bin` run from the mod or the shell. Claude uses the
-`director` and `director-issues` skills. The only message prefix is `Director: `. Only explicit user actions carry
-authority. See [the runtime contract](docs/MIGRATION.md#runtime-contract) for labels, stores
-and launch identity. The installer publishes schema 3 and the project gate under
-`data/director/migration`. The gate runs before project use, including headless requests.
-The home transition requires a verified preparation, an explicitly selected local core and
-a closed window. See [the upgrade instructions](README.md#update).
+The commands in `mods/director/bin` run from the mod or the shell. The lead reads its playbook from
+`LEAD.md` (installed under `data/director/lead`) and receives a minimal role prompt from
+`lead-prompt.md` through `--append-system-prompt`; the two files are never concatenated. The only
+message prefix is `Director: `. Only explicit user actions carry authority. See
+[the runtime contract](docs/MIGRATION.md#runtime-contract) for labels, stores and launch identity.
+The installer publishes schema 3 and the project gate under `data/director/migration`. The gate runs
+before project use, including headless requests. The home transition requires a verified preparation,
+an explicitly selected local core and a closed window. See [the upgrade instructions](README.md#update).
 Only the migration package interprets previous names.
 
-Use `DIRECTOR_` with `CLAUDE`, `CODEX`, `AGY`, `BIN`, `DEBUG`, `USER_STATUSLINE`,
-`NO_AUTO_UPDATE` or `UI_SANDBOX`. An empty statusline override suppresses the user's hook.
+Use `DIRECTOR_PI_BOLT`, `DIRECTOR_BIN`, `DIRECTOR_DEBUG`, `DIRECTOR_NO_AUTO_UPDATE` or
+`DIRECTOR_UI_SANDBOX`. Pi-Bolt reads its own agent folder from `PI_CODING_AGENT_DIR`
+(default `~/.pi/agent`).
 
 ## Roles and engines
 
-- **Lead**: the one session the user talks to. It splits the work, briefs devs, answers their questions, reviews,
-  integrates, and only asks the user what belongs to the user. Engine: `claude` or `codex`.
-- **Devs** run in individual worktrees. The lead can choose any installed engine allowed for this project.
-  Claude Code (`claude`), OpenAI Codex CLI (`codex`) and Google's Antigravity CLI (`agy`, devs only) have `full`
-  support. Other engines have `basic` support for launch, brief, wait, reply, stop, status and labels. Gemini CLI
-  (Herdr key `gemini`) is superseded by Antigravity: Director hides it (no engine row, no Settings entry, a saved
-  `dev.engine` / `dev.engines` naming it is ignored) unless `config.json`'s `engines` has a `gemini` entry, even `{}`.
+- **Lead**: the one session the user talks to. It splits the work, briefs devs, answers their questions,
+  reviews, integrates, and only asks the user what belongs to the user. Engine: `pi-bolt`.
+- **Devs** run in individual worktrees. Engine: `pi-bolt`. Both roles use the same Pi-Bolt engine key.
+
+Every launch passes `--herdr-pi` and inherits Pi-Bolt's own `~/.pi/agent/settings.json` (TUI mode,
+extensions, packages, skills, and `trust.json`), then adds `--model <id>` and
+`--thinking <off|minimal|low|medium|high|xhigh|max>` when set. A fresh session passes
+`--session-id <uuid>`; a resume passes `--session <uuid>`. The lead passes
+`--append-system-prompt <lead-prompt.md text>` and devs pass a one-line non-interactive worker note.
+A flag already present in the base command is never duplicated; a model, thinking, session or
+append-system-prompt flag there is replaced.
+
+The base command resolves in this order: `$DIRECTOR_PI_BOLT`, `config.json`
+`projects[<root>]."pi-bolt"`, the longest matching `config.json` `rules[].prefix` entry, the
+top-level `config.json` `"pi-bolt"`, then the bare `pi-bolt` command. Command strings use shell
+word splitting (`shlex`); leading `VAR=value` words become `env VAR=value` for `hc run` with `$VAR`
+and `~` expanded.
 
 ## Settings: `$HERDR_APP_HOME/data/director/` (default `~/.config/herdr-app/data/director/`)
 
@@ -33,69 +46,26 @@ Herdr's persistent shared key `director.accent` stores a single `#RRGGBB` string
 Settings applies valid colors immediately, independently of project Save and Cancel. Missing or invalid
 storage uses the original orange (`#FF7952`). Only the displayed shades vary with appearance.
 
-The mod writes `agents.json` from Herdr's local `knownAgents()`. The CLI only reads it.
-
-```json
-{
-  "updated_at": "2026-12-19T10:00:00Z",
-  "agents": [{"key": "opencode", "name": "OpenCode", "run": ["opencode"], "installed": true}]
-}
-```
-
-`updated_at` is an ISO timestamp. Keep `run` as an argv array, including arguments with spaces.
-Skip `director` itself and entries without a usable command. A missing or invalid catalog leaves just
-`claude`, `codex` and `agy` before applying config. Those three keys are always known.
-
-Herdr's catalog key `antigravity` is the `agy` engine: the mod writes it to `agents.json` as `agy`, and every reader
-(`director-dev`, the mod, `director-status`) reads `antigravity` in `roles.dev`, `dev.engine`, `dev.engines` and
-`dev.agents` as `agy` (an `agy` entry wins over an `antigravity` one).
-
-For `claude`, `codex` and `agy`, use only the display name and `installed` from Herdr. Ignore their `run`,
-even when it includes a launcher such as `mise`. Resolve the command from `$DIRECTOR_CLAUDE`,
-`$DIRECTOR_CODEX` or `$DIRECTOR_AGY`, then the project, the longest matching rule, the top-level key, and finally
-the bare `claude`, `codex` or `agy` command. Herdr's own PATH may lack CLIs installed by a version manager: then
-set the top-level key, e.g. `"agy": "mise x -- agy"`.
-
-Skip other catalog keys that launch Claude, Codex or Antigravity (`agy`, `antigravity`) directly or through `env`,
-leading `VAR=value` words, `mise`, `mise exec|x … --`, `npx` or `bunx`. Use Accounts for alternate profiles. This filter
-applies only to Herdr's catalog. An explicit custom key in `config.json` under `engines` can still
-launch Claude or Codex. It gets basic support and only the flags listed for its key.
-
 `config.json` (hand-written, optional): defaults.
 
 ```json
 {
-  "claude": "claude",                 // base command of each engine (before Director's own flags)
-  "codex": "codex",
-  "engines": { "opencode": { "name": "OpenCode", "command": "opencode" } },  // "gemini": {} keeps Gemini CLI
-  "rules": [{ "prefix": "~/work", "claude": "…", "codex": "…" }],
-  "projects": { "/abs/root": { "claude": "…", "codex": "…" } },
-  "roles": { "lead": "claude", "dev": "codex" },
-  "models": { "claude": ["opus", "sonnet", "haiku"], "codex": [] },
-  "accounts": { "claude": ["~/.claude-work"], "codex": [] },  // extra account folders (see Accounts)
-  "feed_bottom_codex": false          // opt-in: filter Codex devs' redraws so their input stays at the bottom
+  "pi-bolt": "pi-bolt",                                   // base command override
+  "rules": [{ "prefix": "~/work", "pi-bolt": "mise x -- pi-bolt" }],
+  "projects": { "/abs/root": { "pi-bolt": "…" } },
+  "roles": { "lead": "pi-bolt", "dev": "pi-bolt" },
+  "models": { "pi-bolt": ["provider/model"] },
+  "shared_instructions": ["~/rules.md", "docs/preferences.md"]
 }
 ```
 
-Devs start on their terminal's last row (`director-dev _feed <engine> <argv>` wraps the engine), so a dev shown in the
-feed has its input at the bottom; Claude Code also gets a screen of blank scrollback for when the pane grows. Codex
-clears its screen on every resize, so only its first draw lands at the bottom, unless `feed_bottom_codex` is true:
-then a stdout-only PTY filter pads its short redraws down. It depends on Codex's current redraw sequences (checked
-with Codex 0.178), hence off by default.
-
-- `roles` sets the defaults until Settings saves them. The lead must use `claude` or `codex` (never `agy`).
-  The dev can use any known key.
-- `engines.<key>` adds a basic dev engine or overrides a display name or basic engine command.
-  Supply a command for a new key. Within config, basic engines use `projects[<root>].<key>`, then the longest
-  matching `rules[].prefix` with that key, the top-level `<key>`, `engines.<key>.command`, then
-  Herdr's `run`. Command strings use
-  shell word splitting (`shlex`) and the same leading environment assignment expansion as Claude and Codex.
-- `models` optionally pins model IDs per full engine. After **Default**, Settings shows those IDs in
-  config order, then the remaining live choices, then any unlisted saved ID. Duplicates appear once.
-  Each entry must be an array of strings. Invalid lists pause the lead with
-  `Invalid model list in config.json`. Director passes the ID unchanged (`--model <m>` / `-m <m>`).
-- `accounts`: extra account folders per engine, see Accounts.
-- `shared_instructions` optionally replaces the instruction paths in `director-dev context` (see Shared lead context).
+- `roles` sets defaults until Settings saves them; legacy engine keys (such as `claude` or `codex`)
+  in `config.json` or `state.json` are accepted on read and coerced to `pi-bolt`, dropping legacy
+  engine-specific `model`/`effort` defaults so old model IDs are never passed to Pi-Bolt.
+- `models` optionally pins model IDs. After **Default**, Settings shows those IDs in config order,
+  then the remaining live choices, then any unlisted saved ID. Each entry must be an array of strings.
+  Invalid lists pause the lead with `Invalid model list in config.json`.
+- `shared_instructions` optionally replaces the instruction paths in `director-dev context`.
 
 `state.json` holds the settings for each project's main checkout. A subdirectory and a linked worktree share
 the main checkout's settings, command overrides and dev list. Launch in the original folder while
@@ -115,26 +85,17 @@ fields into the current project and reports conflicting edits. A final expected-
 {
   "projects": {
     "/abs/root": {
-      "lead": { "engine": "claude", "model": "", "effort": "", "mode": "yolo", "account": "",
+      "lead": { "engine": "pi-bolt", "model": "", "effort": "",
                 "integration": "ask", "decisions": { "product": true, "conflicts": false } },
-      "dev":  { "engine": "codex",
-                "engines": ["codex", "opencode"],
-                "agents": {
-                  "codex": { "model": "", "effort": "high", "mode": "yolo", "account": "/home/me/.codex-work" },
-                  "claude": { "model": "sonnet", "effort": "", "mode": "safe", "account": "" },
-                  "opencode": { "mode": "yolo", "command": "" }
-                },
-                "lead_as_dev": true,
-                "spread_load": false,
-                "multi_account": { "enabled": true, "ack_at": "2026-12-17T13:20:00Z" } }
+      "dev":  { "engine": "pi-bolt",
+                "agents": { "pi-bolt": { "model": "", "effort": "high" } },
+                "max_concurrent": 2 }
     }
   }
 }
 ```
 
-- Lead and dev engines default independently to Claude and Codex. Both roles can use the same engine.
-  Selecting the current engine leaves both roles untouched. **⋯ → ⇄ Swap** exchanges the engines, accounts, models,
-  effort and mode even when the engines match. Dev permissions stay with the dev role.
+- Both roles run `pi-bolt`. Saved legacy engine keys are ignored and normalized to `pi-bolt`.
 - `lead.integration` controls delivery of reviewed work. **Ask** (`ask`) waits for the user's go.
   **Local** (`merge`) merges green work into the task's base branch and reports unpushed work.
   Never ask about pushing or push at Local unless the user requests a push. **Push** (`push`)
@@ -147,53 +108,19 @@ fields into the current project and reports conflicting edits. A final expected-
   Read a project's legacy `auto` as `push` with missing `product` and `repo_changes` set to true.
   Preserve explicit values and other keys. Write the converted values on the project's
   next save, even for an unrelated edit. Leave other projects untouched.
-- Optional `dev.engines` lists the allowed dev keys. The default (`dev.engine` > `roles.dev` > `codex`)
-  is always allowed, even with an empty list. With a list, only the default and listed known keys
-  are allowed, regardless of `lead_as_dev` or `multi_account`. A refusal exits 2 and lists the allowed
-  keys with a pointer to Settings > Devs. Without a list the legacy engine selection and refusal
-  rules in **Dev engines and accounts** below apply. Multiple accounts then allow both full engines.
-- `dev.agents` stores each engine's settings independently of permission to launch it. Settings writes
-  engine fields only under `dev.agents[<key>]`, preserving unknown fields. On first save, seed a missing
-  default entry from legacy `dev.model`, `dev.effort`, `dev.mode` and `dev.account` where supported.
-- Full engines accept model, effort, mode and account. They ignore an agent's `command`. Basic engines
-  accept mode and an optional base command string. They ignore saved model, effort and account.
-  An environment override, where supported, wins over the agent command. A nonempty basic command
-  uses the same shell word splitting and assignment expansion as config and overrides all config
-  commands. An empty command falls back to config, then Herdr's `run`.
-- Empty `model` or `effort` leaves that choice to the engine. Settings takes effort levels from
-  the selected model or the engine catalog. Full engines pass new values through to Codex
-  (`model_reasoning_effort`), Claude Code or Antigravity (`--effort`).
-- For Antigravity, Settings groups matching ID and label variants in the order of the engine’s
-  effort levels. It saves the selected variant’s actual ID in `model` and clears `effort`.
-  A variant already sets the effort, so it takes precedence over a separate effort in old
-  settings or the base command. Plain models still accept an independent `--effort`.
-- `mode` for devs resolves in order from `--mode`, the agent's mode, `dev.mode`, then `yolo`.
-  Full engines use `yolo` for unattended operation or `safe` for the engine's default approvals.
-  The lead answers approval prompts (exit 3 of `ask`). See the flags below for basic engines.
-- `account`: `""` means unset (see **Dev engines and accounts**), `"default"` forces the engine's own folder.
-  Otherwise use the path of a Claude config folder (`CLAUDE_CONFIG_DIR`) or a Codex home (`CODEX_HOME`). Antigravity has **one account**:
-  the CLI keeps its sign-in in the OS keyring and has no config-folder variable or flag (checked on agy 1.6.1: its
-  help, subcommands and binary strings), so its `account` is always `""`: a saved one is ignored and
-  `director-dev --account` other than `default` exits 2. Settings shows the signed-in account, "one account". Changing the lead engine resets
-  its account to `""` except during Swap. Changing the dev engine selects that engine's settings.
-  A path that is not a folder is ignored (default used, `director-dev` warns).
-- `dev.lead_as_dev` is the **Lead can also be dev** checkbox in the Lead block of Settings (stored with the dev
-  role, which `director-dev` reads). This boolean defaults to `true` when absent. Without `dev.engines`,
-  it lets the lead start a dev on its own engine. This permission never changes account selection.
-- `dev.multi_account` is off by default. It requires both `enabled: true` and a nonempty `ack_at` timestamp.
-  Settings > Devs records `ack_at` when the user ticks “I have read and understood”. Unticking it clears
-  `ack_at` and turns the option off. Swap keeps both permissions on the dev role.
-- For model, effort and account, permitted flags override the selected agent's fields. Even an empty
-  agent object disables legacy fallback for these three fields. Without an agent object, use matching
-  legacy dev settings on the default engine. The shared engine account rule below applies in both cases.
+- `dev.agents` stores Pi-Bolt's settings independently of permission to launch it. Settings writes
+  engine fields only under `dev.agents["pi-bolt"]`, preserving unknown fields. On first save, seed a
+  missing default entry from legacy `dev.model` and `dev.effort`.
+- Empty `model` or `effort` leaves that choice to Pi-Bolt. Settings takes effort levels from the
+  selected model or the engine catalog (`off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`).
 
 ### Lead decisions per project
 
 `state.json` → `projects[<root>].lead.decisions` is an optional object of booleans. Like
-`integration`, it stays with the project through Swap and has no `config.json` default.
-Treat a missing or invalid object as empty. After legacy conversion, missing keys,
-explicit false and non-booleans mean off. Ignore unknown keys. **Cautious** disables all
-keys, **Product** enables only `product` and **Free** enables every key, including sensitive ones.
+`integration`, it has no `config.json` default. Treat a missing or invalid object as empty.
+After legacy conversion, missing keys, explicit false and non-booleans mean off. Ignore unknown
+keys. **Cautious** disables all keys, **Product** enables only `product` and **Free** enables every
+key, including sensitive ones.
 
 | The lead decides alone | When on |
 |---|---|
@@ -230,7 +157,7 @@ still apply, including `external_data` for operations on shared databases.
 
 Settings → Devs → **Max concurrent devs** writes `projects[<root>].dev.max_concurrent` in
 `state.json` as a positive safe integer. Clearing the field removes the key. Missing, null or
-`""` means unlimited. There is no config default or launch override. Swap keeps the project limit.
+`""` means unlimited. There is no config default or launch override.
 An unreadable state or invalid limit prevents a new launch (exit 1).
 
 `director-dev start` and `run` check the current limit under `dev-number.lock`, using the same
@@ -245,110 +172,53 @@ unpaused `todo` tickets assigned to a dev with no `waiting_on` and no live dev o
 from current capacity. The lead records the refusal in a comment and rechecks ready tickets
 when a dev exits. Neither the hint nor the comment authorizes work.
 
-### Spread load across providers
-
-Settings → Devs → **Spread load across providers** writes `projects[<root>].dev.spread_load` in `state.json`.
-Only the boolean `true` enables it. It is off by default, per project only: there is no global or
-`config.json` default. Unticking the box removes the key.
-
-It applies when `director-dev start` or `run` launches a new dev without `--engine`, `--model`, `--effort`
-or `--account`. The last three belong to one engine, so any of them keeps the default engine.
-
-- Candidates are the allowed engines that are installed and have full support, plus the default engine.
-  It never widens what is allowed. A candidate whose settings do not resolve for the request (for example
-  `--mode auto` unsupported or unavailable) is skipped. If none resolves, the default's error is reported.
-- Each candidate's **used** value is the highest percent among the windows that
-  `director-status --profile <engine> --account <dir|default>` reports for the account that dev would run on.
-- **Score** = used + 10 per live dev on that engine, in every project, on any account. Unknown usage,
-  including a failed or timed out lookup (5 s), counts as 50 and never fails the launch.
-- An engine at 95 % used or more is skipped unless all are. The lowest score wins. A tie goes to the
-  default engine, then `codex`, `claude`, `agy`.
-- Usage is read before `dev-number.lock`, the choice and the dev count under it, so starts launched together
-  in one project count each other. Starts launched at the same moment in different projects may not.
-- A live dev of the same name keeps its engine: it is reused, with no new choice.
-- One line on stderr gives the pick, for example
-  `Spread load: claude (44% used, 0 devs running); codex 90% used`. `--dry-run` shows the same pick.
-
-It switches providers, never accounts: each engine keeps the account its settings give it.
-
-### Engine review for devs
-
-`auto` follows the same dev mode precedence as `safe` and `yolo`. Settings saves it in
-`dev.agents[<key>].mode`. It never changes `lead.integration`. The lead cannot use this profile,
-so Swap is disabled while the default dev uses it. The lead handles remaining prompts (exit 3).
-
-| Dev | Native options | Scope |
-|---|---|---|
-| Claude Code | `--permission-mode auto` | Claude reviews tool requests. External paths may require approval. Director adds no sandbox. |
-| Codex | `--approve-for-me` | Codex reviews approval requests for the initial conversation with workspace-write. External writes can require approval. |
-
-Folder trust, account, model, effort, status line and Herdr TUI rules still apply. Director grants no
-extra directories, including for a brief or report outside the worktree. Only direct engine commands
-with simple environment prefixes and verifiable options qualify. Wrappers, conflicting options,
-unverified CLI versions, Antigravity and basic engines cannot launch with `auto`.
-
-For Claude and Codex, `director-dev engines --json` adds `auto_flags` (the native argv above when
-verified, otherwise `[]`) and `auto_error` (empty or a reason). Settings offers Engine review only
-when verified. It also checks the selected Claude model for an explicit `auto_permission_mode`
-of `unavailable`. An unavailable saved choice stays visible as a warning until changed. Both launch
-and dry run pin the CLI path checked with local help and refuse an unsupported mode with exit 2
-before contacting Herdr. There is no automatic retry with another profile.
-
 ## Install: `install.sh` and its manifest `data/director/install.json`
 
-`install.sh` puts `mods/director` → `$HERDR_APP_HOME/mods/director`, `mods/director/lead` → `data/director/lead`,
-`skill/director/SKILL.md` and `mods/director/lead/LEAD.md` → `$CLAUDE_SKILLS/director/`,
-`skill/director-issues/SKILL.md` and `mods/director/lead/ISSUES.md` → `$CLAUDE_SKILLS/director-issues/`,
-and (unless `--no-bin`) `mods/director/bin/director-*`
-→ `$DIRECTOR_BIN` (default `~/.local/bin`: a convenience for the user's shell; the mod runs its tools from its own
-folder). `--link` symlinks instead of copying. It merges one `programs.director` entry into `programs.json` and a
-`"mod:director"` section into `keys.json`. The menu runs the absolute path of the mod's `bin/director-open` with
-`--menu`. For a Herdr home other than `~/.config/herdr-app`, it appends `--home` and the absolute home path
-as separate arguments. Herdr terminals can start without `HERDR_APP_HOME`.
+`install.sh` puts `mods/director` → `$HERDR_APP_HOME/mods/director`, `mods/director/lead` →
+`data/director/lead`, `migration/` → `data/director/migration`, and (unless `--no-bin`)
+`mods/director/bin/director-*` → `$DIRECTOR_BIN` (default `~/.local/bin`: a convenience for the
+user's shell; the mod runs its tools from its own folder). `--link` symlinks instead of copying. It
+merges one `programs.director` entry into `programs.json` and a `"mod:director"` section into
+`keys.json`. The menu runs the absolute path of the mod's `bin/director-open` with `--menu`. For a
+Herdr home other than `~/.config/herdr-app`, it appends `--home` and the absolute home path as
+separate arguments. Herdr terminals can start without `HERDR_APP_HOME`.
 
-- Both modes link `skills/director` and `skills/director-issues` in detected extra Claude account folders
-  and those configured under `accounts.claude`. Only create absent links or retarget unchanged
-  manifest-owned links. Never adopt an existing foreign link, even when the target matches.
-- Skip and report foreign `director-*` shell commands and foreign or edited skills, even with
-  `--backup` or a pre-manifest install. Skip each affected skill as a unit (both files and account links).
-  A foreign Director command inside the bundled mod stops the install before replacement because
-  the lead uses that directory first on PATH.
-  `--check` verifies all bundled tools, both skill entry points and both playbooks.
-- **Before any change** it checks `herdr-app`, `hc`, `git`, `python3` ≥ 3.9, runs `herdr-app check`, reads both
-  JSON files (invalid JSON or a non-object stops it), and plans every path. Destinations that overlap the checkout
-  are refused. One engine is enough for both roles in Settings. If neither Claude Code nor Codex is found,
-  the installer warns and still completes.
-- **Ownership** is the manifest: a path is replaced only if the manifest lists it unchanged (or it already holds
-  exactly what would be installed). A listed path changed since is copied to `data/director/backup/<stamp>/` first.
-  An unlisted path is refused (exit 1, nothing changed) unless `--backup` copies it there. An `install.json` without
-  `files` (installers before the manifest) makes the standard destinations Director's: links are replaced, copies
-  backed up. Replacements are staged on the destination filesystem. JSON files are written through a
-  temp file + rename (a symlinked file keeps its link, its target is replaced, its mode kept), and only if
-  their content changes.
-- **JSON entries**: in `programs.director` only Director's keys are set, and only those still holding what Director
-  wrote last (other fields and your edits stay); `mod:director` keys are set only while absent or unchanged.
-- **Pruning**: listed paths no longer installed (a tool gone from the source, the bin copies after `--no-bin`) are
-  removed if unchanged, otherwise left in place and dropped from the manifest.
-- For `programs.json` and `keys.json`, the installer records `created: true` when it creates a file or finds
-  a regular file containing only an empty JSON object (`{}` with optional whitespace), as left by older
-  uninstallers. Reinstalls preserve this record for regular files. The installer updates symlink targets
-  but never marks a symlinked file as created or deletes the link or its target.
-- `--uninstall` removes the listed unchanged paths, the unchanged JSON entries, empty managed skill folders, the
-  manifest and this checkout's hooks. It deletes a regular `programs.json` or `keys.json` only if the resulting
-  object is empty and the manifest records `created: true` for that file. Older manifests without `created`
-  leave those files in place. It keeps `config.json`, `state.json`, tickets, backups, changed files
-  and the gpui-shell cache from `herdr-app check`.
+- **Before any change** it checks `herdr-app`, `hc`, `git`, `python3` ≥ 3.9, runs `herdr-app check`,
+  reads both JSON files (invalid JSON or a non-object stops it), and plans every path. Destinations
+  that overlap the checkout are refused. If `pi-bolt` is not found, it warns and still completes.
+- **Ownership** is the manifest: a path is replaced only if the manifest lists it unchanged (or it
+  already holds exactly what would be installed). A listed path changed since is copied to
+  `data/director/backup/<stamp>/` first. An unlisted path is refused (exit 1, nothing changed) unless
+  `--backup` copies it there. An `install.json` without `files` (installers before the manifest) makes
+  the standard destinations Director's: links are replaced, copies backed up. Replacements are staged
+  on the destination filesystem. JSON files are written through a temp file + rename (a symlinked file
+  keeps its link, its target is replaced, its mode kept), and only if their content changes.
+- **JSON entries**: in `programs.director` only Director's keys are set, and only those still holding
+  what Director wrote last (other fields and your edits stay); `mod:director` keys are set only while
+  absent or unchanged.
+- **Pruning**: listed paths no longer installed are removed if unchanged, otherwise left in place and
+  dropped from the manifest. Legacy skill files and account links from older installs are retired
+  through the same ownership checks and never recreated.
+- For `programs.json` and `keys.json`, the installer records `created: true` when it creates a file or
+  finds a regular file containing only an empty JSON object (`{}` with optional whitespace). The
+  installer updates symlink targets but never marks a symlinked file as created or deletes the link or
+  its target.
+- `--uninstall` removes the listed unchanged paths, the unchanged JSON entries, empty legacy skill
+  folders, the manifest and this checkout's hooks. It deletes a regular `programs.json` or `keys.json`
+  only if the resulting object is empty and the manifest records `created: true`. Older manifests
+  without `created` leave those files in place. It keeps `config.json`, `state.json`, tickets,
+  backups, changed files and the gpui-shell cache from `herdr-app check`.
 
 ```json
 {
   "schema": 3, "version": "0.1.0", "commit": "<full Git OID>", "commit_date": "2026-12-17T13:45:00+01:00", "dirty": false,
-  "mode": "copy", "installed_at": 1797497030,      // read by the mod (bar: version, commit, date, mode)
+  "mode": "copy", "installed_at": 1797497030,
   "options": { "bin": true },
-  "destinations": { "bin": "/abs/bin", "skills": "/abs/skills" },
-  "rollback": ".publish-…",                      // optional, under data/director
+  "destinations": { "bin": "/abs/bin" },
+  "rollback": ".publish-…",
   "created": { "programs.json": true, "keys.json": false },
   "files": [{ "path": "/abs/dest", "label": "bin/director-dev",
-              "fp": { "kind": "file", "digest": "<sha256>+x" } }],  // or {kind: link, target} / {kind: dir, files}
+              "fp": { "kind": "file", "digest": "<sha256>+x" } }],
   "json": { "programs.json": { "name": "Director", "…": "…" }, "keys.json": { "ctrl-s": "director.save" } }
 }
 ```
@@ -358,10 +228,9 @@ source checkout and fall back to the manifest if no valid `X.Y.Z` can be read. T
 remains a snapshot of the last install.
 
 **Publication during use.** Installer, automatic reinstall and updater take an exclusive advisory
-lock on `data/.director-install.lock`, then `data/director/install.lock` before reading installation state. Keep it through the pull,
-publication and hook writes. Nested installs inherit the locked descriptor. The separate data
-directory lock still serializes account registrations with manifest writes. Save absolute
-`destinations.bin` and `destinations.skills`. Recover older paths from consistent manifest entries.
+lock on `data/.director-install.lock`, then `data/director/install.lock` before reading installation
+state. Keep it through the pull, publication and hook writes. Nested installs inherit the locked
+descriptor. Save absolute `destinations.bin`. Recover older paths from consistent manifest entries.
 
 Verify staged fingerprints before publication. Keep the mod outside `mods/` while staging.
 Swap existing mod and mirrored lead directories atomically on macOS and Linux where supported.
@@ -369,33 +238,33 @@ Other files and links use atomic replacement. Each pathname stays available inde
 If exchange is unavailable, two renames are allowed only after confirming no live Director
 session. Otherwise retain staging and defer. Verify published paths before committing the
 manifest. `./install.sh --rollback` restores the previous copy payload and version metadata
-after checking for intervening edits. Preserve settings, queues, account registrations, hook
-choices and JSON customizations. When rollback removes a newly introduced skill, retire only
-unchanged managed links to it and remove its directory only if empty. Identical reruns preserve
-the previous payload.
+after checking for intervening edits. Preserve settings, queues, hook choices and JSON
+customizations. When rollback removes a newly introduced skill, retire only unchanged managed links
+to it and remove its directory only if empty. Identical reruns preserve the previous payload.
 The rollback directory contains `previous.json` with release metadata and ordered changes.
-Each numbered item holds the displaced payload for that zero-based index. On failure,
-restore already published paths only if they still match the attempted update. Keep the
-staging directory for inspection. Retire the last verified rollback after a successful
-replacement or rollback. The checkout and Git hook baseline remain at the pulled revision.
+Each numbered item holds the displaced payload for that zero-based index. On failure, restore
+already published paths only if they still match the attempted update. Keep the staging directory
+for inspection. Retire the last verified rollback after a successful replacement or rollback. The
+checkout and Git hook baseline remain at the pulled revision.
 
-**README check**. Only `--link` installs `hooks/commit-msg-docs` as `commit-msg` for the clone and all its
-worktrees. It skips installation when `core.hooksPath` is set. An existing hook moves to
+**README check**. Only `--link` installs `hooks/commit-msg-docs` as `commit-msg` for the clone and
+all its worktrees. It skips installation when `core.hooksPath` is set. An existing hook moves to
 `commit-msg.pre-director` and runs first with its arguments and stdin. A failure stops the commit.
-Staged changes to `install.sh` or under `mods/director/`, `migration/`, `hooks/` or `skill/` require a staged change to `README.md`
-or a non-empty `Docs:` trailer, except for merges (`MERGE_HEAD`) and subjects starting with `release: v`.
-`--no-hooks` controls auto-update only. `--uninstall` removes the unchanged wrapper and restores the original.
+Staged changes to `install.sh` or under `mods/director/`, `migration/` or `hooks/` require a staged
+change to `README.md` or a non-empty `Docs:` trailer, except for merges (`MERGE_HEAD`) and subjects
+starting with `release: v`. `--no-hooks` controls auto-update only. `--uninstall` removes the
+unchanged wrapper and restores the original.
 
-**Auto-update** is opt-in per checkout: `--hooks` installs `hooks/auto-update` as `post-merge`, `post-checkout`
-and `post-rewrite` (an existing hook is kept as `<name>.pre-director`, run first with its arguments and stdin; its
-exit status is the wrapper's) and writes `<gitdir>/director-install` (NUL-separated: `director-hooks-3`, last
-installed commit, mode, `yes|no` bin, the three destinations). A plain install keeps that state; one left by an
-older installer (no `director-hooks-3`) is removed. On a Git update the hook compares the last installed commit
-with HEAD over `install.sh VERSION hooks migration mods/director skill`. It skips unchanged trees and reports
-comparison errors. Changes to `install.sh`, `hooks/`, `migration/` or the updater require review before a manual
-install. Otherwise the hook lists the changed files and repeats the install. `DIRECTOR_NO_AUTO_UPDATE=1` skips one update.
-`--no-hooks` / `--uninstall` remove the state and, when no other checkout of the repository still has one,
-put back the original hooks (a wrapper that is not a version of `hooks/auto-update` is left in place).
+**Auto-update** is opt-in per checkout: `--hooks` installs `hooks/auto-update` as `post-merge`,
+`post-checkout` and `post-rewrite` (an existing hook is kept as `<name>.pre-director`, run first with
+its arguments and stdin; its exit status is the wrapper's) and writes `<gitdir>/director-install`
+(NUL-separated: `director-hooks-3`, last installed commit, mode, `yes|no` bin, the destinations).
+On a Git update the hook compares the last installed commit with HEAD over
+`install.sh VERSION hooks migration mods/director`. Changes to `install.sh`, `hooks/`, `migration/`
+or the updater require review before a manual install. Otherwise the hook lists the changed files
+and repeats the install. `DIRECTOR_NO_AUTO_UPDATE=1` skips one update. `--no-hooks` / `--uninstall`
+remove the state and, when no other checkout of the repository still has one, put back the original
+hooks (a wrapper that is not a version of `hooks/auto-update` is left in place).
 
 ### Maintenance and first use
 
@@ -423,11 +292,10 @@ On first creation after an upgrade, check tracked metadata and legacy refs and r
 empty journal for rollback. Record existing `director/*` branches so rollback leaves them in
 place. Ordinary access in a standard checkout checks the binding and journal without running
 a Git migration preflight. A pending migration or rollback still requires full discovery.
-The project adapter
-uses Git worktree moves, branch renames and exact record edits. On downgrade it inventories
-current work again and retains subsequent edits. Unexpected ownership or changed publication
-fingerprints require reconciliation. A subsequent copy update takes priority for payload rollback.
-The original source checkout is never reset.
+The project adapter uses Git worktree moves, branch renames and exact record edits. On downgrade
+it inventories current work again and retains subsequent edits. Unexpected ownership or changed
+publication fingerprints require reconciliation. A subsequent copy update takes priority for
+payload rollback. The original source checkout is never reset.
 
 ## Updates with `director-update`
 
@@ -460,84 +328,49 @@ need one reinstall to record the path. Commands print one JSON object on success
 
 ## Commands built from an engine + settings
 
-`director-dev engines` lists all known engines for the calling project. With `--json` it returns an array
-of objects like this one.
+`director-dev engines` lists the single engine for the calling project. With `--json` it returns an
+array with one object like this.
 
 ```json
 {
-  "key": "opencode", "name": "OpenCode", "installed": true, "allowed": true, "default": false,
-  "support": "basic", "command": ["opencode"], "yolo_flags": [],
-  "settings": { "model": "", "effort": "", "mode": "yolo", "account": "", "command": "opencode" }
+  "key": "pi-bolt", "name": "Pi-Bolt", "installed": true, "allowed": true, "default": true,
+  "support": "full", "command": ["pi-bolt"],
+  "settings": { "model": "", "effort": "" }
 }
 ```
 
-`settings` gives the resolved defaults for each engine, with empty strings for unsupported fields.
-The text account column and `settings.account` show the launch folder (engine default is `default` in text,
-`""` in JSON). An optional `command_account` gives the folder a lead would inherit from that command.
-`command` is the resolved base argv, shell-quoted as a string in `settings.command`. Both redact
-environment values and sensitive options as in a dry run. `yolo_flags` lists the engine's known
-auto-approval flags independently of the selected mode. `allowed` describes project
-permission independently of installation. Use Herdr's installation result for catalog commands and
-the bare full engines when available. Check other commands locally. An unavailable basic engine can
-still be previewed, but starting a new session on it exits 2.
+`settings` gives the resolved defaults for each role, with empty strings when unset. `command` is the
+resolved base argv, shell-quoted as a string in `settings.command`. Both redact environment values
+and sensitive options as in a dry run. `installed` reflects whether the resolved executable is
+available. Any other `--engine` key is refused with exit 2.
 
-Use `--engine <key>` with `start` or `run`. A `start --dry-run` without `--cwd` previews the current directory.
-Without `--engine`, **Spread load across providers** may pick another allowed engine than the default.
-Basic engines keep all base arguments. In `yolo` mode append the known auto-approval flags once.
-In `safe` mode append nothing, even when the base command already requests auto-approval.
+Use `--engine pi-bolt` with `start` or `run`. A `start --dry-run` without `--cwd` previews the current
+directory. Every launch uses the Pi-Bolt flags below.
 
-| Basic engine key | yolo flags |
-|---|---|
-| `gemini` | `--yolo` (verified with `gemini --help`; only when `config.json`'s `engines` keeps Gemini CLI, see above) |
-| Any other basic engine | none |
-
-Basic engines ignore saved model, effort and account fields and refuse explicit `--model`, `--effort`
-or `--account` with exit 2. The table covers full engines.
-
-| Engine | yolo flags | model | effort | resume a session |
+| Engine | always | model | effort | fresh / resume |
 |---|---|---|---|---|
-| codex | `--dangerously-bypass-approvals-and-sandbox` (+ always: `--no-daemon -c 'tui.alternate_screen="never"'`) | `-m <model>` | `-c model_reasoning_effort="<e>"` | `codex resume <session_id>` (+ same flags) |
-| claude | `--dangerously-skip-permissions` | `--model <model>` | `--effort <e>` (Claude Code's own flag, `max` included) | `claude --resume <session_id>` |
-| agy | `--dangerously-skip-permissions` (+ always, both modes: `--settings '{"trustedWorkspaces":["<cwd>"]}'`, session only, unless the base has its own `--settings`) | `--model <id>` | `--effort <e>` | devs only (no lead resume) |
+| `pi-bolt` | `--herdr-pi` | `--model <id>` | `--thinking <level>` | `--session-id <uuid>` / `--session <uuid>` |
 
-Antigravity's `safe` adds nothing: its own agent mode applies (Auto by default: edits and safe commands run without
-asking; `--mode accept-edits|auto|plan` can be put in the base command). Without the trust settings the CLI asks
-"Do you trust the contents of this project?" at startup; `director-dev start` answers it (enter, "Yes" selected) only
-for the dev's own folder, as for Claude Code. Herdr reports agy's status itself (`status.app` = `antigravity`:
-working, done, blocked), so readiness and turn detection work as for the other engines.
+Base commands: `$DIRECTOR_PI_BOLT` overrides the configured one. A flag already in the base command
+is never added twice; a model, thinking, session or append-system-prompt flag there is replaced.
+The mod splits base commands into shell words without evaluating shell code. It rejects
+`env --chdir` and `env --split-string` because they can change the working directory or the command
+after validation.
 
-Base commands: `$DIRECTOR_CODEX` / `$DIRECTOR_CLAUDE` / `$DIRECTOR_AGY` override the configured ones. A flag already in the base command
-is never added twice (clap rejects duplicates); a model/effort flag there is replaced. A **wrapper** base command
-(the program run, after `env VAR=…`, is not `codex`, `claude`, or `agy`/`antigravity` for agy) gets only model and effort: it carries its own
-mode flags. For **agy devs**, known launchers count as agy itself: `mise x -- agy`, `mise exec agy -- agy`,
-`mise x agy@latest -- agy`, `mise -- agy` get the yolo flag, model and effort, changed among agy's own arguments
-only (the launcher's words stay). For the **lead** (first start, restart and its fresh-session fallback alike), known launchers count as the
-engine and get the mode flags too: `mise claude|codex`, `mise exec|x … -- claude|codex`, `npx`/`bunx` with
-`@anthropic-ai/claude-code` / `@openai/codex`; any other program (a custom script) stays opaque. Claude and Codex
-devs (`director-dev`) keep the wrapper rule. `--no-daemon` and the inline TUI are required inside Herdr (a shared Codex daemon mixes identities; the alternate
-screen hides the scrollback the feed and `hc read` need).
+All lead launches use Bash and stop if changing to the selected folder fails. Start lead shows the
+engine, model and effort. Start and restart send only a Bash invocation with a private, single-use
+script path to the interactive shell, keeping environment values out of the input and shell history.
 
-For direct and recognized lead commands, `safe` removes explicit bypass flags, including Codex `--yolo`,
-approval policy `never` and sandbox `danger-full-access`, and Claude `--permission-mode bypassPermissions`.
-This applies equally to first start, resume and fallback. The mod merges its status line into inline Claude
-`--settings` JSON and removes a bypass default there in safe mode. A supplied settings file stays in effect.
-The mod splits base commands into shell words without evaluating shell code. It rejects `env --chdir` and
-`env --split-string` because they can change the working directory or the command after validation.
-
-All lead launches use Bash and stop if changing to the selected folder fails. Start lead shows the engine,
-account label, mode and model. Start and restart send only a Bash invocation with a private, single-use script
-path to the interactive shell, keeping environment values out of the input and shell history.
+Every lead launch passes `lead-prompt.md` through `--append-system-prompt` on fresh start and resume.
+The prompt is minimal: it tells the lead to read `LEAD.md`, run `director-dev lead-sync --ack`, then
+run `director-dev context` and read the handoff before work. `LEAD.md` stays on disk; the prompt is
+never concatenated with it.
 
 The mod uses tools in `$HERDR_APP_HOME/mods/director/bin` via `python3` or `bash` and reports missing tools
 in the bar. The lead inherits this directory first on `PATH` and the app's non-default `HERDR_APP_HOME`.
 If the lead's tools lack execute permission, temporary launchers invoke them through their interpreters.
-The mod looks for each lead prompt and `LEAD.md` under `mods/director/lead` first and uses the legacy
-`data/director/lead` copy when missing. Both engines get the role from `claude-lead-prompt.md` and
-instructions to read the entire playbook, run `director-dev lead-sync --ack`, then run
-`director-dev context` and read the handoff before work.
-Claude gets that core followed by the full playbook as one `--append-system-prompt` argument,
-including on resume. This works without the skill or file access by the agent. Codex gets the core
-and playbook path in its first message on fresh starts.
+The mod looks for the lead prompt and `LEAD.md` under `mods/director/lead` first and uses the legacy
+`data/director/lead` copy when missing.
 
 ## Lead playbook and `director-dev lead-sync [--ack] [--json]`
 
@@ -547,7 +380,7 @@ the data directory and replace the file atomically with mode 0600. A typical ent
 ```json
 {
   "t7": {
-    "project": "/abs/root", "engine": "codex", "playbook": "<sha256>", "version": "0.1.25",
+    "project": "/abs/root", "engine": "pi-bolt", "playbook": "<sha256>", "version": "0.1.25",
     "started_at": 1797497030000, "acked_at": null, "notified": null, "notified_at": null
   }
 }
@@ -583,36 +416,30 @@ the data directory and replace the file atomically with mode 0600. A typical ent
 ## Shared lead context
 
 Use the same main checkout as `director-ticket`. Outside Git use the current folder.
-`director-dev context [--engine KEY] [--json]` only reads local files. The engine is the explicit
-key, the active terminal's registered lead, the project's lead, `roles.lead`, then `claude`.
+`director-dev context [--engine pi-bolt] [--json]` only reads local files. The engine is the explicit
+key, the active terminal's registered lead, the project's lead, `roles.lead`, then `pi-bolt`.
 This selection also stamps `state`. It doesn't change which engines can launch.
 
 Text headings and JSON fields follow this order. Each file has an absolute `path`, `text` (up to
 8192 bytes of UTF-8), `truncated` and an optional `error`. Missing optional files are skipped.
 
-1. `state` — `.director/lead-state.md`.
-2. `memory` — `.director/memory.md`, then `claude_memory` — the read-only indexes at
-   `projects/<encoded-root>/memory/MEMORY.md` under the selected Claude folder and `~/.claude`,
-   once each. Replace each character outside `[A-Za-z0-9]` in the absolute root with `-`.
-3. `instructions` — the other engines' global files. Use the project's account for that engine
-   (the effective lead folder for the lead's engine, otherwise the saved dev after Swap, then
-   `CLAUDE_CONFIG_DIR` or `CODEX_HOME`, then the default).
-   Look for Claude's `CLAUDE.md`, Codex's `AGENTS.md` and
-   [Antigravity's standalone global files](https://antigravity.google/docs/rules/)
-   (`AGENTS.md` and `GEMINI.md` under `~/.gemini` and `~/.gemini/config`).
-   Include the root's `CLAUDE.md` except for Claude and `AGENTS.md` except for Codex and agy.
-   In `data/director/config.json`, `"shared_instructions": ["~/rules.md", "docs/preferences.md"]`
-   replaces this entire step for every engine. Paths may be absolute or relative to the main checkout.
+1. `state` — `.director/lead-state.md` (Director orchestration handoff).
+2. `pi_memory` — read-only `<root>/.pi/LEDGER.md` (optional team ledger) followed by up to 12 most recent
+   project memory entries in `$PI_SAWTOOTH_MEMORY_DIR/memories/<slug>/*.md` (default `$PI_CODING_AGENT_DIR/memory/memories/<slug>/*.md`,
+   matched by Git root-commit SHA-8 suffix or non-Git path FNV-1a hash), plus read-only `memory` for any
+   legacy `.director/memory.md` left from an upgraded checkout.
+3. `instructions` — `$PI_CODING_AGENT_DIR/AGENTS.md`, the root's `AGENTS.md`, then the root's
+   `CLAUDE.md`. In `data/director/config.json`, `"shared_instructions": ["~/rules.md", "docs/preferences.md"]`
+   replaces this entire step. Paths may be absolute or relative to the main checkout.
    An empty list disables this step. Read at most 12 paths and flag `instructions_truncated` for more.
-4. `reminder` — read `.director/learned.md`.
+4. `reminder` — use `pi-sawtooth` (`read_ref({id:"ledger"|"handoff"})` and `compact_context({ledger:[...]})`) for durable memory, and read `.director/learned.md` with `director-ticket learned`.
 
-`director-dev state --file F [--engine KEY]` replaces the handoff with a UTC `updated_at` and
-`engine` header and the supplied text. `state --show` prints it. `director-dev memory add "fact"`
-and `memory rm "fact"` operate on exact, trimmed single lines, preserving order without duplicates.
-`memory show` prints the facts. Both files are capped at 8192 bytes including metadata.
-Writes lock the directory and replace regular files atomically with mode 0600, as for `learned.md`.
-Keep both files out of Git. If needed, create a local self-ignoring `.director/.gitignore` for
-these two files only. Never edit existing ignore rules or write to a tracked or still visible path.
+`director-dev state --file F [--engine KEY]` replaces the orchestration handoff with a UTC `updated_at` and
+`engine` header and the supplied text (capped at 8192 bytes including metadata). `state --show` prints it.
+Durable project facts and preferences live in `pi-sawtooth` rather than a separate `director-dev memory` CLI.
+Writes to `lead-state.md` lock `.director/` and replace regular files atomically with mode 0600, as for `learned.md`.
+Keep `.director/lead-state.md` out of Git. If needed, create a local self-ignoring `.director/.gitignore`.
+Never edit existing ignore rules or write to a tracked or still visible path.
 
 ## CLI help
 
@@ -627,9 +454,9 @@ or `money  off`. JSON returns `{"decisions": {…}, "all": false, "source": "pro
 every known key resolved to a boolean. `all` is true only when every key is on. Source is
 `project` when `lead.decisions` is present, otherwise `default`, even for the `auto` fallback.
 
-`director-accounts`, `director-status`, `director-statusline`, `director-open` and `director-restart-lead`
-accept `-h` and `--help` before reading settings, accounts or stdin or contacting Herdr.
-Help exits 0 and invalid options exit 2. JSON and statusline output guarantees apply to valid data requests.
+`director-dev`, `director-ticket`, `director-status`, `director-open` and `director-restart-lead`
+accept `-h` and `--help` before reading settings or stdin or contacting Herdr.
+Help exits 0 and invalid options exit 2. JSON output guarantees apply to valid data requests.
 
 ## Project GitHub issues: `director-github`
 
@@ -713,74 +540,13 @@ checkout path and its consent generation. Discard unbound or revoked entries and
 consent immediately before posting. Only the report contributes to the fingerprint and public content.
 A worker lock serializes submissions. A separate lock protects local changes during network I/O.
 
-## Accounts: `director-accounts`
 
-Each role of a project may run on another account than the engine's default: Settings lists them, `state.json`
-keeps the pick (`account`), the mod and `director-dev` apply it.
-
-- **Discovery**. Claude: `~/.claude` (always, the default); every `$HOME/.claude[-_.]*` folder holding
-  `.credentials.json` or `.claude.json`; the existing folders of `config.json` `accounts.claude`. Codex:
-  `~/.codex` (always, the default); `$HOME/.codex[-_.]*` folders holding `auth.json` or `config.toml`;
-  `accounts.codex`. The default is the folder whose real path is `~/.claude` / `~/.codex`.
-- **Email**. Claude: `oauthAccount.emailAddress` of `.claude.json` (default folder: `~/.claude.json`, then
-  `~/.claude/.claude.json`; others: `<dir>/.claude.json`). Codex: the `email` claim (else
-  `https://api.openai.com/profile`.email) of the id_token payload in `<dir>/auth.json`. Tokens and credentials are
-  never printed nor stored.
-- **Label**: the email, else the folder name without its leading dot (`claude-work`), else `default`.
-  `director-accounts` turns equal labels into `label (folder)`.
-- **Output** (always exit 0, default first, the others sorted by dir):
-  `{"claude": [{"dir": "/home/me/.claude", "label": "a@b.com", "email": "a@b.com", "default": true}, …], "codex": […]}`
-- **Applying it**. For leads and devs the selected account overrides both the inherited environment and the
-  base command, including project rules. When `lead.account` is unset, use the leading `CLAUDE_CONFIG_DIR`
-  or `CODEX_HOME` assignment from the winning command (environment override, project, longest folder rule,
-  global command), otherwise the engine default. Expand `~`, resolve symlinks and anchor relative folders
-  at the main checkout. A missing selected folder falls back directly to the engine default with a notice
-  on the lead and a warning on dev launch. Unreadable state or config prevents folder verification,
-  so dispatch on the lead engine exits 2.
-  Remove `-u VAR`, `--unset VAR`, `-uVAR`, `--unset=VAR` and `VAR=…` for that variable from the leading `env`,
-  retaining other options and assignments. For the engine default use `env -u VAR` before assignments. Setting
-  `CLAUDE_CONFIG_DIR=~/.claude` would change which `.claude.json` Claude reads. For a selected folder use `VAR=<dir>`
-  (`env -u CLAUDE_CONFIG_DIR mise claude` → `env CLAUDE_CONFIG_DIR='<dir>' mise claude`). Without `env`, leading
-  `VAR=value` words are treated the same way. `director-dev` also turns leading `VAR=value` words of any base
-  command into `env VAR=value` with `$VAR` and `~` expanded (`hc run` has no shell).
-- **Claude skills**. Launch (including resume, excluding dry runs) links both installed skills
-  into the extra account with the same ownership checks. Read the primary paths and record
-  new links in `install.json` under the data directory lock. Older installs without a file list
-  can use `~/.claude/skills/director`. A link failure does not stop the engine.
-- **Resume**. Before stopping the lead, read its live `director-status`. Resume only with a known session ID
-  when the running engine and resolved `account.dir` match the selected engine and effective config folder.
-  If either is unknown or changed, or the resume command fails, start a new session with the lead prompt.
-- **Dev engines and accounts**. `director-dev start` and `run` apply the same rules on `--dry-run`.
-  On the lead engine (default or additional), devs use the effective lead folder. With multiple accounts
-  off, Settings shows a read-only **Same as lead · <label>** and ignores saved dev accounts without
-  overwriting them. A different `--account` exits 2. Compare real paths against the effective folder,
-  including the fallback if the lead folder is missing. With multiple accounts on, the order is
-  `--account`, saved dev account, then the effective lead folder. Explicit `default` selects the engine's
-  own folder. Other engines keep their settings. With multiple accounts off, they permit the engine
-  default or `dev.account` on the default dev engine. Warn and ignore other saved accounts.
-  Without `dev.engines` and with multiple accounts off, `--engine` can select a different engine only when
-  `dev.lead_as_dev` is on and the engine matches the lead (`lead.engine` > `config.roles.lead` > `claude`).
-  In this case a disallowed engine exits 2 with
-  `director-dev: --engine <X> is not allowed: devs run on <dev engine>[ or <lead engine> (Lead can also be dev)]. See Settings (Lead: Lead can also be dev; Devs).`
-  Include the bracketed part only when the lead engine is distinct and allowed. A refused `--account`
-  identifies the lead or dev account and points to **Settings > Devs**.
-  With multiple account devs on, a saved agent account or `--account DIR|default` can select any
-  account of a permitted full engine regardless of `lead_as_dev`.
 
 ## Dev terminal (written by `director-dev`, read by the mod)
 
-`director-dev start` and `run` treat the new dev's resolved `--cwd` as trusted in all modes. This leaves
-command approvals in `safe` mode to the lead. For direct Codex commands, including those prefixed with
-environment assignments, remove both `--yolo` and `--dangerously-bypass-approvals-and-sandbox`. Add one long
-flag only in yolo mode. Command previews redact environment assignments and sensitive options. Wrapper warnings
-identify only the program and failed hc commands report only the operation and a sanitized reason.
-
-- Codex gets `-c 'projects={"/absolute/dev/path"={trust_level="trusted"}}'` for this invocation only.
-  This dev-specific flag also goes to Codex wrappers such as `mise codex`, alongside model and effort.
-- Interactive Claude Code has no equivalent flag. At startup only, answer its folder-trust dialog once
-  when the terminal and displayed folder match `--cwd`. If it includes a repository, that path must
-  match the main checkout. Never accept a home folder or a list of worktrees. Claude Code may remember
-  the decision. Director doesn't edit either engine's config.
+`director-dev start` and `run` pass the new dev's resolved `--cwd` to Pi-Bolt. Command previews
+redact environment assignments and sensitive options. Wrapper warnings identify only the program and
+failed hc commands report only the operation and a sanitized reason.
 
 A dev runs in a herdr-core terminal **without a pane** named `dr-<slug>` (≤ 32 characters).
 Use the exact slug for tickets and devs. It must contain 1–29 lowercase ASCII letters, digits,
@@ -790,12 +556,11 @@ Reject aliases instead of normalizing or truncating them.
 | Label | Value |
 |---|---|
 | `director.role` | `dev` |
-| `director.engine` | the selected engine key, including basic engines |
+| `director.engine` | `pi-bolt` |
 | `director.task` | `--task`, else the first Markdown heading (`#` through `######`) for `run`, else the slug. Separate `start` needs `--task` for a title |
 | `director.slug` | exact dev slug |
 | `director.number` | positive decimal integer N, displayed as Dev #N within the project |
-| `director.launch` | SHA-256 of the resolved working directory, mode, feed setting and effective engine command including the account |
-| `director.wrapper` | optional `kind:program` for one argument sent to a full engine through a wrapper, without option values or paths |
+| `director.launch` | SHA-256 of the resolved working directory and effective engine command |
 | `director.instance` | unique random value per launch |
 | `director.lead` | the lead's hc terminal id (`$HC_TERMINAL_ID`), may be absent |
 | `director.project` | the repository's main checkout (also for a worktree) |
@@ -815,17 +580,17 @@ engine, working directory and launch settings.
   tab-separated terminal name, address, state, engine, task, cwd and number (`Dev #N`, or `-`
   for an older terminal without a number).
 - `ask` accepts only idle or done devs. A busy or starting dev receives no input and keeps its report.
-  For every engine, `hc send` submits a single line pointing to the brief with Enter. A timed-out send to an
+  `hc send` submits a single line pointing to the brief with Enter. A timed-out send to an
   idle dev is repeated (3 attempts, under 30 s) only while it stays idle on the same turn without the text on
   its last screen lines; a reaction counts as delivery, anything else exits 1. Herdr reports state via OSC 7501.
   Without a status the terminal stays starting, startup times out after 90 seconds and
   `wait` exits 2 at `--timeout` (default 3600 seconds). After a send, an idle or done report can finish
   the wait after 60 seconds even if the turn counter never advances. Silence alone cannot confirm completion.
-  Basic status includes the engine key, `engine_name` and state. Account and limits stay null.
+  Basic status includes the engine key, `engine_name` and state.
 - `run` exits 2 on readiness or turn timeout, 3 on a block or engine error and 4 if the dev disappears,
-  including at startup. Engine or account refusals also exit 2. Bad input and missing reports exit 1
-  except for the paused ticket case below. Automatic stop after success requires a dev created by this
-  invocation that remains idle or done, no active pause and no `--keep`. Reused devs stay open.
+  including at startup. Bad input and missing reports exit 1 except for the paused ticket case below.
+  Automatic stop after success requires a dev created by this invocation that remains idle or done, no
+  active pause and no `--keep`. Reused devs stay open.
 - `start`, `run`, `ask` and `reply` refuse dispatch with exit 2 if any open ticket for that exact
   slug belongs to `lead` or `user`. Name the ticket and assignee. Away restrictions still apply.
   Launch or reuse and successful input clear lead activity. Sending a turn with `ask` (including
@@ -945,7 +710,7 @@ retried. The shell the lead's own launcher leaves when the agent quits still car
 waits for Start lead. For a slot without a saved identity, it adopts a single matching local terminal in its
 own tab. It recognizes the feed by its marker label or exact legacy idle command. A name alone
 cannot identify a terminal. The lead must match the guarded Bash script or
-the older launcher for Claude, Codex or the exact configured wrapper. Adopted panes keep the same
+the older launcher for Pi-Bolt or the exact configured wrapper. Adopted panes keep the same
 identity checks except for the marker. If several panes match a slot, Director lists them and pauses
 repair and **Layout** until the ambiguity clears. A missing owned pane is rebuilt even if the user
 has opened other terminals.
@@ -998,8 +763,8 @@ panes in the tab, close only Director's panes. A failure at one step does not sk
 
 Only an explicit Exit marks the verified session in `data/director/lead-sessions/<space>.json`
 with `reopen: true`. For the same folder the replacement pane waits at a shell for **Start lead**.
-This permits resume across a changed terminal identity, still requiring a matching engine and
-account directory. A normal status sample for the new session replaces the marked record.
+This permits resume across a changed terminal identity, still requiring the same engine and
+folder. A normal status sample for the new session replaces the marked record.
 Core restart recovery otherwise requires the pinned terminal, creation time and marker.
 
 The **Tech lead** header defaults to **Terminal**. The main copy remembers **Brief** per project root
@@ -1008,8 +773,8 @@ The lead remains attached to its pane and keeps running. Returning restores the 
 focuses the verified terminal. No terminal shortcut is bound by the Brief.
 
 While Brief is visible, the main copy reads the space’s saved lead session for the same folder and
-terminal identity. The local reader takes up to six messages (480 characters each) from the last MiB
-of Claude Code’s project transcript or the matching Codex rollout. It skips malformed and oversized
+terminal identity. The local reader takes up to six messages (480 characters each) from the Pi-Bolt
+session JSONL under `($PI_CODING_AGENT_DIR || ~/.pi/agent)/sessions/--<encoded-cwd>--/`. It skips malformed and oversized
 records, tool and reasoning blocks, and likely credentials. It reads the handoff from
 `.director/lead-state.md` and counts numeric check exits in the latest `.director/runs/<slug>/report.json`.
 Board and Dev team data supply CI, waits, integration evidence and decisions. Closing a ticket does
@@ -1383,7 +1148,7 @@ pending summaries when starting again. Example entry (times are Unix seconds)
 ### Private project events and `director-watch`
 
 `state.json` → `projects[<root>].lead.watch` is a boolean, on when absent. **Settings → Lead →
-Wake on events** applies on Save and stays with the project through Swap. Off suspends collection
+Wake on events** applies on Save and stays with the project. Off suspends collection
 and delivery except for away return reminders. Pending work survives and is checked again on enable. User notifications are independent.
 
 Each main checkout has one private file under `<appHome>/data/director/events/<key>.json`.
@@ -1443,7 +1208,7 @@ an exclusive flock on the sibling `<key>.json.lock` through read, update and ato
 ### Follow GitHub CI after review
 
 **Settings → Lead → Follow GitHub CI** saves `projects[<root>].lead.follow_ci` in
-`state.json`. Only literal true enables it. It stays with the project through Swap and requires
+`state.json`. Only literal true enables it. It stays with the project and requires
 **Wake on events**. Neither setting grants permission to push, merge or run external instructions.
 
 - `director-ticket ci ID --revision SHA [--pr URL]` records the full 40-hex pushed commit and
@@ -1473,202 +1238,94 @@ an exclusive flock on the sibling `<key>.json.lock` through read, update and ato
 
 ## Status: `director-status` (read by the mod's headers)
 
-The main copy holds status batches, account profiles and the displayed dev in memory per space.
-It forgets the displayed dev on detach or pane loss and releases the space's data on close.
-Only a numeric redraw revision (`director.rev`) is published for these changes. On startup the mod
-clears the old `director.status.*` and `director.shown` records in Herdr's persistent shared store.
-
-The lead header and dev cards show the session's plan limits. The Devs header shows each allowed
-full engine's reported account usage and omits it in
-multi-account mode. On both one-line and two-line banners,
-usage takes priority over other figures. Narrow banners replace remaining-usage bars with rounded
-percentages used (`5h`, `wk`). Both forms keep the reported percentage and available reset time on hover.
+The main copy holds status batches and the displayed dev in memory per space. It forgets the
+displayed dev on detach or pane loss and releases the space's data on close. Only a numeric redraw
+revision (`director.rev`) is published for these changes. On startup the mod clears the old
+`director.status.*` and `director.shown` records in Herdr's persistent shared store.
 
 `director-status <terminal>...` prints one JSON object: `{ "<terminal address>": Status, ... }`, never fails
 (unknown fields are `null`), and answers in well under a second (it is called every few seconds per tab).
 
 ```json
 {
-  "engine": "claude",
+  "engine": "pi-bolt",
   "session_id": "…",
-  "model": "claude-opus-5-5",
-  "model_label": "Opus 5.5",
-  "model_default": "Opus 5.5",
+  "model": "provider/model-id",
+  "model_label": "Model label",
+  "model_default": "Default model label",
   "effort": "high",
-  "mode": "yolo",
-  "permission_mode": "bypassPermissions",
-  "approval": null,
-  "sandbox": null,
-  "account": { "dir": "/home/me/.claude", "label": "me@example.com", "default": true },
-  "context": { "used": 92000, "window": 1000000, "percent": 9.2 },
+  "context": { "used": 92000, "window": 200000, "percent": 46.0 },
   "tokens": { "input": 0, "output": 0, "cached": 0, "total": 0 },
   "cost_usd": 1.60,
-  "limits": [{ "label": "5h", "percent": 17.0, "resets_at": 1797500000 }, { "label": "week", "percent": 26.0, "resets_at": 1797900000 }],
-  "skill": "director",
   "state": "working",
   "place": { "cwd": "/abs/repo/.director/worktrees/fix", "root": "/abs/repo/.director/worktrees/fix", "repo": "/abs/repo",
              "repo_name": "repo", "branch": "director/fix", "worktree": true },
-  "updated_at": 1797497030
+  "updated_at": 1797497030,
+  "dropped_args": null
 }
 ```
 
-Sources: Claude = the snapshot `director-statusline` writes (`$XDG_CACHE_HOME/director/claude/<terminal>.json`, the
-statusline JSON Claude Code pipes to it) + the transcript it points to (context, last Skill used); Codex = the
-rollout file of the session (`~/.codex/sessions/**/rollout-*.jsonl`: `turn_context`, `token_count` with
-`rate_limits`), matched by account and cwd. A Claude terminal's `limits` are its account's (see "Claude plan
-limits" below). Prefer an explicit `codex resume ID` or a terminal session ID
-verified against rollout metadata. Otherwise require a single plausible rollout updated since launch
-(with 120 seconds of slack). Missing or ambiguous matches leave the session ID and rollout fields unknown.
-Status cache and snapshot writes use private, unique files in the destination directory and atomic replacement.
+Sources: the terminal's foreground process tree (`hc get <addr> --json`) must be Pi-Bolt. Its session
+JSONL is read from `($PI_CODING_AGENT_DIR || ~/.pi/agent)/sessions/--<encoded-cwd>--/*.jsonl` (or
+`PI_CODING_AGENT_SESSION_DIR` / `--session-dir`), matched by `--session-id`, `--session` or the
+newest file since launch. Records: `session` (`id`, `cwd`), `model_change` (`provider`, `modelId`),
+`thinking_level_change` (`thinkingLevel`), and assistant `message` entries (`provider`, `model`,
+`thinkingLevel`, `usage` with input/output/cacheRead/cacheWrite/totalTokens and `cost.total`).
+Reads are incremental and cached in `$XDG_CACHE_HOME/director/pi-status-cache.json` (up to 64 files).
+The catalog comes from `$PI_CODING_AGENT_DIR/models-store.json` plus `pi-bolt --list-models`, cached a
+day in `$XDG_CACHE_HOME/director/pi-bolt-models.json`. `enabledModels` in Pi-Bolt's `settings.json`
+pin the model choices. Missing or ambiguous matches leave session fields unknown.
 
-- Optional `dropped_args` names a launcher when a recognizable running engine lacks the argument
-  recorded at launch. The check uses the outermost engine CLI in the terminal process tree. A lead
-  also needs a live registration for that terminal and launcher. Unreadable or unrecognized processes,
-  direct commands and launches without a recorded argument produce no warning. Session model and
-  effort changes have no bearing on the check. A wrapper that forwards only some arguments can
-  escape detection if it forwards the one checked.
-- `model_default` is the default label for the verified engine account, even during a session with a
-  different model. It is null for unknown accounts and basic engines. `model_label` uses that label
-  until the session or a launch override supplies one. A guess from another session never sets the
-  live `model` ID or `session_id`. Missing effort can also fall back to the account default.
-- Claude `effort` comes from the statusline snapshot, then the transcript (per-turn effort or a local
-  `/effort` or `/model` change), then `--effort`, then the matching `sessions/<pid>.json` file.
-  With a known account, fall back to `modelSettings[model].effortLevel` (try the exact ID first, then
-  remove a context suffix such as `[1m]`), top-level `effortLevel`, the account fallback, then `default`.
-- `mode`: `yolo` (Claude `bypassPermissions`, Codex never-ask + no sandbox), `auto` (Claude `auto`,
-  Codex `--approve-for-me` with compatible live policy), or `safe`. Codex on-request with workspace-write
-  alone does not establish engine review. Live permissions take precedence over launch flags.
-- `permission_mode` (Claude; `null` for Codex or when unknown): the raw Claude Code permission mode, from the
-  transcript's last `permission-mode` entry or prompt `permissionMode`, else the launch flags, else the settings'
-  `permissions.defaultMode`: `default`, `acceptEdits`, `plan`, `auto`, `bypassPermissions`, `dontAsk` or any newer
-  value.
-- `approval` (Codex; `null` for Claude): `turn_context.approval_policy` (`untrusted`, `on-failure`, `on-request`,
-  `never`; an object policy gives its key, e.g. `granular`); before the first turn, the launch flags (yolo flag →
-  `never`, `--full-auto` → `on-request`, `-a`, `-c approval_policy=…`).
-- `sandbox` (Codex; `null` for Claude): `turn_context.sandbox_policy.type` (`read-only`, `workspace-write`,
-  `danger-full-access`); before the first turn, the launch flags (yolo flag → `danger-full-access`, `--full-auto`,
-  `-s`/`--sandbox`, `-c sandbox_mode=…`).
+- Optional `dropped_args` names a launcher when a recognizable running Pi-Bolt lacks the argument
+  recorded at launch (`--session`, `--append-system-prompt`, `--model`, `--thinking`). A lead also
+  needs a live registration for that terminal and launcher. Unreadable or unrecognized processes,
+  direct commands and launches without a recorded argument produce no warning.
+- `model_default` is the default label from Pi-Bolt's `settings.json` (`defaultProvider`,
+  `defaultModel`, `modelThinkingLevels`), even during a session with a different model. `model` is the
+  session's provider/model ID, else `--model`, else the settings default. `model_label` is its catalog
+  label. Missing effort can also fall back to the settings default.
+- `effort` comes from the session's `thinking_level_change` or assistant message, then `--thinking`.
+- `context` = input + cacheRead + cacheWrite of the last assistant usage, divided by the catalog
+  context window (default 200000). `tokens` accumulates input, output, cached and total tokens across
+  assistant messages; `cost_usd` accumulates `cost.total`.
+- `state` is Herdr's reported state (`working`, `idle`, `done`, `blocked`, `error`).
 - `place`: where the session works, from the terminal's cwd (`foreground.cwd`, else `cwd`): `root` = the checkout
   holding it (the folder with `.git`), `repo` / `repo_name` = the repository's main checkout (also for a linked
   worktree), `branch` = the checked-out branch (else the short detached commit), `worktree` = a linked worktree.
   Read from the `.git` files, no git process. Outside a repository only `cwd` is set; `null` when the cwd is unknown.
-- `account`: the session's config dir (`CLAUDE_CONFIG_DIR` / `CODEX_HOME` of the engine process, else
-  `~/.claude` / `~/.codex`), resolved; `label` = its email (Claude: `oauthAccount.emailAddress` of `.claude.json`;
-  Codex: the `email` claim of `auth.json`'s `id_token`, never printed), else the dir name without its dot, else
-  `default`. The `default` field indicates `~/.claude` / `~/.codex`. Read the engine process tree, start
-  time and environment from Linux `/proc` or the user's own processes via `ps` on macOS. An unset account
-  variable in a readable environment uses that process's home. An unreadable engine environment (Codex makes
-  its process non-dumpable) is read from its nearest readable ancestor in the terminal's own tree, through
-  wrappers that launch the engine (`mise codex`) only, never a shell. Without verified process information the
-  account is `null` and resume is disabled. The status reader's own account never supplies the live identity.
-- Antigravity (`agy`; Herdr's `status.app` `antigravity` is read as `agy`): `model` = `--model` of the agy process
-  (`model_label` = its label in the `agy models` cache, else the id), `model_default` = the defaults label when no
-  `--model`; `effort` = `--effort`, else the reasoning level in the label (`Gemini … (High)` → `high`); `mode` =
-  `yolo` with `--dangerously-skip-permissions`, else `safe`; `permission_mode`, `approval`, `sandbox`, `context`,
-  `tokens`, `cost_usd`, `session_id` and `skill` stay `null`. `account` = the one account
-  (`{"dir": "~/.gemini/antigravity-cli" resolved, "label": <email of the newest applyAuthResult line of
-  log/cli-*.log, else "default">, "default": true}`). `limits` as in `--profile agy`.
 
-### `director-status defaults --engine claude|codex|agy [--account DIR|default] [--no-identity] [--json]`
+### `director-status defaults [--engine pi-bolt] [--json]`
 
 Predict the model and effort of a new session without model or effort flags. Prints JSON with or
-without `--json`, exits 0 and writes no cache. `account` has the same shape as in Status. Without
-`--account`, use `CLAUDE_CONFIG_DIR` or `CODEX_HOME` if set. Pass `--account default` for the
-Director default account (`~/.claude` or `~/.codex`), even when the caller uses a different account.
-An explicit `--account DIR` with a missing folder also uses this default.
-With `--no-identity`, Claude and Codex return only `account.dir` and skip account label lookup.
+without `--json`, exits 0 and writes no cache.
 
 ```json
 {
-  "engine": "claude",
-  "account": {"dir": "/home/me/.claude", "label": "default", "default": true},
-  "model": "opus", "model_label": "Opus 5.5", "effort": "high",
+  "engine": "pi-bolt",
+  "model": "provider/model", "model_label": "Model", "effort": "high",
   "source": {"model": "settings", "effort": "settings"}
 }
 ```
 
-- Claude uses the account's `settings.json` model, then inherited `ANTHROPIC_MODEL` (both
-  `settings`). For a family alias such as `opus`, keep the configured alias in `model`. Use its
-  catalog target for the display label and as a second model key for effort.
-  Fall back to the latest matching session when no target is known. Model-specific effort precedes top-level `effortLevel`.
-- Codex uses `model` and `model_reasoning_effort` in the account's `config.toml` (`config`),
-  with overrides from the selected profile.
-- Antigravity ignores `--account` (one account). `model_label` = `settings.json`'s `model` (a label) as the CLI
-  resolved it (`model alias "<M>" resolved to "<label>"` in its newest logs, when it retired that name), else that
-  label; without one, the model the last session selected (`Propagating selected model override … label="…"`,
-  `last_session`). `model` = the label's id in the `agy models` cache, else the label. `effort` = the label's
-  reasoning level. It adds `"auth"` (Settings words for how the CLI signed in, only for verified methods:
-  `consumer` → "Signed in with Google"; else null) and `"auth_method"` (the raw `authMethod` of the newest
-  `applyAuthResult` log line, or null).
-- Each missing value falls back to the latest usable session by file modification time in that
-  account (`last_session`). Claude uses main transcripts and matching statusline snapshots.
-  Codex uses rollout turn contexts across date folders. These observations are estimates.
-  Unavailable values and labels are null, with source `unknown` for each missing field.
+Pi-Bolt uses `defaultProvider`, `defaultModel` and `modelThinkingLevels` / `defaultThinkingLevel`
+from `$PI_CODING_AGENT_DIR/settings.json` (`settings`). Each missing value falls back to the newest
+usable session JSONL (`last_session`). Unavailable values and labels are null, with source `unknown`.
 
-### `director-status --profile <engine> [--account DIR|default]`
-
-What a role would run on before any of its sessions exists (the Devs banner with no dev opened): prints
-`{"engine": "codex", "account": {dir, label, default}, "limits": [{label, percent, resets_at}] | null}`, exit 0.
-`account` = resolved DIR (omitted, missing or `default` uses `~/.claude` / `~/.codex`), labelled as in Status. `limits` = the account's last known usage:
-Codex uses the most recently modified rollout with usable limits across all date folders in `<home>/sessions`,
-caching results by file identity, size and modification time. Claude's are DIR's plan limits (below). A window
-whose `resets_at` has passed reads 0 % with `resets_at` null. Unknown engine: every field null.
-
-### Claude plan limits
-
-Limits are facts of an account (its config folder), not of a session: the profile and every Claude terminal whose
-account is known report the same ones, `5h` first, then `week`, then the others. Claude Code leaves windows out of
-some sessions' statusline (an idle one whose 5h window expired) and each rewrite replaces the terminal's snapshot,
-so per window the value with the latest `resets_at`, then the highest percent, is taken among:
-
-- the snapshots written in the last 8 days whose `transcript_path` is in that folder (what precedes `projects/`,
-  so accounts sharing a symlinked `projects` stay apart);
-- what earlier calls saw, kept per folder in `$XDG_CACHE_HOME/director/claude-limits.json`
-  (`{"<folder>": {id, since, stale, windows: {"<label>": {percent, resets_at, seen}}}}`) and forgotten 8 days after
-  it was last seen.
-
-A passed reset reads 0 %; the window does not disappear before those 8 days.
-
-`id` is a hash of the folder's signed-in account and organization (`oauthAccount` of the `.claude.json` the account
-label comes from), never the email. When it changes, the remembered windows are dropped and readings written before
-`since`, the time the change was noticed, are ignored, a terminal's own snapshot included. A session re-emits the
-previous account's values until its next response, so for 8 days exact repeats (label, `resets_at`, percent) of its
-windows are ignored too (`stale`). An identity that cannot be read changes nothing; the first one is just recorded.
-
-A terminal whose account is unknown shows only its own snapshot. Limitations: a percent that drops inside one window
-(a reset granted early, a plan upgrade) keeps the higher value until it resets. After a switch the new account shows
-nothing until one of its sessions reports, and a reading of it written before the change was noticed is not used.
-
-`--profile agy` (`--account` ignored): its one account and the limits of `agy usage --json`: each
-`command.data.groups[].buckets[]` gives `{label: window (weekly → "week", daily → "day", hourly → "1h"),
-percent: 100 × (1 − remaining_fraction), resets_at: reset_time, group: the group's name}`, most used first (the text
-form "<group>\t<limit>\t<N>% remaining\t<reset>" is the fallback). They come from
-`$XDG_CACHE_HOME/director/agy-usage.json`; when it is older than 5 minutes, one detached
-`director-status _agy-usage` refreshes it (at most one every 2 minutes; a failure keeps the last limits). The call
-never waits for agy. The agy executable is `$DIRECTOR_AGY`, else config.json's top-level `"agy"` command cut after
-its `agy`/`antigravity` word (a launcher such as `mise x -- agy` stays), else `agy` on PATH; none → limits null.
-
-### `director-status models --engine claude|codex|agy [--account DIR|default] [--refresh] [--details] [--json]`
+### `director-status models [--engine pi-bolt] [--refresh] [--details] [--enabled] [--json]`
 
 Prints `[{"id": "…", "label": "…"}]`. With `--details`, prints an object with `models`, engine-wide
-`efforts`, `effort_fallback` and `source`. A model can supply its own `efforts` (empty means Default only),
-`default_effort`, `window` in tokens, `auto_unavailable` and alias `target`. This lookup needs no credentials.
-Account selection follows
-`defaults`, except a missing explicit folder yields fallback choices only. Settings rereads lists
-asynchronously on open and on engine or effective account changes.
-
-- Codex uses entries with visibility `list` in the account's `models_cache.json`, including
-  `supported_reasoning_levels`, display names and context windows.
-- Claude uses the newest usable `cache/model-catalog/*.json` under that account, including
-  `catalog.config.models`, alias targets, runtime metadata and the effort vocabulary. A companion
-  with the same fetch timestamp can supply missing details. Extra options come from
-  `additionalModelOptionsCache` in the account's `.claude.json` (also `~/.claude.json` for the default).
-  Without a catalog, Settings offers family aliases. Session labels and window sizes take precedence
-  over catalog metadata for both engines.
-- Antigravity uses the rows of `agy models` ("id<TAB>label"), cached a day in
-  `$XDG_CACHE_HOME/director/agy-models.json`. Settings passes `--refresh` to ask again and reads
-  effort choices from `agy --help`. A failed refresh keeps the last list and identifies it as cached.
-  Engines without known aliases still offer Default and configured or saved IDs.
+`efforts`, `effort_fallback`, `source` and `enabled_models`. Metadata merges Pi-Bolt's
+`models-store.json`, `models.json`, `pi-bolt --list-models` and `settings.json` (`enabledModels` and
+`modelThinkingLevels`). Each model supplies `id`, `label`,
+`efforts` (the thinking levels when the model reasons, empty for Default only), `window` in tokens and
+`enabled`, plus `max_output`, `input` modalities, `cost` (`input`, `output`, `cache_read`,
+`cache_write` in USD per 1M tokens) and `default_effort` when known.
+`--enabled` restricts the list to Pi-Bolt's `enabledModels` when non-empty (falling back to the full
+catalog when unset). `--refresh` clears the cached `pi-bolt --list-models` result. Settings rereads
+lists asynchronously on open and when refreshing.
+When `enabledModels` is non-empty, `director-dev start` / `run` validates an explicit `--model` flag
+against it (resolving a unique bare model name to its `provider/model` ID) and exits 2 if unlisted.
+The effort vocabulary is `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`.
 
 ## `director-open [--menu] [--home DIR]`
 
@@ -1698,12 +1355,3 @@ settings and checks readiness again after session lookup before sending the inte
 interrupt it polls every 75 ms for up to ten seconds for two consecutive observations of the
 terminal's interactive shell, then checks again just before sending. If verification fails it shows
 a notice and sends no launch command.
-
-## `director-statusline`
-
-Claude Code's `statusLine` command for sessions Director starts (passed with `--settings`): reads the statusline
-JSON on stdin, saves it as the snapshot above (key = `$HC_TERMINAL_ID`, atomic write), then runs the user's own
-statusline command with the same stdin and prints its output. Use `DIRECTOR_USER_STATUSLINE` when present
-(empty disables delegation), otherwise `statusLine.command` in the account's absolute
-`$CLAUDE_CONFIG_DIR/settings.json` (default `~/.claude/settings.json`). Ignore project and project-local
-settings, relative config directories and self-references. With no delegated output, print a compact line.

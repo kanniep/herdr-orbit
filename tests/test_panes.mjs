@@ -10,7 +10,7 @@ import * as git from "../mods/director/gitstat.js";
 
 const source = readFileSync(new URL("../mods/director/main.js", import.meta.url), "utf8")
   .replace(/^import .*$/gm, "").replace("export default class", "class");
-const engine = { key: "claude", shell: false }, shell = { key: "shell", shell: true };
+const engine = { key: "pi-bolt", shell: false }, shell = { key: "shell", shell: true };
 const ui = { ...palette("dark", true), action: "blue", accent: "blue", attention: "yellow", ansi3: "yellow",
   stroke: "gray", border: "gray", selected: "filled", hover: "highlight" };
 const editor = { key: "nvim", shell: false };
@@ -24,7 +24,10 @@ const anonHc = (args, hc) => {
 
 function host() {
   const timers = [], tasks = [], calls = [], keys = [], reads = [], writes = [], published = [];
-  const storage = {}, shared = {}, files = {};
+  const storage = {}, shared = {}, files = {
+    "/app/mods/director/lead/LEAD.md": "playbook",
+    "/app/mods/director/lead/lead-prompt.md": "Start {{PROJECT}} {{LEAD_MD}}",
+  };
   const tab = { id: "tab", active: true };
   const h = {
     now: 10000, calls, keys, reads, writes, shared, files, storage, published, timers,
@@ -121,11 +124,19 @@ function host() {
       }
       if (cmd === "env" && args[3] === "engines") {
         h.engineCall = { args, opts };
-        return { code: 0, stdout: JSON.stringify(h.engines ?? ["codex", "claude"].map(key =>
-          ({ key, name: key, support: "full", installed: true, allowed: true, default: key === "codex" }))) };
+        return { code: 0, stdout: JSON.stringify(h.engines ?? [{ key: "pi-bolt", name: "Pi-Bolt",
+          support: "full", installed: true, allowed: true, default: true, settings: {} }]) };
       }
       if (cmd === "env" && args[3] !== "away") return h.git?.(args, opts) ?? { code: 0, stdout: "/project/.git\n" };
-      if (cmd === "python3" && args[0] === "-I") return { code: 0, stdout: JSON.stringify([[args[4]], "", []]) };
+      if (cmd === "python3" && args[0] === "-I") {
+        const cfg = JSON.parse(files["/app/data/director/config.json"] || "{}");
+        const root = args[3];
+        let command = cfg.projects?.[root]?.["pi-bolt"] ?? cfg["pi-bolt"] ?? "";
+        const rules = (cfg.rules || []).filter(r => r && typeof r.prefix === "string" && r["pi-bolt"]
+          && (root === r.prefix || root.startsWith(r.prefix.replace(/\/$/, "") + "/")));
+        if (rules.length) command = rules.sort((a, b) => b.prefix.length - a.prefix.length)[0]["pi-bolt"];
+        return { code: 0, stdout: JSON.stringify([command ? command.split(/\s+/) : ["pi-bolt"], "", "bash"]) };
+      }
       if (cmd === "mktemp" && args[0].includes(".agents.")) {
         const path = args[0].replace("XXXXXXXXXX", "1234567890");
         files[path] = "";
@@ -372,8 +383,8 @@ test("split markers disambiguate concurrent splits, survive reload and never ado
 const oldLead = (cmd = "env -u CLAUDE_CONFIG_DIR claude --settings 'director-statusline'") =>
   ["bash", "-c", `cd '/project' || exit 1; ${cmd}; exec "\${SHELL:-bash}" -i`];
 
-test("restored tabs retry both pinned and legacy panes when terminal data arrives late", async () => {
-  for (const pinned of [true, false]) {
+test("restored tabs retry pinned panes when terminal data arrives late", async () => {
+  for (const pinned of [true]) {
     const h = host();
     h.files["/app/mods/director/lead/LEAD.md"] = "playbook";
     const lead = h.add("lead", engine, pinned ? ["bash", "-c", "launch", "marker"] : oldLead());
@@ -412,62 +423,20 @@ test("restored tabs retry both pinned and legacy panes when terminal data arrive
   }
 });
 
-test("Layout adopts one legacy lead and feed, then validates only their saved identities across reloads", async () => {
-  const h = host();
-  const lead = h.add("p105", engine, oldLead()), feed = h.add("p106", shell, h.feedArgv);
-  h.add("user", shell, ["bash"]);
-  const v = h.init(space);
-  await h.drain();
-  v.ensure(true, h.cx);
-  h.timers.filter((t) => t.ms === 150).at(-1).fn(h.cx);
-  assert.ok(!h.calls.some(([cmd, args]) => cmd === "pane.split" && args.argv));
-  assert.deepEqual(JSON.parse(h.storage["director.panes"]), {
-    lead: { tab: "tab", pane: "p105", terminal: "t-p105", created: h.now, marker: null },
-    feed: { tab: "tab", pane: "p106", terminal: "t-p106", created: h.now, marker: null },
-  });
-  await v.close(h.cx);
-  lead.term.argv = ["bash"];
-  feed.term.argv = [];
-  const restored = h.init(space);
-  await h.drain();
-  assert.equal(restored.leadOf(restored.inTab()), lead.pane);
-  assert.equal(restored.feedOf(restored.inTab()), feed.pane);
-  lead.term.created_ms++;
-  feed.pane.terminal = "t-user";
-  assert.equal(restored.leadOf(restored.inTab()), undefined);
-  assert.equal(restored.feedOf(restored.inTab()), undefined);
-  assert.equal(h.keys.length, 0);
-});
 
-test("ambiguous legacy panes are named and block both repair and Layout until unique", async () => {
-  for (const slot of ["lead", "feed"]) {
-    const h = host(), argv = slot === "lead" ? oldLead() : h.feedArgv;
-    const first = h.add("p1", shell, argv), second = h.add("p2", shell, argv);
-    if (slot === "feed") {
-      second.pane.name = "Director · task";
-    }
-    const v = h.init(space);
-    await h.drain();
-    for (const force of [false, true]) {
-      v.ensure(force, h.cx);
-      assert.equal(v.owned[slot], undefined);
-      assert.match(v.notice, new RegExp(`Unverified.*Ambiguous ${slot}.*p1.*p2`));
-      assert.ok(!v.building);
-    }
-    h.panes.pop();
-    assert.equal(v.ownedPane(v.inTab(), slot), first.pane);
-    assert.equal(v.notice, null);
-  }
-});
 
 test("Director recognises Files, verifies the feed and preserves custom titles", async () => {
   for (const detail of [false, true]) {
     const h = host(), tab = h.spaces[0].tabs[0];
     tab.name = detail ? "My project" : "Director";
     h.panes[0].name = detail ? "My controls" : undefined;
-    const lead = h.add("legacy-lead", engine, oldLead());
+    const lead = h.add("lead", engine, ["bash", "-c", "launch", "marker"]);
     const feed = h.add("named", shell, h.feedArgv);
     feed.pane.name = "Director" + (detail ? " · Dev #8 · Task" : "");
+    h.storage["director.panes"] = JSON.stringify({
+      lead: { tab: "tab", pane: "lead", terminal: "t-lead", marker: "marker", created: h.now },
+      feed: { tab: "tab", pane: "named", terminal: "t-named", marker: null, created: h.now },
+    });
     const files = { tab: "tab", pane: "files", mod: "director", name: "Director files" };
     h.panes.push(files, { tab: "tab", pane: "hl", mod: "director", name: "🧑‍💼 Tech Lead Dev" },
       { tab: "tab", pane: "hf", mod: "director", name: "🧑‍💻 Dev Team" });
@@ -509,28 +478,6 @@ test("reduced motion is shared with the Board and Files copies that skip loading
   }
 });
 
-test("legacy discovery ignores other tabs, mod panes, remote terminals and shell commands mentioning engines", async () => {
-  const h = host();
-  h.add("user", shell, ["bash", "-i"]);
-  h.add("echo", shell, oldLead("echo claude"));
-  h.add("partial", shell, ["bash", "-c", "cd '/project' || exit 1; codex"]);
-  h.add("mod", engine, oldLead()).pane.mod = "other";
-  h.add("remote", engine, oldLead()).term.machine = "other";
-  h.add("other-lead", engine, oldLead()).pane.tab = "other";
-  h.add("other-feed", shell, h.feedArgv).pane.tab = "other";
-  const v = h.init(space);
-  await h.drain();
-  assert.equal(v.leadOf(v.inTab()), undefined);
-  assert.equal(v.feedOf(v.inTab()), undefined);
-  assert.equal(h.storage["director.panes"], undefined);
-  const lead = h.add("codex", shell, oldLead("env CODEX_HOME='/path with spaces' npx @openai/codex --no-daemon"));
-  const feed = h.add("named", shell, ["bash"]);
-  feed.pane.name = "Director";
-  assert.equal(v.leadOf(v.inTab()), lead.pane);
-  assert.equal(v.feedOf(v.inTab()), undefined);
-  feed.pane.name = "Director · Task";
-  assert.equal(v.feedOf(v.inTab()), undefined);
-});
 
 test("legacy discovery never replaces an owned slot, even if its original pane is missing", async () => {
   const h = host(), { view, pane } = await h.main();
@@ -544,40 +491,7 @@ test("legacy discovery never replaces an owned slot, even if its original pane i
   assert.equal(view.owned.lead, saved);
 });
 
-test("the generated legacy command also identifies a configured wrapper in a quoted folder", async () => {
-  const h = host();
-  h.files["/app/data/director/config.json"] = '{"claude":"my-wrapper"}';
-  const v = h.init({ ...space, folder: "/project's worktree" });
-  const other = h.add("early", engine, oldLead());
-  assert.equal(v.leadOf(v.inTab()), undefined);
-  await h.drain();
-  h.add("unrelated", shell, oldLead("my-wrapper --help"));
-  const status = '{"statusLine":{"type":"command","command":"director-statusline","padding":0,"refreshInterval":10}}';
-  const prompt = v.prompts.claude.replaceAll("'", "'\\''");
-  const cmd = `env -u CLAUDE_CONFIG_DIR my-wrapper --settings '${status}' --append-system-prompt '${prompt}'`;
-  const argv = oldLead(cmd);
-  argv[2] = argv[2].replace("/project", "/project'\\''s worktree");
-  assert.ok(v.legacyLead(v.leadArgv()));
-  const lead = h.add("original", engine, argv);
-  h.tick(150);
-  assert.match(v.notice, /Ambiguous lead.*early.*original/);
-  h.panes.splice(h.panes.indexOf(other.pane), 1);
-  assert.equal(v.leadOf(v.inTab()), lead.pane);
-  assert.ok(!v.building);
-});
 
-test("a missing terminal snapshot cannot turn two possible leads into one", async () => {
-  const h = host();
-  h.add("a", engine, oldLead());
-  h.add("b", engine, oldLead());
-  const delayed = h.terms.pop(), v = h.init(space);
-  await h.drain();
-  v.ensure(true, h.cx);
-  assert.ok(!v.building && !v.owned.lead);
-  h.terms.push(delayed);
-  assert.equal(v.leadOf(v.inTab()), undefined);
-  assert.match(v.notice, /Ambiguous lead/);
-});
 
 test("Start requires the same live owned shell at send time", async () => {
   const h = host(), { view, pane, term } = await h.main();
@@ -673,7 +587,7 @@ test("file listener acknowledges only accepted requests, retries conflicts and r
   await h.drain();
   assert.equal(view.restartPending, pending);
   assert.ok(JSON.parse(h.files[path]).done);
-  h.files["/app/data/director/config.json"] = '{"claude":"new-wrapper"}';
+  h.files["/app/data/director/config.json"] = '{"pi-bolt":"new-wrapper"}';
   h.hc = () => { pane.program = shell; };
   h.sample(4);
   await h.drain();
@@ -739,7 +653,6 @@ test("status and profile are private per space, unrelated shared records survive
   const header = h.init({ ...space, part: "head" });
   await h.drain();
   assert.equal(header.statusOf(pane.terminal).session_id, "secret");
-  assert.equal(view.live.batch.profiles.codex.profile.account.label, secret.account.label);
   h.spaces.push({ id: "another", folder: "/project", tabs: [] });
   h.props = { space: "another", folder: "/project" };
   const sibling = h.init({ ...h.props, part: "head" });
@@ -922,7 +835,7 @@ test("quitting to the shell or clicking Start lead first supersedes a queued res
 test("Save and restart at the shell reloads settings and sends once without interrupting", async () => {
   const h = host(), { pane, view } = await h.main();
   pane.program = shell;
-  h.files["/app/data/director/config.json"] = '{"claude":"new-wrapper"}';
+  h.files["/app/data/director/config.json"] = '{"pi-bolt":"new-wrapper"}';
   h.shared["director.settings.rev"] = ++h.now;
   h.shared["director.restart"] = { space: "s", at: h.now };
   h.tick(200);
@@ -982,7 +895,7 @@ test("only the owned lead switches the bar, headers, devs, Files, board and sett
     boards.push(args[args.indexOf("--root") + 1]);
     return { code: 0, stdout: '{"tickets":[]}' };
   };
-  h.files["/app/data/director/state.json"] = JSON.stringify({ projects: { [one]: { lead: { engine: "codex" } } } });
+  h.files["/app/data/director/state.json"] = JSON.stringify({ projects: { [one]: { lead: { engine: "pi-bolt" } } } });
   const main = h.init(props);
   await h.drain();
   const head = h.init({ ...props, part: "head", slot: "lead" });
@@ -1012,7 +925,7 @@ test("only the owned lead switches the bar, headers, devs, Files, board and sett
     await refresh();
     assert.equal(main.folder(), root);
     assert.equal(main.stateKey, root);
-    assert.equal(main.roles().lead.engine, root === one ? "codex" : "claude");
+    assert.equal(main.roles().lead.engine, "pi-bolt");
     assert.equal(head.stateKey, root);
     assert.equal(files.sub.mainPath, root);
     assert.equal(files.sub.sel, root);
@@ -1022,7 +935,7 @@ test("only the owned lead switches the bar, headers, devs, Files, board and sett
     main.openSettings();
     assert.equal(h.overlay.props.folder, root);
     assert.ok(main.leadArgv()[2].includes("cd -- '" + root + "'"));
-    assert.ok(main.prompts.claude.includes(root));
+    assert.ok(main.prompts["pi-bolt"].includes(root));
     h.labels.length = 0;
     main.renderBar(ui);
     assert.ok(h.labels.includes(dev(root).address));
@@ -1373,7 +1286,7 @@ function exitDev(slug, root = "/project", number = "2") {
 
 test("Exit lists live work and changed worktrees, stops only this project once, and leaves pending tickets", async () => {
   const h = host(), { view, term, pane } = await h.main();
-  term.status = { state: "working", app: "claude-code" };
+  term.status = { state: "working", app: "pi-bolt" };
   h.terms.push(exitDev("one"), exitDev("other", "/elsewhere"), exitDev("legacy", ""),
     { ...exitDev("remote"), machine: "remote" });
   h.panes.push({ tab: "board", pane: "board", mod: "director", name: "Director Board" });
@@ -1398,7 +1311,7 @@ test("Exit lists live work and changed worktrees, stops only this project once, 
   h.exec = (cmd, args, opts) => {
     if (args[1] === "stop") calls.push([args[1], args.at(-1), opts.cwd]);
     if (args[0].endsWith("director-status")) return { code: 0, stdout: JSON.stringify({
-      [term.address]: { engine: "claude", session_id: "prior", account: { dir: "/home/test/.claude" } },
+      [term.address]: { engine: "pi-bolt", session_id: "prior" },
     }) };
     if (args[1] === "_lead") calls.push([...args.slice(1, 3), args[4], args[6]]);
     return { code: 0 };
@@ -1472,7 +1385,7 @@ test("Exit skips mismatched dev names and never interrupts a replacement lead, t
   const calls = [];
   h.exec = (_, args) => { calls.push(args[1]); return { code: 0, stdout: "{}" }; };
   h.get = () => ({ code: 0, stdout: JSON.stringify({ ...term, created_ms: term.created_ms + 1,
-    status: { state: "working", app: "claude-code" } }) });
+    status: { state: "working", app: "pi-bolt" } }) });
   h.clicks["exit-confirm"]({}, h.cx);
   h.tick(150, 1);
   await h.drain();
@@ -1496,7 +1409,7 @@ test("an Exit confirmation cannot transfer to another project or replacement bar
   }
 });
 
-test("the bar shows Integration and groups Settings, Swap, Layout and Exit under More", async () => {
+test("the bar shows Integration and groups Settings, Layout and Exit under More", async () => {
   const h = host();
   h.files["/app/mods/director/lead/LEAD.md"] = "playbook";
   h.files["/app/data/director/install.json"] = JSON.stringify({ version: "1.2.3", commit: "abcdef0", dirty: true });
@@ -1507,13 +1420,13 @@ test("the bar shows Integration and groups Settings, Swap, Layout and Exit under
     view.renderBar(ui);
     return h.labels;
   };
-  const bar = ["Director", "project", "Overview", "Board", "12", "Decisions", "0", "v1.2.3", "Check for updates", "⋯",
+  const bar = ["Director", "project", "Overview", "Board", "12", "Decisions", "0", "RSI", "v1.2.3", "Check for updates", "⋯",
     "Integration · Ask ▾", "Decisions · Cautious ▾", "I'm away", "0 devs connected", "New ticket"];
   assert.deepEqual(render(), bar);
   assert.match(h.tips["director-title"], /v1.2.3 · abcdef0\*/);
   assert.equal(h.clicks["director-swap"], undefined);
   assert.equal(h.tips["director-board"], "Open Director Board");
-  assert.equal(h.tips["director-more"], "Settings, Swap, Layout and Exit");
+  assert.equal(h.tips["director-more"], "Settings, Layout and Exit");
   for (const id of ["integration", "lead-decisions", "board", "files", "more"]) {
     const button = h.controls["director-" + id];
     assert.equal(button.flex_none, true);
@@ -1524,22 +1437,13 @@ test("the bar shows Integration and groups Settings, Swap, Layout and Exit under
   assert.equal(h.controls["director-more"].border_color, "#00000000");
   assert.equal(h.controls["director-files"].bg, "filled");
   const open = value => h.controls["director-actions"].on_open_change(value, h.cx);
-  const actions = [...bar.slice(0, 10), "Settings", "⇄ Swap", "Layout", "Exit", ...bar.slice(10)];
+  const actions = [...bar.slice(0, 11), "Settings", "Layout", "Exit", ...bar.slice(11)];
   open(true);
   assert.deepEqual(render(), actions);
   assert.equal(h.tips["director-exit"], "Close the lead, devs and panes of this project. Keeps worktrees, tickets and settings.");
-  assert.match(h.tips["director-swap"], /Claude leads · Codex devs/);
-  h.clicks["director-swap"]({}, h.cx);
-  open(true);
-  assert.ok(render().includes("Click again: swap"));
-  assert.equal(h.controls["director-swap"].border_color, "yellow");
   open(false);
   assert.deepEqual(render(), bar);
   open(true);
-  assert.deepEqual(render(), actions);
-  h.clicks["director-swap"]({}, h.cx);
-  h.now += 4000;
-  h.timers.filter(t => t.ms === 4000).at(-1).fn(h.cx);
   assert.deepEqual(render(), actions);
   h.clicks["director-settings"]({}, h.cx);
   assert.equal(h.overlay.props.part, "settings");
@@ -1790,7 +1694,6 @@ test("Changelog keeps the draft, marks releases newest first and shares busy and
   assert.ok(h.render(popup).includes("Save and restart lead"));
   assert.equal(h.controls["s-settings"].aria_selected, true);
   assert.ok(h.labels.includes("v0.1.3"));
-  h.click("s-lead-e-codex");
   h.click("s-changelog");
   await h.drain();
   const labels = h.render(popup);
@@ -1812,7 +1715,7 @@ test("Changelog keeps the draft, marks releases newest first and shares busy and
   assert.equal(h.updates.filter(cmd => cmd === "apply").length, 1);
   h.click("s-settings");
   assert.ok(h.render(popup).includes("Save"));
-  assert.equal(popup.draft.lead.engine, "codex");
+  assert.equal(popup.draft.lead.engine, "pi-bolt");
 });
 
 test("Changelog can load the installed notes without an available update", async () => {
@@ -1947,313 +1850,25 @@ test("a narrow window shows Check for updates as an icon with the same tooltip",
 const catalog = "/app/data/director/agents.json", config = "/app/data/director/config.json", state = "/app/data/director/state.json";
 const gemini = { key: "gemini", name: "Gemini", run: ["gemini", "--profile", "two words"], installed: true };
 
-test("startup and Settings publish only changed local launchers, keeping argv and skipping full-engine aliases", async () => {
-  const h = host();
-  let calls = 0;
-  const entries = [
-    { ...gemini, icon: "icons/gemini.svg", tint: true, tile: "#002244" },
-    { key: "codex", name: "My Codex", run: ["mise", "codex"], installed: false },
-    { key: "director", run: ["open"] }, { key: "empty", run: [] }, { key: "bad", run: ["", "a"] },
-    ...[["/bin/claude"], ["A=x", "env", "-u", "B", "mise", "x", "node", "--", "codex"],
-      ["npx", "--yes", "@anthropic-ai/claude-code@latest"], ["bunx", "--bun", "@openai/codex"],
-      ["mise", "--", "claude"]].map((run, i) => ({ key: "alias" + i, run })),
-    { key: "wrapper", run: ["tool", "codex"], installed: true },
-  ];
-  h.agents = async () => { calls++; return entries; };
-  const { view } = await h.main();
-  const original = h.files[catalog], saved = JSON.parse(original);
-  assert.ok(Number.isFinite(Date.parse(saved.updated_at)));
-  assert.deepEqual(saved.agents, [gemini, { key: "codex", name: "My Codex", run: ["codex"], installed: false },
-    { key: "wrapper", name: "wrapper", run: ["tool", "codex"], installed: true }]);
-  assert.equal(view.engineName("gemini"), "Gemini");
-  assert.equal(view.engineName("constructor"), "constructor");
-  assert.equal(terms.engineTint("gemini", palette("light")), "#6937A4");
-  assert.equal(terms.engineTint("__proto__", palette("dark")), "#C5A3FF");
-  assert.equal(h.writes.length, 1);
-  h.tick(4000);
-  await h.drain();
-  assert.equal(calls, 1);
-  const popup = h.init({ ...space, part: "settings" });
-  await h.drain();
-  assert.equal(calls, 2);
-  assert.equal(h.writes.length, 1);
-  assert.equal(h.files[catalog], original);
-  entries[0].installed = false;
-  h.props = space;
-  h.now += 300000;
-  h.tick(4000);
-  await h.drain();
-  assert.equal(calls, 3);
-  assert.equal(h.writes.at(-1)[2], original);
-  assert.equal(JSON.parse(h.files[catalog]).agents[0].installed, false);
-  h.agents = async () => { throw Error("unavailable"); };
-  await popup.refreshAgents();
-  assert.equal(h.writes.length, 2);
-  assert.ok(!JSON.stringify(h.published).includes("two words"));
-});
 
-test("Engine review is per verified dev, persists independently of Integration and cannot move to the lead", async () => {
-  const h = host();
-  h.files[state] = JSON.stringify({ projects: { "/project": { lead: { integration: "merge" } } } });
-  h.engines = [
-    { key: "claude", name: "Claude Code", installed: true, allowed: true, auto_flags: ["--permission-mode", "auto"] },
-    { key: "codex", name: "Codex", installed: true, allowed: true, default: true, auto_flags: ["--approve-for-me"] },
-    { key: "agy", name: "Antigravity", installed: true, allowed: true },
-  ];
-  const popup = h.init({ ...space, part: "settings" });
-  await h.drain();
-  const render = () => { h.labels.length = 0; popup.renderSettings(ui); return h.labels.join("\n"); };
-  const click = id => h.clicks[id]({}, h.cx);
-  render();
-  assert.equal(h.clicks["s-lead-o-auto"], undefined);
-  assert.match(h.tips["s-dev-o-auto"], /codex --approve-for-me/);
-  click("s-dev-o-auto");
-  assert.match(render(), /outside the workspace/);
-  click("s-dev-agent-claude");
-  render();
-  assert.match(h.tips["s-dev-o-auto"], /claude --permission-mode auto/);
-  click("s-dev-o-auto");
-  assert.match(render(), /outside the project/);
-  click("s-dev-agent-agy");
-  assert.doesNotMatch(render(), /Engine review/);
-  click("s-save");
-  await h.drain();
-  const project = JSON.parse(h.files[state]).projects[space.folder];
-  assert.equal(project.lead.integration, "merge");
-  assert.equal(project.dev.agents.codex.mode, "auto");
-  assert.equal(project.dev.agents.claude.mode, "auto");
-  const { view } = await h.main();
-  view.renderBar(ui);
-  h.controls["director-actions"].on_open_change(true, h.cx);
-  view.renderBar(ui);
-  assert.match(h.tips["director-swap"], /Engine review is for devs only/);
-  view.swapRoles(h.cx);
-  assert.ok(!view.swapArmed);
-  assert.equal(view.accessOf({ engine: "codex", mode: "auto", sandbox: "workspace-write" }).label, "Engine review");
-  assert.notEqual(view.accessOf({ engine: "codex", approval: "on-request", sandbox: "workspace-write" }).label, "Engine review");
-  assert.equal(view.accessOf({ engine: "claude", permission_mode: "auto" }).label, "Engine review");
-});
 
-test("An unavailable saved review mode shows the reason and remains selected until explicitly changed", async () => {
-  const h = host();
-  h.files[state] = JSON.stringify({ projects: { "/project": { dev: { agents: { codex: { mode: "auto" } } } } } });
-  h.engines = [{ key: "codex", name: "Codex", installed: true, allowed: true, default: true,
-    auto_flags: [], auto_error: "Could not verify codex --approve-for-me in CLI help." }];
-  const popup = h.init({ ...space, part: "settings" });
-  await h.drain();
-  popup.renderSettings(ui);
-  assert.match(h.labels.join("\n"), /Engine review unavailable.*Could not verify/);
-  assert.equal(h.clicks["s-dev-o-auto"], undefined);
-  assert.equal(popup.draft.dev.agents.codex.mode, "auto");
-  h.clicks["s-dev-o-safe"]({}, h.cx);
-  h.clicks["s-save"]({}, h.cx);
-  await h.drain();
-  assert.equal(JSON.parse(h.files[state]).projects[space.folder].dev.agents.codex.mode, "safe");
-});
 
-test("Settings migrates legacy permission, selects and saves a basic default and keeps the lead full", async () => {
-  const h = host();
-  h.files[catalog] = JSON.stringify({ agents: [gemini] });
-  h.files[config] = JSON.stringify({ engines: { gemini: {} } });  // keeps the superseded Gemini CLI as a basic agent
-  h.files[state] = JSON.stringify({ projects: { "/project": { dev: { account: "/old", model: "custom", lead_as_dev: false } } } });
-  h.engines = [
-    { key: "claude", name: "Claude Code", support: "full", installed: true, allowed: false },
-    { key: "codex", name: "Codex", support: "full", installed: true, allowed: true, default: true },
-    { key: "gemini", name: "Gemini", support: "basic", installed: true, allowed: false },
-    { key: "opencode", name: "OpenCode", support: "basic", installed: false, allowed: false },
-  ];
-  const popup = h.init({ ...space, part: "settings" });
-  await h.drain();
-  assert.equal(h.engineCall.opts.cwd, space.folder);
-  assert.deepEqual([...h.engineCall.args], ["HERDR_APP_HOME=/app", "python3", "/app/mods/director/bin/director-dev", "engines", "--json"]);
-  assert.equal(popup.engineName("gemini"), "Gemini", "last successful catalog after knownAgents fails");
-  const render = () => { h.labels.length = 0; popup.renderSettings(ui); };
-  render();
-  assert.equal(h.labels.filter(x => x === "Account").length, 2);
-  assert.ok(h.labels.includes("Not installed (1) ▸"));
-  assert.ok(h.labels.includes("Basic support") && h.labels.includes("Full support"));
-  assert.ok(!h.labels.includes("OpenCode"));
-  assert.equal(h.clicks["s-dev-agent-opencode"], undefined);
-  assert.equal(h.labels.filter(label => label === "Auto-approve").length, 2);
-  assert.equal(h.labels.filter(label => label === "Ask first").length, 2);
-  assert.match(h.tips["s-lead-o-yolo"], /Bypass permissions/);
-  assert.match(h.tips["s-dev-o-safe"], /Default approvals/);
-  assert.equal(h.controls["s-dev-default-codex"], undefined);
-  assert.ok(h.labels.includes("Default"));
-  h.clicks["s-dev-missing"]({}, h.cx);
-  render();
-  assert.ok(h.labels.includes("OpenCode"));
-  assert.equal(h.controls["s-dev-allow-claude"].checked, false);
-  assert.equal(h.controls["s-dev-allow-codex"].disabled, true);
-  assert.equal(h.clicks["s-lead-e-gemini"], undefined);
-  assert.ok(!h.labels.includes("Lead can also be dev"));
-  h.clicks["s-dev-agent-opencode"]({}, h.cx);
-  render();
-  assert.equal(h.clicks["s-dev-default-opencode"], undefined);
-  assert.ok(h.controls["s-dev-allowed"].disabled);
-  h.clicks["s-dev-agent-gemini"]({}, h.cx);
-  render();
-  assert.equal(popup.draft.dev.engine, "codex");
-  assert.ok(h.labels.includes("no known auto-approve flag: set one in Command"));
-  assert.match(h.tips["s-dev-o-yolo"], /yolo/);
-  assert.match(h.tips["s-dev-o-safe"], /safe/);
-  assert.ok(!h.labels.some(label => label.includes("Multiple account devs")));
-  h.clicks["s-dev-default-gemini"]({}, h.cx);
-  render();
-  assert.equal(h.controls["s-dev-allow-gemini"].checked, true);
-  assert.equal(h.controls["s-dev-allow-gemini"].disabled, true);
-  assert.equal(h.controls["s-dev-allowed"].disabled, true);
-  h.controls["s-dev-allowed"].on_change(false, h.cx);
-  assert.equal(h.labels.filter(x => x === "Model").length, 1);
-  assert.equal(h.labels.filter(x => x === "Account").length, 1);
-  assert.ok(!h.labels.includes("Reasoning") && !h.labels.includes("Approvals"));
-  h.controls["s-dev-allow-codex"].on_change(false, h.cx);
-  h.controls["s-dev-allow-claude"].on_change(true, h.cx);
-  h.clicks["s-lead-e-codex"]({}, h.cx);
-  h.clicks["s-save"]({}, h.cx);
-  await h.drain();
-  assert.ok(h.closed, popup.error);
-  const project = JSON.parse(h.files[state]).projects[space.folder];
-  assert.equal(project.lead.engine, "codex");
-  assert.equal(project.dev.engine, "gemini");
-  assert.deepEqual(project.dev.engines, ["gemini", "claude"]);
-  assert.equal(project.dev.account, "/old");
-  assert.equal(project.dev.model, "custom");
-  assert.deepEqual(project.dev.agents, {
-    codex: { account: "/old", model: "custom", effort: "", mode: "yolo" },
-    gemini: { mode: "yolo", command: "" },
-  });
-  const { view } = await h.main();
-  view.renderBar(ui);
-  h.controls["director-actions"].on_open_change(true, h.cx);
-  view.renderBar(ui);
-  assert.ok(!h.labels.some(label => label.includes("Codex leads")));
-  assert.match(h.tips["director-swap"], /Codex leads · Gemini devs/);
-  assert.match(h.tips["director-swap"], /Only Claude Code or Codex/);
-  assert.equal(h.clicks["director-swap"], undefined);
-  view.swapRoles(h.cx);
-  assert.ok(!view.swapArmed);
-  assert.equal(view.accessOf({ engine: "gemini", mode: "yolo" }), null);
-  const files = h.init({ ...space, part: "files" });
-  await h.drain();
-  files.sub.devTag({}, { address: "t5", labels: { "director.engine": "gemini" } }, "/project");
-  assert.match(h.tips["director-files-dev-t5"], /Gemini/);
-  await h.drain();
-});
 
-test("a shared engine follows the command and lead edits without saving the resolved folder", async () => {
-  const h = host();
-  h.engines = [{ key: "claude", name: "Claude", support: "full", installed: true, allowed: true, default: true,
-    command_account: "/command", settings: { account: "/command" } }];
-  h.files[state] = JSON.stringify({ projects: { "/project": { dev: { engine: "claude" } } } });
-  const popup = h.init({ ...space, part: "settings" });
-  await h.drain();
-  popup.accounts = { claude: [{ dir: "/default", default: true, label: "Main" },
-    { dir: "/command", label: "Work" }, { dir: "/other", label: "Other" }] };
-  popup.renderSettings(ui);
-  assert.ok(h.labels.includes("Same as lead · Work"));
-  assert.equal(h.clicks["s-dev-account-trigger"], undefined);
-  assert.equal(popup.teamAccount("claude", popup.draft), "/command");
-  popup.draft.lead.account = "/other";
-  popup.renderSettings(ui);
-  assert.ok(h.labels.includes("Same as lead · Other"));
-  assert.equal(popup.teamAccount("claude", popup.draft), "/other");
-  await popup.saveRoles(popup.draft);
-  assert.equal(JSON.parse(h.files[state]).projects[space.folder].dev.agents.claude.account, "");
-});
 
-test("Settings resolves defaults asynchronously per engine and effective account, without changing selections", async () => {
-  const h = host(), calls = [];
-  h.files[state] = JSON.stringify({ projects: { "/project": {
-    lead: { engine: "codex", account: "/lead" },
-    dev: { engine: "codex", agents: { codex: { account: "/extra" } } },
-  } } });
-  const popup = h.init({ ...space, part: "settings" });
-  await h.drain();
-  h.exec = (cmd, args) => {
-    if (args[1] === "models") return { code: 0, stdout: '{"models":[]}' };
-    if (cmd === "test") return { code: 0 };
-    calls.push([...args]);
-    const model_label = args[3] === "claude" ? "Opus 5.5" : args[5] === "/lead" ? "GPT Lead"
-      : args[5] === "/extra" ? "GPT Extra" : "GPT Main";
-    return { code: 0, stdout: JSON.stringify({ model_label, effort: args[5] === "/lead" ? "high" : "medium" }) };
-  };
-  const render = () => { h.labels.length = 0; popup.render(h.cx); return h.labels.filter(s => s.startsWith("Default (")); };
-  const click = id => h.clicks[id]({}, h.cx);
-  assert.deepEqual(render(), []);
-  assert.ok(h.labels.includes("Default") && !h.labels.includes("default"));
-  render();
-  await h.drain();
-  assert.ok(h.labels.includes("Same as lead · lead"));
-  assert.deepEqual(calls, [
-    ["/app/mods/director/bin/director-status", "defaults", "--engine", "codex", "--account", "/lead", "--json", "--no-identity"]]);
-  assert.deepEqual(render(), ["Default (GPT Lead)", "Default (high)", "Default (GPT Lead)", "Default (high)"]);
-  click("s-dev-multi");
-  render();
-  h.controls["s-dev-multi-ack"].on_change(true, h.cx);
-  render();
-  h.controls["s-dev-multi-allow"].on_change(true, h.cx);
-  assert.deepEqual(render(), ["Default (GPT Lead)", "Default (high)"]);
-  click("s-dev-agent-claude");
-  render();
-  await h.drain();
-  assert.deepEqual(render(), ["Default (GPT Lead)", "Default (high)", "Default (Opus 5.5)", "Default (medium)"]);
-  click("s-dev-agent-codex");
-  assert.ok(render().includes("Default (GPT Extra)"));
-  click("s-lead-e-claude");
-  assert.ok(render().includes("Default (Opus 5.5)"));
-  await h.drain();
-  assert.equal(calls.length, 5);
-  assert.equal(popup.draft.dev.agents.codex.model, "");
-  assert.equal(popup.draft.lead.effort, "");
-  assert.doesNotMatch(JSON.stringify(h.published), /GPT|Opus|\/extra/);
-});
 
-test("missing account folders use the engine default and failed lookups retry without blocking the dialog", async () => {
-  const h = host(), calls = [];
-  h.files[state] = JSON.stringify({ projects: { "/project": { lead: { account: "/missing" } } } });
-  const popup = h.init({ ...space, part: "settings" });
-  await h.drain();
-  h.exec = (cmd, args) => {
-    if (args[1] === "models") return { code: 0, stdout: '{"models":[]}' };
-    if (cmd === "test") return { code: 1 };
-    if (args[3] === "codex") return { code: 0, stdout: '{"model_label":null,"effort":"default"}' };
-    calls.push(args[5]);
-    return { code: 0, stdout: calls.length === 1 ? "invalid" : '{"model_label":"Opus","effort":"high"}' };
-  };
-  const render = () => { h.labels.length = 0; popup.render(h.cx); return h.labels; };
-  render();
-  await h.drain();
-  assert.ok(render().includes("Default"));
-  assert.ok(!h.labels.includes("Default (default)"));
-  await h.drain();
-  assert.deepEqual(calls, ["default"]);
-  h.now += 31000;
-  render();
-  await h.drain();
-  assert.ok(render().includes("Default (Opus)"));
-  assert.equal(popup.draft.lead.account, "/missing");
-  h.now += 181000;
-  render();
-  await h.drain();
-  assert.deepEqual(calls, ["default", "default", "default"]);
-});
 
 test("lead summary and headers share cached defaults until live model and effort arrive", async () => {
   const h = host(), calls = [];
-  h.files[state] = JSON.stringify({ projects: { "/project": {
-    dev: { engine: "claude", multi_account: { enabled: true, ack_at: "today" },
-      agents: { codex: { account: "/agent" } } },
-  } } });
   const { view, pane } = await h.main();
   pane.program = shell;
   const header = h.init({ ...space, part: "head", slot: "lead" });
   await h.drain();
   h.exec = (cmd, args) => {
-    if (cmd === "test") return { code: 0 };
-    calls.push([args[3], args[5]]);
-    const model = args[5] === "default" ? "Opus 5.5" : "GPT Agent";
-    return { code: 0, stdout: JSON.stringify({ model, effort: args[5] === "/live" ? "low" : "high" }) };
+    if (args[1] === "defaults") {
+      calls.push(args.slice(1));
+      return { code: 0, stdout: JSON.stringify({ model: "opus", model_label: "Opus 5.5", effort: "high" }) };
+    }
+    return { code: 0, stdout: "{}" };
   };
   const render = copy => {
     h.labels.length = 0;
@@ -2267,180 +1882,27 @@ test("lead summary and headers share cached defaults until live model and effort
   render(view);
   assert.match(h.tips["director-start"], /model Opus 5\.5$/);
   assert.ok(render(header).includes("Opus 5.5 · high"));
-  assert.deepEqual(calls, [["claude", "default"]]);
-  const status = { engine: "claude", model_default: "Sonnet 5", effort: "default" };
+  assert.equal(calls.length, 1);
+  const status = { engine: "pi-bolt", model_default: "Opus 5.5", effort: "high" };
   view.live.batch = { lead: pane.terminal, status: { [pane.terminal]: status } };
-  assert.ok(render(header).includes("Sonnet 5 · high"));
+  assert.ok(render(header).includes("Opus 5.5 · high"));
   Object.assign(status, { model_label: "Haiku", effort: "max" });
   assert.ok(render(header).includes("Haiku · max"));
-
   h.terms.push({ address: "t2", state: "live", labels: {
-    "director.project": "/project", "director.role": "dev", "director.engine": "codex",
+    "director.project": "/project", "director.role": "dev", "director.engine": "pi-bolt",
   } });
   const feed = h.init({ ...space, part: "head", slot: "feed" });
   await h.drain();
   render(feed);
   await h.drain();
-  assert.ok(render(feed).includes("GPT Agent · high"));
-  view.live.batch.status.t2 = { engine: "codex", account: { dir: "/live" }, model_default: "GPT Live" };
-  assert.ok(render(feed).includes("GPT Live · Default"));
-  await h.drain();
-  assert.ok(render(feed).includes("GPT Live · low"));
-  assert.deepEqual(calls, [["claude", "default"], ["codex", "/agent"], ["codex", "/live"]]);
+  assert.ok(render(feed).includes("Opus 5.5 · high"));
+  view.live.batch.status.t2 = { engine: "pi-bolt", model_default: "Sonnet 5", effort: "low" };
+  assert.ok(render(feed).includes("Sonnet 5 · low"));
+  assert.equal(calls.length, 1);
 });
 
-test("restricted dev accounts stay saved and become available when the multi-account switch is enabled", async () => {
-  const h = host();
-  h.files[state] = JSON.stringify({ projects: { "/project": { dev: {
-    engine: "codex", agents: { codex: { account: "/extra" } },
-  } } } });
-  h.files["/app/data/director/install.json"] = JSON.stringify({ version: "1.0.0" });
-  const popup = h.init({ ...space, part: "settings" });
-  await h.drain();
-  popup.accounts = { codex: [{ dir: "/default", label: "Main", default: true }, { dir: "/extra", label: "devs@example.com" }] };
-  const render = () => { h.labels.length = 0; popup.renderSettings(ui); return h.labels.join("\n"); };
-  const click = id => h.clicks[id]({}, h.cx);
-  assert.match(render(), /Main \(default\)[\s\S]*Saved account devs@example.com needs Multiple account devs. Using the default./);
-  assert.ok(h.labels.includes("v1.0.0"));
-  assert.ok(h.labels.includes("Multiple account devs (not recommended) ▸"));
-  assert.ok(!h.labels.includes("I have read and understood"));
-  assert.equal(popup.draft.dev.agents.codex.account, "/extra");
-  click("s-dev-multi");
-  assert.match(render(), /I have read and understood/);
-  h.controls["s-dev-multi-ack"].on_change(true, h.cx);
-  render();
-  h.controls["s-dev-multi-allow"].on_change(true, h.cx);
-  click("s-dev-multi");
-  assert.doesNotMatch(render(), /Saved account|I have read and understood/);
-  assert.ok(h.labels.includes("devs@example.com"));
-  assert.ok(h.labels.includes("Multiple account devs · On (not recommended) ▸"));
-});
 
-test("full agents retain separate choices and enforce the account gate in both the picker and its callbacks", async () => {
-  const h = host();
-  const dev = { engine: "codex", engines: ["codex"], model: "custom", effort: "medium", mode: "safe", account: "/dev" };
-  h.files[state] = JSON.stringify({ projects: { "/project": { lead: { account: "/lead" }, dev } } });
-  h.files[config] = JSON.stringify({ models: { codex: ["custom", "small"] } });
-  h.engines = [
-    { key: "codex", name: "Codex", support: "full", installed: true, allowed: true, default: true },
-    { key: "claude", name: "Claude", support: "full", installed: true, allowed: false,
-      settings: { model: "haiku", mode: "yolo", effort: "low", account: "" } },
-  ];
-  const popup = h.init({ ...space, part: "settings" });
-  await h.drain();
-  const accounts = ["default", "lead", "other"].map(label => ({ label, dir: "/" + label, default: label === "default" }));
-  popup.accounts = { claude: accounts };
-  h.exec = (_, args) => args[1] === "models" ? { code: 0, stdout: JSON.stringify(args[3] === "codex"
-    ? { models: [], efforts: ["medium", "xhigh"] }
-    : { models: [{ id: "sonnet" }], efforts: ["low", "max"] }) } : { code: 1 };
-  const render = () => popup.renderSettings(ui, h.cx);
-  const click = id => h.clicks[id]({}, h.cx);
-  render();
-  await h.drain();
-  const resize = (width, height) => h.controls["director-settings"].on_size_change({ width, height }, h.cx);
-  resize(1100, 900);
-  render();
-  assert.equal(h.controls["s-dev-list"].max_h, 680);
-  for (const role of ["lead", "dev"]) assert.equal(h.controls[`s-${role}-account-field`].max_w, 360);
-  click("s-dev-model-trigger");
-  render();
-  click("s-dev-model-2");
-  click("s-dev-f-xhigh");
-  click("s-dev-agent-claude");
-  resize(540, 500);
-  render();
-  assert.equal(h.controls["s-dev-list"].max_h, 150);
-  assert.equal(popup.draft.dev.agents.claude.model, "haiku");
-  h.controls["s-dev-allowed"].on_change(true, h.cx);
-  await h.drain();
-  click("s-dev-model-trigger");
-  render();
-  click("s-dev-model-1");
-  click("s-dev-f-max");
-  click("s-dev-o-safe");
-  assert.ok(h.labels.includes("Same as lead · lead"));
-  assert.match(h.tips["s-dev-account-field"], /Allow multiple account devs/);
-  assert.equal(popup.draft.dev.agents.claude.account, "");
-  assert.equal(popup.teamAccount("claude", popup.draft), "/lead");
-  assert.equal(h.controls["s-dev-multi-allow"], undefined);
-  click("s-dev-multi");
-  render();
-  assert.equal(h.controls["s-dev-multi-allow"].disabled, true);
-  h.controls["s-dev-multi-ack"].on_change(true, h.cx);
-  render();
-  h.controls["s-dev-multi-allow"].on_change(true, h.cx);
-  render();
-  click("s-dev-account-trigger");
-  render();
-  click("s-dev-account-1");
-  assert.equal(popup.draft.dev.agents.claude.account, "default");
-  assert.equal(popup.teamAccount("claude", popup.draft), "default");
-  click("s-dev-account-trigger");
-  render();
-  click("s-dev-account-3");
-  click("s-dev-agent-codex");
-  render();
-  click("s-save");
-  await h.drain();
-  assert.ok(h.closed, popup.error);
-  const project = JSON.parse(h.files[state]).projects[space.folder];
-  assert.deepEqual(project.dev.agents, {
-    codex: { model: "small", effort: "xhigh", mode: "safe", account: "/dev" },
-    claude: { model: "sonnet", effort: "max", mode: "safe", account: "/other" },
-  });
-  assert.equal(project.dev.engine, "codex");
-  assert.deepEqual(project.dev.engines, ["codex", "claude"]);
-  assert.equal(project.dev.multi_account.enabled, true);
-  assert.equal(project.lead.account, "/lead");
-  assert.equal(project.dev.model, "custom");
-});
 
-test("basic command overrides survive selection, clear to the redacted placeholder and stay local to the dialog", async () => {
-  const h = host();
-  h.files[state] = JSON.stringify({ projects: { "/project": { dev: {
-    agents: { custom: { command: "old command", mode: "safe", extra: 7 } },
-  } } } });
-  h.engines = [
-    { key: "codex", name: "Codex", support: "full", installed: true, allowed: true, default: true },
-    { ...gemini, support: "basic", yolo_flags: ["--yolo"], settings: { mode: "safe", command: gemini.run } },
-    { key: "custom", name: "Custom", installed: true, support: "basic", command: ["run", "--token", "<redacted>"] },
-  ];
-  const popup = h.init({ ...space, part: "settings" });
-  await h.drain();
-  const render = () => { h.labels.length = 0; popup.renderSettings(ui); };
-  const click = id => h.clicks[id]({}, h.cx);
-  render();
-  assert.equal(h.controls["s-dev-account"].disabled, true);
-  assert.match(h.tips["s-dev-account-trigger"], /Allow multiple account devs/);
-  click("s-dev-agent-gemini");
-  render();
-  assert.ok(h.labels.includes("yolo adds --yolo"));
-  const first = h.input;
-  assert.equal(first.placeholder, "gemini --profile 'two words'");
-  assert.equal(first.value(), "");
-  assert.equal(popup.draft.dev.agents.gemini.mode, "safe");
-  first.type("  A=value gemini --profile 'project one'  ");
-  click("s-dev-o-yolo");
-  click("s-dev-agent-custom");
-  render();
-  const second = h.input;
-  assert.equal(second.value(), "old command");
-  assert.match(second.placeholder, /redacted/);
-  second.type("  ");
-  click("s-dev-agent-gemini");
-  render();
-  assert.equal(h.input, first);
-  click("s-apply");
-  await h.drain();
-  const project = JSON.parse(h.files[state]).projects[space.folder];
-  assert.deepEqual(project.dev.agents.gemini, { mode: "yolo", command: "A=value gemini --profile 'project one'" });
-  assert.deepEqual(project.dev.agents.custom, { mode: "safe", command: "", extra: 7 });
-  assert.ok(!h.files[state].includes("redacted"));
-  assert.ok(!JSON.stringify(h.published).includes("A=value"));
-  assert.equal(h.shared["director.restart"].folder, space.folder);
-  await popup.close(h.cx);
-  assert.ok(first.released && second.released);
-});
 
 test("Settings applies a global accent live, ignores bad hex and restores orange without project writes", async () => {
   const h = host(), { view } = await h.main();
@@ -2581,30 +2043,6 @@ test("Settings validates, saves and clears the project dev limit without restart
   }
 });
 
-test("Settings saves Spread load for this project only, and keeps it on reopen", async () => {
-  const h = host();
-  const other = { dev: { max_concurrent: 7 } };
-  h.files[state] = JSON.stringify({ projects: { "/project": { dev: { spread_load: "yes" } }, "/other": other } });
-  await h.main();
-  for (const [before, after] of [[false, true], [true, false], [false, false]]) {
-    const popup = h.init({ ...space, part: "settings" });
-    await h.drain();
-    popup.renderSettings(ui);
-    assert.ok(h.labels.includes("Spread load across providers"));
-    assert.equal(h.controls["s-dev-spread-load"].checked, before);
-    h.controls["s-dev-spread-load"].on_change(after, h.cx);
-    h.now++;
-    h.clicks["s-save"]({}, h.cx);
-    await h.drain();
-    assert.ok(!popup.error, popup.error);
-    const projects = JSON.parse(h.files[state]).projects;
-    assert.deepEqual(projects["/other"], other);
-    if (after) assert.equal(projects["/project"].dev.spread_load, true);
-    else assert.notEqual(projects["/project"].dev.spread_load, true);
-    assert.equal(h.shared["director.restart"], undefined);
-    await popup.close(h.cx);
-  }
-});
 
 test("each integration level has its own bar icon", async () => {
   const h = host();
@@ -2995,8 +2433,8 @@ test("Settings shows Ask for missing or invalid lead integration", async () => {
 
 test("Save changes only this project's integration and keeps the lead running", async () => {
   const h = host();
-  const lead = { engine: "claude", model: "sonnet", effort: "high", mode: "safe", account: "/lead", extra: 7 };
-  const dev = { engine: "codex", engines: ["codex"], agents: { codex: { mode: "safe" } } };
+  const lead = { engine: "pi-bolt", model: "opus", effort: "high", extra: 7 };
+  const dev = { engine: "pi-bolt", engines: ["pi-bolt"], agents: { "pi-bolt": {} } };
   const projects = { "/project": { lead, dev }, "/other": { lead: { integration: "push" } } };
   h.files[state] = JSON.stringify({ projects });
   const { view } = await h.main();
@@ -3025,164 +2463,36 @@ test("Save changes only this project's integration and keeps the lead running", 
 
 test("agent edits merge by field, preserve unknowns and reject competing edits", async () => {
   const h = host();
-  const save = codex => { h.files[state] = JSON.stringify({ projects: { "/project": { dev: {
-    engine: "codex", engines: ["codex"], model: "legacy", account: "/old", mode: "safe",
-    agents: { codex, future: { extra: 17 } },
+  const save = agent => { h.files[state] = JSON.stringify({ projects: { "/project": { dev: {
+    engine: "pi-bolt", engines: ["pi-bolt"], model: "legacy",
+    agents: { "pi-bolt": agent, future: { extra: 17 } },
   } } } }); };
   save({ effort: "low" });
   const popup = h.init({ ...space, part: "settings" });
   await h.drain();
-  h.exec = (_, args) => args[1] === "models" ? { code: 0, stdout: '{"models":[],"efforts":["high"]}' } : { code: 1 };
+  h.exec = (cmd, args) => args[1] === "defaults"
+    ? { code: 0, stdout: '{"model":"large","model_label":"Large","effort":"low"}' }
+    : { code: 0, stdout: '{"source":"pi-bolt","models":[],"efforts":["low","high"]}' };
   popup.renderSettings(ui, h.cx);
   await h.drain();
   popup.renderSettings(ui, h.cx);
-  const agent = popup.draft.dev.agents.codex;
+  const agent = popup.draft.dev.agents["pi-bolt"];
   assert.equal(agent.model, "");
-  assert.equal(agent.account, "");
-  assert.equal(agent.mode, "safe");
+  assert.equal(agent.effort, "low");
   h.clicks["s-dev-f-high"]({}, h.cx);
   save({ effort: "medium" });
-  await assert.rejects(popup.saveRoles(popup.draft), /dev.agents.codex.effort changed elsewhere/);
+  await assert.rejects(popup.saveRoles(popup.draft), /dev.agents.pi-bolt.effort changed elsewhere/);
   save({ effort: "low", model: "external", flag: true });
   await popup.saveRoles(popup.draft);
   assert.deepEqual(JSON.parse(h.files[state]).projects[space.folder].dev.agents,
-    { codex: { effort: "high", model: "external", flag: true }, future: { extra: 17 } });
+    { "pi-bolt": { effort: "high", model: "external", flag: true }, future: { extra: 17 } });
 });
 
-test("the first save records the CLI's inherited default and effective legacy permissions without touching other fields", async () => {
-  const h = host();
-  h.files[config] = JSON.stringify({ roles: { dev: "gemini" }, engines: { gemini: { command: "gemini --yolo" } } });
-  h.files[state] = JSON.stringify({ projects: { "/project": { dev: { lead_as_dev: true }, extra: 7 } } });
-  h.engines = [
-    { key: "claude", name: "Claude Code", support: "full", installed: true, allowed: true },
-    { key: "codex", name: "Codex", support: "full", installed: false, allowed: false },
-    { ...gemini, support: "basic", allowed: true, default: true },
-  ];
-  const popup = h.init({ ...space, part: "settings" });
-  await h.drain();
-  popup.renderSettings(ui);
-  h.clicks["s-save"]({}, h.cx);
-  await h.drain();
-  assert.deepEqual(JSON.parse(h.files[state]).projects[space.folder],
-    { dev: { lead_as_dev: true, engine: "gemini", engines: ["claude", "gemini"],
-      agents: { gemini: { mode: "yolo", command: "" } } }, extra: 7 });
-  h.labels.length = 0;
-  popup.devBanner(palette("dark"), { address: "t5", status: "working" }, { engine: "other", engine_name: "Other CLI", mode: "yolo" });
-  assert.ok(h.labels.includes("Other CLI · yolo"));
-  assert.ok(!h.labels.includes("Bypass permissions") && !h.labels.includes("default model"));
-});
 
-test("an explicit allow list wins over multi-account, conflicts are rejected and Swap leaves it with devs", async () => {
-  const h = host();
-  const dev = { engine: "codex", engines: [], lead_as_dev: true, multi_account: { enabled: true, ack_at: "yes" } };
-  const save = engines => { h.files[state] = JSON.stringify({ projects: { "/project": { dev: { ...dev, engines } } } }); };
-  save([]);
-  h.engines = ["codex", "claude"].map(key => ({ key, name: key, support: "full", installed: true,
-    allowed: key === "codex", default: key === "codex" }));
-  const popup = h.init({ ...space, part: "settings" });
-  await h.drain();
-  popup.renderSettings(ui);
-  assert.equal(h.controls["s-dev-allow-claude"].checked, false);
-  assert.equal(h.controls["s-dev-allow-codex"].checked, true);
-  h.controls["s-dev-allow-claude"].on_change(true, h.cx);
-  save(["pi"]);
-  await assert.rejects(popup.saveRoles(popup.draft), /dev.engines changed elsewhere/);
-  const { view } = await h.main();
-  view.restartLead = () => {};
-  view.swapRoles(h.cx);
-  view.swapRoles(h.cx);
-  await h.drain();
-  const project = JSON.parse(h.files[state]).projects[space.folder];
-  assert.equal(project.lead.engine, "codex");
-  assert.equal(project.dev.engine, "claude");
-  assert.deepEqual(project.dev.engines, ["pi"]);
-  assert.equal(project.lead.engines, undefined);
-});
 
-test("Swap on a shared engine cannot promote a stale dev account or erase it", async () => {
-  const h = host(), lead = { engine: "codex", account: "/lead" };
-  const dev = { engine: "codex", agents: { codex: { account: "/stale", model: "custom" } } };
-  h.files[state] = JSON.stringify({ projects: { "/project": { lead, dev } } });
-  const { view } = await h.main();
-  view.restartLead = () => {};
-  view.swapRoles(h.cx);
-  view.swapRoles(h.cx);
-  await h.drain();
-  const project = JSON.parse(h.files[state]).projects[space.folder];
-  assert.equal(project.lead.model, "custom");
-  assert.equal(project.lead.account, "/lead");
-  assert.equal(project.dev.agents.codex.account, "/stale");
-});
 
-test("Swap uses the active agent's settings and keeps the remaining agents and extensions", async () => {
-  const h = host();
-  const lead = { engine: "claude", model: "sonnet", effort: "max", account: "/lead", mode: "safe", integration: "merge" };
-  const codex = { model: "custom", effort: "high", account: "/dev", mode: "yolo" };
-  const agents = { codex, claude: { model: "haiku", mode: "yolo", extra: 1 }, gemini: { command: "g", mode: "safe" } };
-  h.files[state] = JSON.stringify({ projects: { "/project": { lead, dev: {
-    engine: "codex", engines: ["codex", "claude"], model: "legacy", agents,
-    multi_account: { enabled: true, ack_at: "yes" },
-  } } } });
-  const { view } = await h.main();
-  let restarts = 0;
-  view.restartLead = () => restarts++;
-  view.renderBar(ui);
-  h.controls["director-actions"].on_open_change(true, h.cx);
-  view.renderBar(ui);
-  h.clicks["director-swap"]({}, h.cx);
-  h.labels.length = 0;
-  view.renderBar(ui);
-  assert.ok(h.labels.includes("Click again: swap"));
-  assert.equal(restarts, 0);
-  h.clicks["director-swap"]({}, h.cx);
-  await h.drain();
-  assert.equal(restarts, 1);
-  h.labels.length = 0;
-  view.renderBar(ui);
-  assert.ok(!h.labels.includes("Settings"));
-  const project = JSON.parse(h.files[state]).projects[space.folder];
-  assert.deepEqual(project.lead, { engine: "codex", ...codex, integration: "merge" });
-  assert.equal(project.dev.engine, "claude");
-  assert.deepEqual(project.dev.agents, { ...agents,
-    claude: { model: "sonnet", effort: "max", account: "/lead", mode: "safe", extra: 1 } });
-  assert.equal(view.roles().dev.model, "sonnet");
-  assert.equal(view.roles().dev.account, "/lead");
-});
 
-test("Gemini CLI is superseded by Antigravity: a saved gemini default or allowed entry is ignored unless configured", async () => {
-  const h = host(), { view } = await h.main();
-  h.files[state] = JSON.stringify({ projects: { "/project": { dev: { engine: "gemini", engines: ["gemini", "codex", "agy"] } } } });
-  h.files[config] = JSON.stringify({ roles: { dev: "gemini" } });
-  assert.equal(await view.loadSettings(), true);
-  assert.equal(view.roles().dev.engine, "codex");
-  assert.deepEqual([...view.roles().dev.engines], ["codex", "agy"]);
-  assert.deepEqual([...view.teamEngines(view.roles()).map(a => a.key)], ["codex", "agy"]);
-  h.files[config] = JSON.stringify({ roles: { dev: "gemini" }, engines: { gemini: { name: "My Gemini" } } });
-  assert.equal(await view.loadSettings(), true);
-  assert.equal(view.roles().dev.engine, "gemini");
-  assert.deepEqual([...view.roles().dev.engines], ["gemini", "codex", "agy"]);
-});
 
-test("config and state accept custom dev keys and reject invalid shapes and basic leads", async () => {
-  const h = host(), { view } = await h.main();
-  h.files[config] = JSON.stringify({ roles: { dev: "custom" }, engines: { custom: { command: "agent --flag", name: "Custom CLI" } } });
-  assert.equal(await view.loadSettings(), true);
-  assert.equal(view.engineName(view.roles().dev.engine), "Custom CLI");
-  for (const role of [{ dev: { engine: "x", engines: ["x", "custom"] } }, { dev: { engines: [] } }]) {
-    h.files[state] = JSON.stringify({ projects: { "/project": role } });
-    assert.equal(await view.loadSettings(), true);
-  }
-  for (const role of [{ lead: { engine: "custom" } }, { dev: { engines: "x" } }, { dev: { engines: [1] } }, { dev: { engine: " " } },
-    { dev: { agents: [] } }, { dev: { agents: { custom: { command: 4 } } } }, { dev: { agents: { codex: { mode: "other" } } } }]) {
-    h.files[state] = JSON.stringify({ projects: { "/project": role } });
-    await assert.rejects(view.readSettings(), /state.json/);
-  }
-  delete h.files[state];
-  for (const value of [{ roles: { lead: "custom" } }, { engines: [] }, { engines: { custom: { command: 4 } } }]) {
-    h.files[config] = JSON.stringify(value);
-    await assert.rejects(view.readSettings(), /config.json/);
-  }
-});
 
 test("a backlog pause tells the lead to wait for todo and keeps the queued title and interrupt outcome", async () => {
   for (const status of ["backlog", "doing", "stale"]) {
@@ -3293,111 +2603,8 @@ test("unknown kinds never reach the terminal or get acknowledged", async () => {
     assert.equal(await deliverEvent(kind), null);
 });
 
-test("Antigravity: the catalog alias is agy, with agy models, its efforts and modes, one account and its sign-in", async () => {
-  const h = host();
-  h.files[state] = JSON.stringify({ projects: { "/project": { dev: { engine: "codex", engines: ["codex", "antigravity"],
-    agents: { antigravity: { model: "model-a-low", mode: "safe" } } } } } });
-  h.engines = [
-    { key: "codex", name: "Codex", support: "full", installed: true, allowed: true, default: true },
-    { key: "agy", name: "Antigravity", support: "full", installed: true, allowed: true,
-      settings: { model: "model-a-low", effort: "", mode: "safe", account: "" } },
-  ];
-  const popup = h.init({ ...space, part: "settings" });
-  await h.drain();
-  const calls = [];
-  h.exec = (cmd, args) => {
-    if (cmd === "test") return { code: 0 };
-    calls.push(args.slice(1, 4));
-    if (args[1] === "models") {
-      assert.ok(args.includes("--refresh") && args.includes("--details"));
-      return { code: 0, stdout: JSON.stringify({ source: "agy", efforts: ["none", "low", "high", "max"],
-        models: [{ id: "model-a-high", label: "Model A (High)" }, { id: "model-a-low", label: "Model A (Low)" }] }) };
-    }
-    return { code: 0, stdout: JSON.stringify({ model_label: "Model A (High)", effort: "high", auth: "Signed in with Google",
-      account: { dir: "/home/test/.gemini/antigravity-cli", label: "user@example.com", default: true } }) };
-  };
-  const render = () => { h.labels.length = 0; popup.render(h.cx); return h.labels; };
-  const click = id => h.clicks[id]({}, h.cx);
-  assert.deepEqual([...popup.draft.dev.engines], ["codex", "agy"]);
-  assert.equal(popup.draft.dev.agents.agy.model, "model-a-low");
-  render();
-  click("s-dev-agent-agy");
-  // The saved model shows (by id) while the list loads; nothing waits on agy.
-  assert.ok(render().includes("model-a-low"));
-  assert.ok(h.labels.includes("Loading agy models…"));
-  await h.drain();
-  render();
-  click("s-dev-model-trigger");
-  const labels = render();
-  for (const label of ["Default (Model A (High))", "Model A", "low",
-    "user@example.com", "· one account", "Signed in with Google", "Models from agy models."])
-    assert.ok(labels.includes(label), label);
-  assert.equal(h.controls["s-dev-model-1"].aria_selected, true);
-  assert.equal(h.controls["s-dev-model-2"], undefined);
-  assert.equal(h.controls["s-dev-effort"].role, "slider");
-  assert.equal(h.clicks["s-dev-f-none"], undefined);
-  assert.equal(h.clicks["s-dev-f-max"], undefined);
-  assert.ok(!labels.some(l => l.startsWith("Multiple account devs")));
-  assert.equal(h.clicks["s-dev-account-trigger"], undefined);
-  assert.match(h.tips["s-dev-o-yolo"], /^Skip permissions · --dangerously-skip-permissions/);
-  assert.match(h.tips["s-dev-o-safe"], /^Agent mode · /);
-  assert.deepEqual(calls.filter(c => c[0] === "models" && c[2] === "agy").map(c => [...c]), [["models", "--engine", "agy"]]);
-  assert.equal(h.clicks["s-lead-e-agy"], undefined, "Antigravity cannot lead");
-  click("s-dev-model-1");
-  h.controls["s-dev-effort"].on_key_down({ key: "right" }, h.cx);
-  assert.ok(render().includes("high"));
-  assert.equal(popup.draft.dev.agents.agy.model, "model-a-high");
-  click("s-dev-f-low");
-  assert.equal(popup.draft.dev.agents.agy.model, "model-a-low");
-  click("s-dev-f-high");
-  click("s-dev-o-yolo");
-  render();
-  click("s-save");
-  await h.drain();
-  assert.ok(h.closed, popup.error);
-  const dev = JSON.parse(h.files[state]).projects["/project"].dev;
-  assert.deepEqual(dev.agents.agy, { model: "model-a-high", effort: "", mode: "yolo", account: "" });
-  assert.equal(dev.engine, "codex");
-});
 
-test("Herdr's antigravity launcher is published as the agy engine, once, with its own run", async () => {
-  const h = host();
-  h.agents = async () => [{ key: "antigravity", name: "Antigravity", run: ["mise", "x", "--", "agy"], installed: true },
-    { key: "agy", name: "Duplicate", run: ["agy"], installed: false }, { ...gemini }];
-  const { view } = await h.main();
-  const saved = JSON.parse(h.files[catalog]);
-  assert.deepEqual(saved.agents, [{ key: "agy", name: "Antigravity", run: ["agy"], installed: true }, gemini]);
-  assert.equal(view.engineName("agy"), "Antigravity");
-  assert.equal(terms.engineTint("agy", palette("dark")), "#F4C36D");
-});
 
-test("Antigravity model list settles on failure, empty output and timeout instead of staying on Loading", async () => {
-  const runCase = async (reply) => {
-    const h = host();
-    h.files[state] = JSON.stringify({ projects: { "/project": { dev: { engine: "agy", engines: ["agy"] } } } });
-    h.engines = [{ key: "agy", name: "Antigravity", support: "full", installed: true, allowed: true, default: true,
-      settings: { model: "", effort: "", mode: "safe", account: "" } }];
-    const popup = h.init({ ...space, part: "settings" });
-    await h.drain();
-    h.exec = (_cmd, args) => args[1] === "models" ? reply() : { code: 1, stdout: "" };
-    const render = () => { h.labels.length = 0; popup.render(h.cx); return [...h.labels]; };
-    assert.ok(render().includes("Loading agy models…"));
-    await h.drain();
-    return render();
-  };
-  const failed = await runCase(() => ({ code: 1, stdout: "" }));
-  assert.ok(failed.includes("Could not load agy models."));
-  assert.ok(!failed.includes("Loading agy models…"));
-  const badJson = await runCase(() => ({ code: 0, stdout: "not json" }));
-  assert.ok(badJson.includes("Could not load agy models."));
-  assert.ok(!badJson.includes("Loading agy models…"));
-  const rejected = await runCase(() => { throw new Error("timeout"); });
-  assert.ok(rejected.includes("Could not load agy models."));
-  assert.ok(!rejected.includes("Loading agy models…"));
-  const empty = await runCase(() => ({ code: 0, stdout: '{"models":[]}' }));
-  assert.ok(empty.includes("No models returned by agy models."));
-  assert.ok(!empty.includes("Loading agy models…"));
-});
 
 test("UiTest harness forwards cx to Director.render so Settings spawns defaults and agy models", () => {
   const uitest = readFileSync(new URL("../scripts/ui-sandbox-lib/uitest/main.js", import.meta.url), "utf8")
@@ -3817,24 +3024,21 @@ async function playbookHost() {
   return { ...box, stamp, sync, render, open };
 }
 
-test("both engine launchers stamp the lead before fresh start, resume and fresh fallback", async () => {
-  for (const key of ["claude", "codex"]) {
-    const h = host();
-    h.files[state] = JSON.stringify({ projects: { "/project": { lead: { engine: key } } } });
-    const { view } = await h.main();
-    const start = `_lead start '/app/data/director' '/project' ${key}`;
-    const fresh = view.leadArgv()[2], resume = view.leadArgv("old", false)[2];
-    assert.ok(fresh.includes(start) && fresh.indexOf(start) < fresh.indexOf(`'${key}'`));
-    assert.match(resume, /_lead resume .*'old' \|\| \{ .*_lead start /);
-    assert.ok(view.legacyLead(view.leadArgv(null, true, false)));
-  }
+test("the Pi-Bolt launcher stamps the lead before fresh start, resume and fresh fallback", async () => {
+  const h = host();
+  const { view } = await h.main();
+  const key = "pi-bolt";
+  const start = `_lead start '/app/data/director' '/project' ${key}`;
+  const fresh = view.leadArgv()[2], resume = view.leadArgv("old", false)[2];
+  assert.ok(fresh.includes(start) && fresh.indexOf(start) < fresh.indexOf(`'${key}'`));
+  assert.match(resume, /_lead resume .*'old'.*\|\| \{ .*_lead start /);
 });
 
 test("playbook badge, one reminder per hash, manual retry, restart and acknowledgement", async () => {
   const { h, view, term, tick, stamp, sync, render, open } = await playbookHost();
   term.status = "working";
   await tick(10);
-  assert.deepEqual(sync[0].slice(1), ["_lead", "observe", "/app/data/director", "/project", "claude", term.address, "10000"]);
+  assert.deepEqual(sync[0].slice(1), ["_lead", "observe", "/app/data/director", "/project", "pi-bolt", term.address, "10000"]);
   assert.ok(render().includes("Lead outdated"));
   assert.match(h.tips["director-outdated"], /v0.1.20 → installed v0.1.26\nLast notified: never/);
   assert.equal(h.keys.length, 0);
@@ -4073,13 +3277,13 @@ test("Brief attributes evidence and opens the linked decision without assuming a
   await select("lead-brief");
   const decision = { id: "D-1", question: "Include headers?", status: "open", revision: 2,
     linked_tickets: ["T-1"], recommended: "Yes", why: "Keeps columns", options: [] };
-  Object.assign(view.live.brief, { synced: h.now, transcriptEngine: "codex",
+  Object.assign(view.live.brief, { synced: h.now, transcriptEngine: "pi-bolt",
     files: { turns: [{ role: "user", text: "Check CSV" }, { role: "assistant", text: "Checking" }],
       checks: { slug: "csv", passed: 3, failed: 1, unknown: 0 }, handoff: { text: "Review next" } },
     tickets: [{ id: "T-1", status: "review", title: "CSV", decisions: [decision], ci: { state: "passed", revision: "abcdef123" } },
       { id: "T-2", title: "Docs", status: "blocked", waiting_on: ["T-1"] }, { id: "T-3", status: "done", title: "Tests" }] });
   const text = render().join(" | ");
-  for (const token of ["Codex", "Check CSV", "Checking", "Last sync", "T-1 · CI abcdef1", "CI passed", "csv · report.json",
+  for (const token of ["Pi-Bolt", "Check CSV", "Checking", "Last sync", "T-1 · CI abcdef1", "CI passed", "csv · report.json",
     "3 passed · 1 failed", "lead-state.md", "Review next", "T-2 · Board", "Waiting for T-1", "Make decision"])
     assert.ok(text.includes(token), token);
   assert.doesNotMatch(text, /merged|approval/i);
@@ -4235,92 +3439,53 @@ test("Director layout asks before cloning, cancels cleanly and offers refresh or
   assert.equal(actions.at(-1), "disable-main");
 });
 
-test("lead and dev sliders follow each model's order and keep only supported choices", async () => {
+test("lead and dev sliders follow the catalog order and keep supported choices", async () => {
   const h = host();
   h.files[state] = JSON.stringify({ projects: { "/project": {
-    lead: { engine: "claude", model: "large" }, dev: { engine: "codex", model: "small" },
+    lead: { engine: "pi-bolt", model: "large", effort: "deep" },
+    dev: { engine: "pi-bolt", agents: { "pi-bolt": { model: "small" } } },
   } } });
   const popup = h.init({ ...space, part: "settings" });
   await h.drain();
-  h.exec = (_, args) => args[1] !== "models" ? { code: 1 } : { code: 0, stdout: JSON.stringify({
-    source: args[3], efforts: ["fallback"], models: args[3] === "claude" ? [
-      { id: "large", efforts: ["quick", "deep", "deep", "max"] },
-      { id: "medium", efforts: ["deep", "max"] }, { id: "tiny", efforts: [] },
-    ] : [{ id: "small", efforts: ["minimal", "xhigh"] }],
-  }) };
+  h.exec = (_, args) => {
+    if (args[1] === "defaults") return { code: 0, stdout: '{"model":"large","model_label":"Large","effort":"deep"}' };
+    if (args[1] !== "models") return { code: 1 };
+    return { code: 0, stdout: JSON.stringify({ source: "pi-bolt", efforts: ["quick", "deep", "max"], models: [
+      { id: "large", label: "Large", default_effort: "deep" },
+      { id: "medium", label: "Medium" }, { id: "small", label: "Small" },
+    ] }) };
+  };
   const render = () => { h.labels.length = 0; popup.render(h.cx); };
   const key = (role, key) => { h.controls[`s-${role}-effort`].on_key_down({ key }, h.cx); render(); };
   const click = id => { h.clicks[id]({}, h.cx); render(); };
   render();
   await h.drain();
   render();
-  assert.ok(h.labels.indexOf("Model") < h.labels.indexOf("Effort"));
+  assert.ok(h.labels.indexOf("Model") < h.labels.indexOf("Thinking"));
   assert.equal(h.controls["s-lead-effort"].role, "slider");
-  assert.match(h.controls["s-dev-effort"].accessibility_label, /Reasoning/);
-  assert.equal(h.clicks["s-dev-f-max"], undefined);
-  assert.equal(h.clicks["s-lead-f-fallback"], undefined);
+  assert.match(h.controls["s-dev-effort"].accessibility_label, /Thinking/);
   key("lead", "right");
-  assert.ok(h.labels.includes("quick"));
-  key("lead", "end");
-  key("lead", "up");
   assert.equal(popup.draft.lead.effort, "max");
   key("lead", "left");
   assert.equal(popup.draft.lead.effort, "deep");
   click("s-lead-model-trigger");
   click("s-lead-model-2");
+  assert.equal(popup.draft.lead.model, "medium");
   assert.equal(popup.draft.lead.effort, "deep");
   key("lead", "home");
   assert.equal(popup.draft.lead.effort, "");
   click("s-lead-f-max");
   key("dev", "end");
-  assert.equal(popup.draft.dev.agents.codex.effort, "xhigh");
-  click("s-lead-model-trigger");
-  click("s-lead-model-3");
-  assert.equal(popup.draft.lead.effort, "");
-  assert.ok(h.labels.includes("Not adjustable"));
+  assert.equal(popup.draft.dev.agents["pi-bolt"].effort, "max");
 });
 
-test("Antigravity matches stems and labels, preserves plain IDs and never invents a model", () => {
-  const catalog = { efforts: ["none", "low", "high", "xhigh"], models: [
-    { id: "a-xhigh", label: "A (XHigh)" }, { id: "a-low", label: "A (Low)" },
-    { id: "b-high", label: "B (High)" }, { id: "b-low", label: "B (Low)" },
-    { id: "b", label: "B" }, { id: "other-high", label: "A (High)" },
-    { id: "plain", label: "Plain" }, { id: "a-high", label: "A (Low)" },
-    { id: "a-pro", label: "A (Pro)" },
-  ] };
-  const draft = { model: "a-low", effort: "high" };
-  const picker = () => terms.modelPicker("agy", draft, catalog, { model: "A (Low)" }, ["a-xhigh", "a-low"]);
-  assert.deepEqual([...picker().ids], ["a-xhigh", "b", "other-high", "plain", "a-high", "a-pro"]);
-  assert.deepEqual(picker().levels, ["low", "xhigh"]);
-  assert.equal(picker().level, "low");
-  assert.equal(draft.effort, "high", "reading legacy settings leaves them untouched");
-  picker().chooseModel("b");
-  assert.deepEqual(draft, { model: "b-low", effort: "" });
-  picker().chooseEffort("");
-  assert.equal(draft.model, "b");
-  picker().chooseEffort("high");
-  assert.equal(draft.model, "b-high");
-  picker().chooseModel("a-xhigh");
-  assert.deepEqual(draft, { model: "a-xhigh", effort: "" });
-  picker().chooseEffort("");
-  assert.deepEqual(draft, { model: "", effort: "" });
-  assert.deepEqual(picker().levels, ["low", "xhigh"]);
-  picker().chooseEffort("low");
-  assert.equal(draft.model, "a-low");
-  picker().chooseModel("plain");
-  picker().chooseEffort("none");
-  assert.deepEqual(draft, { model: "plain", effort: "none" });
-  picker().chooseModel("other-high");
-  assert.deepEqual(picker().levels, ["high"]);
-  assert.equal(picker().selected.label, "A (High)");
-});
 
 test("model dropdown keeps saved IDs, merges pins with live choices and follows keyboard selection", async () => {
   const h = host();
-  h.files[config] = JSON.stringify({ models: { codex: ["pinned", "large", "pinned"] } });
+  h.files[config] = JSON.stringify({ models: { "pi-bolt": ["pinned", "large", "pinned"] } });
   h.files[state] = JSON.stringify({ projects: { "/project": {
-    lead: { engine: "codex", model: "retired", effort: "deep" },
-    dev: { engine: "codex", agents: { codex: { model: "large" } } },
+    lead: { engine: "pi-bolt", model: "retired", effort: "deep" },
+    dev: { engine: "pi-bolt", agents: { "pi-bolt": { model: "large" } } },
   } } });
   const popup = h.init({ ...space, part: "settings" });
   await h.drain();
@@ -4330,10 +3495,10 @@ test("model dropdown keeps saved IDs, merges pins with live choices and follows 
   h.exec = (_, args) => {
     if (args[1] === "defaults") return { code: 0, stdout: '{"model":"large","model_label":"Large"}' };
     calls.push(args.slice(1));
-    return { code: 0, stdout: JSON.stringify({ source: args[3], efforts: ["deep", "fast"], models: [
-      { id: "large", label: "Large", efforts: ["deep"], default_effort: "deep" },
-      { id: "small", label: "Small", efforts: ["fast"], default_effort: "fast" },
-      { id: "tiny", label: "Tiny", efforts: [] },
+    return { code: 0, stdout: JSON.stringify({ source: "pi-bolt", efforts: ["deep", "fast"], models: [
+      { id: "large", label: "Large", default_effort: "deep" },
+      { id: "small", label: "Small", default_effort: "fast" },
+      { id: "tiny", label: "Tiny" },
     ] }) };
   };
   assert.ok(render().includes("retired"));
@@ -4341,7 +3506,7 @@ test("model dropdown keeps saved IDs, merges pins with live choices and follows 
   render();
   await h.drain();
   const all = render();
-  assert.equal(calls.filter(a => a[2] === "codex").length, 1);
+  assert.equal(calls.filter(a => a[2] === "pi-bolt").length, 1);
   assert.equal(h.controls["s-lead-model-field"].max_w, 360);
   assert.ok(all.includes("Default (Large)") && all.includes("Default (deep)"));
   assert.deepEqual([0, 1, 2, 3, 4, 5].map(i => h.tips[`s-lead-model-${i}`].split(" · ")[0]),
@@ -4356,83 +3521,20 @@ test("model dropdown keeps saved IDs, merges pins with live choices and follows 
   render();
   h.controls["s-lead-model"].on_confirm({}, h.cx);
   assert.equal(popup.draft.lead.model, "small");
-  assert.equal(popup.draft.lead.effort, "");
+  assert.equal(popup.draft.lead.effort, "deep");
   const small = render();
-  assert.ok(small.includes("Default (fast)") && small.includes("fast"));
-  assert.equal(h.controls["s-lead-effort"].role, "group");
-  assert.equal(popup.draft.dev.agents.codex.model, "large");
+  assert.ok(small.includes("Small"));
+  assert.equal(h.controls["s-lead-effort"].role, "slider");
+  assert.equal(popup.draft.dev.agents["pi-bolt"].model, "large");
   click("s-lead-model-trigger");
   render();
   click("s-lead-model-4");
-  assert.ok(!render().includes("fast"));
+  assert.ok(render().includes("Tiny"));
   await popup.saveRoles(popup.draft);
   assert.equal(JSON.parse(h.files[state]).projects["/project"].lead.model, "tiny");
 });
 
-test("reopening Settings and switching accounts reread catalogs and ignore a late reply", async () => {
-  const h = host(), calls = [];
-  h.files[state] = JSON.stringify({ projects: { "/project": {
-    lead: { engine: "claude", account: "/one", model: "saved" }, dev: { engine: "claude", model: "saved" },
-  } } });
-  h.engines = [{ key: "claude", name: "Claude", support: "full", installed: true, allowed: true, default: true }];
-  const open = async () => {
-    const popup = h.init({ ...space, part: "settings" });
-    await h.drain();
-    popup.accounts = { claude: ["default", "one", "two"].map(label => ({ dir: "/" + label, label, default: label === "default" })) };
-    return popup;
-  };
-  let popup = await open(), resolve;
-  const render = () => { h.labels.length = 0; popup.render(h.cx); return [...h.labels]; };
-  const click = id => h.clicks[id]({}, h.cx);
-  const result = name => ({ code: 0, stdout: JSON.stringify({ source: "claude", models: [{ id: "saved", label: name }] }) });
-  h.exec = (_, args) => {
-    if (args[1] !== "models" || args[3] !== "claude") return { code: 0, stdout: "{}" };
-    calls.push(args[5]);
-    if (calls.length === 1) return new Promise(done => { resolve = done; });
-    return result(args[5] === "/two" ? "Second" : "Fresh");
-  };
-  render();
-  click("s-lead-account-trigger");
-  render();
-  click("s-lead-account-2");
-  render();
-  await new Promise(done => setImmediate(done));
-  assert.equal(render().filter(x => x === "Second").length, 2);
-  click("s-lead-account-trigger");
-  render();
-  click("s-lead-account-1");
-  assert.ok(!render().includes("Second"));
-  await new Promise(done => setImmediate(done));
-  resolve(result("Obsolete"));
-  await h.drain();
-  assert.equal(render().filter(x => x === "Fresh").length, 2);
-  popup = await open();
-  render();
-  await h.drain();
-  assert.deepEqual(calls, ["/one", "/two", "/one", "/one"]);
-  assert.doesNotMatch(JSON.stringify(h.published), /Fresh|Second|Obsolete/);
-});
 
-test("model capabilities can rule out Engine review without silently changing dev permissions", async () => {
-  const h = host();
-  h.engines = [{ key: "claude", name: "Claude", installed: true, allowed: true, default: true,
-    auto_flags: ["--permission-mode", "auto"] }];
-  h.files[state] = JSON.stringify({ projects: { "/project": { dev: { engine: "claude",
-    agents: { claude: { model: "lite", mode: "auto" } } } } } });
-  const popup = h.init({ ...space, part: "settings" });
-  await h.drain();
-  h.exec = (_, args) => args[1] === "models" ? { code: 0, stdout: JSON.stringify({ source: "claude",
-    models: [{ id: "lite", auto_unavailable: true, efforts: [] }], efforts: ["extra"] }) } : { code: 1 };
-  popup.render(h.cx);
-  await h.drain();
-  h.labels.length = 0;
-  delete h.clicks["s-dev-o-auto"];
-  popup.render(h.cx);
-  assert.ok(h.labels.includes("Engine review unavailable for this model."));
-  assert.equal(h.clicks["s-dev-o-auto"], undefined);
-  assert.equal(h.clicks["s-dev-f-extra"], undefined);
-  assert.equal(popup.draft.dev.agents.claude.mode, "auto");
-});
 
 test("Settings previews pointer drags locally and commits once, even on release outside the picker", async () => {
   const h = host(), popup = h.init({ ...space, part: "settings" });

@@ -63,9 +63,7 @@ export const devTerminalName = slug => `dr-${slug}`;
 export const devEngine = (dev, status) => status?.engine || dev.labels?.["director.engine"];
 
 export function agentIdentity(t, engine) {
-  if (engine === "claude") return { symbol: "asterisk", color: t.appearance === "light" ? light.action : dark.action, name: "Claude Code" };
-  if (engine === "codex") return { symbol: "slashes", color: t.doing, name: "Codex" };
-  if (engine === "agy" || engine === "antigravity") return { symbol: "sparkle", color: t.attention, name: "Antigravity" };
+  if (engine === "pi-bolt") return { symbol: "sparkle", color: t.action, name: "Pi-Bolt" };
   return { symbol: "grid", color: t.review, name: engine || "Unknown engine" };
 }
 

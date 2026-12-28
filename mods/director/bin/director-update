@@ -363,7 +363,7 @@ def apply(path: Path, source: str, current: str, manifest: dict, gate_fd: int, l
         raise ValueError("Invalid VERSION after git pull")
     # A GUI or shell may carry unrelated overrides. Use the installer's recorded destinations.
     if manifest.get("files") or manifest.get("destinations"):
-        for key in ("DIRECTOR_BIN", "CLAUDE_SKILLS"):
+        for key in ("DIRECTOR_BIN",):
             env.pop(key, None)
     result = subprocess.run(["./install.sh", *flags], cwd=source, env=env, pass_fds=(gate_fd, lock_fd), stdin=subprocess.DEVNULL,
                             capture_output=True, encoding="utf-8", errors="replace")

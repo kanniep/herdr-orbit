@@ -218,7 +218,7 @@ function host() {
   };
   const TicketsPart = load("tickets", "TicketsPart", imports);
   const seg = load("files", "FilesPart.prototype.seg", imports);
-  const live = new Map([["fix", { engine: "codex", state: "idle", tint: "#4E8DEB" }]]);
+  const live = new Map([["fix", { engine: "pi-bolt", state: "idle", tint: "#4E8DEB" }]]);
   const h = {
     icons, labels, colors, scroll, tips, styles, widths, fields, jumps, terminals: [], zoom: 1, commands, clicks, storage, items: tickets,
     elements, live, cx, pulses, keys, timers, reads: [], revision: "opaque-1", now: Date.parse(today) + 300000,
@@ -308,7 +308,7 @@ test("an unnumbered dev uses the engine badge when known and the team icon other
   const h = host();
   h.items = [ticket(1, "doing", devReport)];
   await h.open("panel");
-  assert.ok(h.icons.includes("mods/director/brand/slashes.svg"));
+  assert.ok(h.icons.includes("mods/director/brand/sparkle.svg"));
   Object.assign(h.live.get("fix"), { engine: null, state: "working" });
   h.draw();
   assert.ok(h.icons.includes("mods/director/brand/team.svg"));
@@ -325,17 +325,17 @@ test("List, Board and editor prefer the live dev number and keep the ticket numb
     await h.open(layout);
     assert.ok(h.labels.includes("Dev 07"));
     assert.ok(!h.labels.includes("Dev 02") && !h.labels.includes("fix") && !h.labels.includes("Fix login"));
-    assert.ok(h.tips.includes("Owner: Dev\nNow: unknown\nLast dev: Dev #7 · fix · idle\nFix login\nEngine: Codex"));
+    assert.ok(h.tips.includes("Owner: Dev\nNow: unknown\nLast dev: Dev #7 · fix · idle\nFix login\nEngine: Pi-Bolt"));
     assert.ok(h.tips.includes("Reported by Dev #7 5 min ago"));
     await h.click(layout === "panel" ? "T-1-edit" : "card-T-1");
     const copies = layout === "board" ? 2 : 1;
     assert.equal(h.labels.filter(s => s === "Dev 07").length, copies);
-    assert.equal(h.icons.filter(path => path.endsWith("/slashes.svg")).length, copies);
-    assert.equal(h.tips.filter(s => s === "Owner: Dev\nNow: unknown\nLast dev: Dev #7 · fix · idle\nFix login\nEngine: Codex").length, copies);
+    assert.equal(h.icons.filter(path => path.endsWith("/sparkle.svg")).length, copies);
+    assert.equal(h.tips.filter(s => s === "Owner: Dev\nNow: unknown\nLast dev: Dev #7 · fix · idle\nFix login\nEngine: Pi-Bolt").length, copies);
     terminal.number = "0";
     await h.render();
     assert.equal(h.labels.filter(s => s === "Dev 02").length, copies);
-    assert.equal(h.icons.filter(path => path.endsWith("/slashes.svg")).length, copies);
+    assert.equal(h.icons.filter(path => path.endsWith("/sparkle.svg")).length, copies);
     h.live.clear();
     await h.render();
     assert.ok(h.tips.includes("Owner: Dev\nNow: unknown\nlast: Dev #2 · fix · stopped"));
@@ -354,7 +354,7 @@ test("Dev numbers preserve other owners and legacy tickets fall back to their sl
     ticket(3, "done", { assignee: "dev", dev: "archive", dev_number: 9 }),
   ];
   await h.open();
-  assert.ok(h.tips.includes("Owner: You\nNow: unknown\nLast dev: Dev #4 · fix · idle\nEngine: Codex"));
+  assert.ok(h.tips.includes("Owner: You\nNow: unknown\nLast dev: Dev #4 · fix · idle\nEngine: Pi-Bolt"));
   assert.ok(h.tips.includes("Owner: Dev\nNow: unknown\nLast dev: Dev · old · stopped"));
   assert.ok(!h.labels.some(s => s.startsWith("Dev #")));
   await h.click("done");
@@ -390,7 +390,7 @@ test("Board stacks collapsible groups and switches to fixed columns at 700 logic
     ...["backlog", "todo", "doing", "blocked", "review"].map(s => ["director-tickets-column-" + s, "overflow_y_scrollbar"])]);
   assert.deepEqual(h.cards(), ["T-1", "T-3", "T-10", "T-2", "T-11", "T-12"]);
   for (const label of ["Task 3", "NOW", "PAUSED"]) assert.ok(h.labels.includes(label), label);
-  assert.ok(h.tips.includes("Owner: Dev\nNow: unknown\nLast dev: Dev · fix · idle\nEngine: Codex"));
+  assert.ok(h.tips.includes("Owner: Dev\nNow: unknown\nLast dev: Dev · fix · idle\nEngine: Pi-Bolt"));
   assert.equal(h.tips.filter(label => label === "Owner: You\nNow: unknown").length, 2);
   assert.ok(h.labels.includes("You"));
   assert.ok(!h.colors.includes("#4E8DEB14"));

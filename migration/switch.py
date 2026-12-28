@@ -230,70 +230,27 @@ class Publication:
             self.retire(self.data / "drafts" / file.name)
             self.put(dest, raw=journal.encode(dict(draft, file=new)), mode=stat.S_IMODE(file.stat().st_mode))
 
-    def issues_skill(self, skills, link):
-        # No prior release owned this directory. Publish it in one journal step
-        # so an interrupted cutover or a downgrade cannot leave an empty skill.
-        dest = skills / "director-issues"
-        sources = (self.source / "skill/director-issues/SKILL.md", self.source / "mods/director/lead/ISSUES.md")
-        for src in sources:
-            journal.owned(src)
-        if os.path.lexists(dest):
-            print(f"{dest} already exists: skill skipped", file=sys.stderr)
-            return
-        self.check_parent(dest)
-        staged = self.vault / dest.name
-        staged.mkdir()
-        for src in sources:
-            tmp = staged / src.name
-            if link:
-                tmp.symlink_to(src)
-            else:
-                shutil.copy2(src, tmp)
-                if fingerprint(tmp) != fingerprint(src):
-                    raise ValueError(f"Staging failed: {src}")
-            self.files.append(dict(label=f"skills/{dest.name}/{src.name}", path=str(dest / src.name),
-                                   fp=fingerprint(tmp)))
-        journal.sync_directory(staged)
-        self.actions.append(move(staged, dest, fingerprint(staged)))
-        accounts = {Path(e["path"]).parent for e in self.files if e["label"] == "account/director"}
-        for parent in sorted(accounts):
-            path = parent / dest.name
-            if os.path.lexists(path):
-                print(f"{path} already exists: left in place", file=sys.stderr)
-            else:
-                self.put(path, source=dest, link=True, label="account/director-issues")
-
     def payload(self):
         info = self.info
         link = info["mode"] == "link"
         roots = info.setdefault("destinations", {})
-        accounts = []
         for entry, dest, rel in recovery.destinations(info, self.app):
             label = entry["label"]
-            if label.startswith("skills/"):
-                roots.setdefault("skills", str(dest.parent.parent))
             if label.startswith("bin/"):
                 roots.setdefault("bin", str(dest.parent))
             if dest.is_relative_to(self.old):
                 dest = self.data / dest.relative_to(self.old)
             self.retire(dest, entry["fp"])
-        skills = Path(roots["skills"])
+        # Legacy skill account links are retired too; recovery.destinations skips them.
         for entry in info["files"]:
-            if entry["label"].startswith("account/"):
-                path = Path(entry["path"])
-                if not path.parent.parent.exists():
-                    continue
-                if (path.parent.name != "skills" or entry["label"] != "account/" + path.name
-                        or path.name not in ("claudex", "director")
-                        or entry["fp"] != dict(kind="link", target=str(skills / path.name))):
-                    raise ValueError(f"Invalid account link: {path}")
-                if path.name == "director":
-                    if fingerprint(path) != entry["fp"]:
-                        raise ValueError(f"Account link changed: {path}")
-                    self.files.append(entry)
-                else:
-                    self.retire(path, entry["fp"])
-                    accounts.append(path.with_name("director"))
+            label = entry["label"]
+            if not label.startswith("account/"):
+                continue
+            dest = Path(entry["path"])
+            if dest.is_relative_to(self.old):
+                dest = self.data / dest.relative_to(self.old)
+            if os.path.lexists(dest):
+                self.retire(dest, entry["fp"])
         mod = self.source / "mods/director"
         for label, src in (("mods/director", mod), ("data/director/lead", mod / "lead"),
                            ("data/director/migration", self.source / "migration")):
@@ -305,12 +262,6 @@ class Publication:
                     print(f"{path} already exists: command skipped", file=sys.stderr)
                     continue
                 self.put(path, source=tool, link=link, label="bin/" + tool.name)
-        for src in (self.source / "skill/director/SKILL.md", mod / "lead/LEAD.md"):
-            self.put(skills / "director" / src.name, source=src, link=link, label="skills/director/" + src.name)
-        for path in accounts:
-            if not any(e["path"] == str(path) for e in self.files):
-                self.put(path, source=skills / "director", link=True, label="account/director")
-        self.issues_skill(skills, link)
         info["files"] = self.files
 
     def hooks(self):
@@ -359,7 +310,7 @@ class Publication:
     def build(self):
         if recovery.checkout(self.api, self.source) != {**self.record["checkout"], "head": self.record["target"]}:
             raise ValueError("Prepared checkout changed")
-        if self.api["git"](self.source, "ls-files", "--others", "--exclude-standard", "--", "mods/director", "migration", "skill"):
+        if self.api["git"](self.source, "ls-files", "--others", "--exclude-standard", "--", "mods/director", "migration"):
             raise ValueError("Untracked installation source")
         subprocess.run(["herdr-app", "check", self.source / "mods/director"], check=True, timeout=30)
         original = (self.generation / "install.json").read_bytes()

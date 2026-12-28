@@ -1,200 +1,215 @@
-"""Cross-engine handoff and preferences. All accounts and projects live in temporary folders."""
 import json
 import os
-import re
-import stat
-import subprocess
-import sys
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from types import SimpleNamespace
+import subprocess
 
 import pytest
 
-DEV = Path(__file__).resolve().parents[1] / "mods/director/bin/director-dev"
+
+BIN = Path(__file__).resolve().parents[1] / "mods/director/bin"
+
+
+def git(cwd, *args):
+    return subprocess.run(["git", "-C", str(cwd), *args], check=True, text=True, capture_output=True).stdout
 
 
 @pytest.fixture
 def project(tmp_path):
-    root, home, app = (tmp_path.resolve() / name for name in ("my_project.v2", "home", "herdr"))
-    data = app / "data/director"
-    for folder in (root, home, data):
-        folder.mkdir(parents=True)
-    env = {"PATH": os.environ["PATH"], "HOME": str(home), "HERDR_APP_HOME": str(app),
-           "PYTHONUTF8": "1", "GIT_CONFIG_NOSYSTEM": "1"}
-
-    def run(*args, cwd=root, code=0):
-        result = subprocess.run(args, cwd=cwd, env=env, text=True, capture_output=True, timeout=10)
-        assert result.returncode == code, (result.stderr, result.stdout)
-        return result.stdout
-
-    def cli(*args, **kwargs):
-        return run(sys.executable, DEV, *args, **kwargs)
-
-    return SimpleNamespace(root=root, home=home, data=data, meta=root / ".director", env=env, run=run, cli=cli)
+    root = tmp_path / "repo"
+    root.mkdir()
+    git(root, "init", "-q", "-b", "main")
+    git(root, "config", "user.email", "test@example.com")
+    git(root, "config", "user.name", "Test")
+    (root / "README.md").write_text("x\n")
+    git(root, "add", "README.md")
+    git(root, "commit", "-qm", "init")
+    home = tmp_path / "home"
+    (home / ".config/herdr-app/data/director").mkdir(parents=True)
+    return type("Project", (), {"root": root, "home": home, "tmp": tmp_path})
 
 
-def put(path, text):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text, encoding="utf-8")
-    return path
+def dev(project, *args, cwd=None, check=True, **extra):
+    env = {**os.environ, "HOME": str(project.home), "HERDR_APP_HOME": str(project.home / ".config/herdr-app")}
+    for name in ("PI_CODING_AGENT_DIR", "PI_SAWTOOTH_MEMORY_DIR", "PI_SAWTOOTH_MEMORY_DISABLE", "HC_TERMINAL_ID"):
+        env.pop(name, None)
+    env.update(extra)
+    res = subprocess.run(["python3", str(BIN / "director-dev"), *args], cwd=cwd or project.root,
+                         env=env, text=True, capture_output=True)
+    if check and res.returncode != 0:
+        raise AssertionError(res.stderr or res.stdout)
+    return res
 
 
-def test_empty_context_and_shows_create_nothing(project):
+def test_empty_context_does_not_create_metadata(project):
     p = project
-    data = json.loads(p.cli("context", "--json"))
-    assert data["state"] is data["memory"] is None
-    assert data["instructions"] == data["claude_memory"] == []
-    assert p.cli("state", "--show") == p.cli("memory", "show") == ""
-    assert all(not list(d.iterdir()) for d in (p.home, p.data, p.root))
+    data = json.loads(dev(p, "context", "--json").stdout)
+    assert data["state"] is None and data["memory"] is None
+    assert data["instructions"] == data["pi_memory"] == []
+    assert not data["instructions_truncated"]
+    assert "pi-sawtooth" in data["reminder"] and "director-ticket learned" in data["reminder"]
+    assert not (p.root / ".director").exists()
 
 
-@pytest.mark.parametrize("engine,expected", [
-    ("claude", ["codex", "agy", "agy-config", "repo-agents"]),
-    ("codex", ["claude", "agy", "agy-config", "repo-claude"]),
-    ("agy", ["claude", "codex", "repo-claude"]),
-    ("custom", ["claude", "codex", "agy", "agy-config", "repo-claude", "repo-agents"]),
-])
-def test_other_engine_instructions(project, engine, expected):
+def test_context_discovers_sawtooth_memory_and_instructions_from_worktree(project):
     p = project
-    for path, text in [(p.home / ".claude/CLAUDE.md", "claude"), (p.home / ".codex/AGENTS.md", "codex"),
-                       (p.home / ".gemini/GEMINI.md", "agy"), (p.home / ".gemini/config/AGENTS.md", "agy-config"),
-                       (p.root / "CLAUDE.md", "repo-claude"), (p.root / "AGENTS.md", "repo-agents")]:
-        put(path, text)
-    data = json.loads(p.cli("context", "--engine", engine, "--json"))
-    assert [part["text"] for part in data["instructions"]] == expected
+    agent = p.home / ".pi/agent"
+    root_sha8 = git(p.root, "rev-list", "--max-parents=0", "HEAD").strip()[:8]
+    mem = agent / "memory/memories" / f"repo-{root_sha8}" / "20261228-090000-1234.md"
+    mem.parent.mkdir(parents=True)
+    mem.write_text("---\nid: 20261228-090000-1234\n---\n\nAlways run pytest before merging.\n")
+    ledger = p.root / ".pi/LEDGER.md"
+    ledger.parent.mkdir()
+    ledger.write_text("- MUST: keep public CLI stable\n")
+    (agent / "AGENTS.md").write_text("global pi\n")
+    (p.root / "AGENTS.md").write_text("repo agents\n")
+    (p.root / "CLAUDE.md").write_text("repo claude\n")
+    wt = p.tmp / "wt"
+    git(p.root, "worktree", "add", "-q", "-b", "director/wt", str(wt))
+
+    data = json.loads(dev(p, "context", "--json", cwd=wt).stdout)
+    assert [x["path"] for x in data["pi_memory"]] == [str(ledger), str(mem)]
+    assert [x["path"] for x in data["instructions"]] == [
+        str(agent / "AGENTS.md"), str(p.root / "AGENTS.md"), str(p.root / "CLAUDE.md")
+    ]
+    text = dev(p, "context", cwd=wt).stdout
+    assert "## Pi-Sawtooth memory" in text and "Always run pytest" in text and "keep public CLI stable" in text
 
 
-def test_swapped_lead_reads_both_claude_indexes_and_selected_instructions(project):
+def test_custom_shared_instructions_replace_defaults_and_cap_at_twelve(project):
     p = project
-    account = p.home / "claude work"
-    sub = Path("projects") / re.sub("[^A-Za-z0-9]", "-", str(p.root)) / "memory/MEMORY.md"
-    indexes = [put(account / sub, "work index"), put(p.home / ".claude" / sub, "default index")]
-    instructions = put(account / "CLAUDE.md", "reply in French")
-    put(p.home / ".claude/CLAUDE.md", "other profile")
-    put(p.home / ".codex/AGENTS.md", "native")
-    project_state = {"lead": {"engine": "codex"}, "dev": {"engine": "claude",
-                     "agents": {"claude": {"account": str(account)}}}}
-    put(p.data / "state.json", json.dumps({"projects": {str(p.root): project_state}}))
-    p.cli("memory", "add", "Use local checks")
-    p.cli("state", "--file", put(p.home / "handoff", "T-1 waiting"))
-    output = p.cli("context")
-    parts = ["Handoff state", "engine: codex", "T-1 waiting", "Project memory", "Use local checks",
-             "Claude memory index", "work index", "default index", "Other engines", str(instructions),
-             "reply in French", "learned.md"]
-    assert [output.index(s) for s in parts] == sorted(output.index(s) for s in parts)
-    assert "native" not in output and "other profile" not in output
-    assert [path.read_text() for path in indexes] == ["work index", "default index"]
-    project_state["lead"] = {"engine": "claude", "account": str(account)}
-    put(p.data / "state.json", json.dumps({"projects": {str(p.root): project_state}}))
-    assert "work index" in p.cli("context", "--engine", "codex")
+    (p.root / "AGENTS.md").write_text("default\n")
+    (p.home / "me.md").write_text("home\n")
+    files = ["~/me.md", "~/me.md"]
+    for i in range(13):
+        f = p.root / f"note-{i}.md"
+        f.write_text(f"note {i}\n")
+        files.append(f.name)
+    cfg = p.home / ".config/herdr-app/data/director/config.json"
+    cfg.write_text(json.dumps({"shared_instructions": files}))
+
+    data = json.loads(dev(p, "context", "--json").stdout)
+    assert len(data["instructions"]) == 11
+    assert data["instructions"][0]["path"] == str(p.home / "me.md")
+    assert data["instructions_truncated"] is True
+
+    cfg.write_text(json.dumps({"shared_instructions": []}))
+    assert json.loads(dev(p, "context", "--json").stdout)["instructions"] == []
 
 
-def test_account_env_and_registered_engine(project):
+def test_state_and_legacy_memory_readonly_with_private_gitignore(project):
     p = project
-    for key, name, text in [("CLAUDE_CONFIG_DIR", "CLAUDE.md", "custom Claude"),
-                            ("CODEX_HOME", "AGENTS.md", "custom Codex")]:
-        p.env[key] = str(p.home / key)
-        put(p.home / key / name, text)
-    put(p.data / "config.json", '{"roles":{"lead":"codex"}}')
-    assert "custom Claude" in p.cli("context")
-    p.env["HC_TERMINAL_ID"] = "t1"
-    put(p.data / "leads.json", '{"t1":{"engine":"claude"}}')
-    assert "custom Codex" not in p.cli("context")  # the configured lead unsets inherited values
-    put(p.data / "config.json", '{"roles":{"lead":"codex"},"codex":"env CODEX_HOME=~/CODEX_HOME codex"}')
-    assert "custom Codex" in p.cli("context")
-    assert "custom Claude" in p.cli("context", "--engine", "codex")
-    p.cli("state", "--file", put(p.home / "file", "Ready"))
-    assert "engine: claude" in p.cli("state", "--show")
+    assert dev(p, "state", "--show").stdout == ""
+    assert not (p.root / ".director").exists()
+
+    # Removed director-dev memory subcommand is rejected; durable facts live in pi-sawtooth.
+    assert dev(p, "memory", "show", check=False).returncode != 0
+
+    handoff = p.tmp / "state.md"
+    handoff.write_text("Active: t1\nNext: review\n")
+    leads = p.home / ".config/herdr-app/data/director/leads.json"
+    leads.write_text(json.dumps({"t9": {"root": str(p.root), "engine": "pi-bolt"}}))
+    wt = p.tmp / "wt"
+    git(p.root, "worktree", "add", "-q", "-b", "director/wt", str(wt))
+    dev(p, "state", "--file", str(handoff), cwd=wt, HC_TERMINAL_ID="t9")
+
+    # Pre-existing migrated .director/memory.md remains visible read-only in context.
+    legacy = p.root / ".director/memory.md"
+    legacy.write_text("Migrated legacy preference\n")
+
+    shown = dev(p, "state", "--show").stdout
+    assert "engine: pi-bolt\n\nActive: t1\nNext: review\n" in shown
+    assert (p.root / ".director/lead-state.md").stat().st_mode & 0o777 == 0o600
+    assert git(p.root, "status", "--porcelain") == ""
+
+    data = json.loads(dev(p, "context", "--json").stdout)
+    assert "Active: t1" in data["state"]["text"]
+    assert data["memory"]["text"] == "Migrated legacy preference\n"
+    printed = dev(p, "context").stdout
+    assert "## Legacy .director/memory.md (read-only)" in printed
 
 
-def test_override_and_caps(project):
+def test_context_truncates_and_rejects_symlinks_or_tracked_targets(project):
     p = project
-    put(p.root / "AGENTS.md", "ignored")
-    for path in [p.meta / "lead-state.md", p.meta / "memory.md", p.home / "rules", p.root / "prefs"]:
-        put(path, "é" * 10000 + "END")
-    paths = ["~/rules", "prefs", "prefs"] + ["missing"] * 9 + ["AGENTS.md"]
-    put(p.data / "config.json", json.dumps({"shared_instructions": paths}))
-    data = json.loads(p.cli("context", "--json"))
-    assert data["instructions_truncated"]
-    assert [e["path"] for e in data["instructions"]] == [str(p.home / "rules"), str(p.root / "prefs")]
-    for e in [data["state"], data["memory"], *data["instructions"]]:
-        assert e["truncated"] and e["text"] == "é" * 4096
-    text = p.cli("context")
-    assert text.count("truncated") == 5 and "END" not in text and "ignored" not in text
-    assert "learned.md" in text.splitlines()[-1]
-    put(p.data / "config.json", '{"shared_instructions":[]}')
-    assert not json.loads(p.cli("context", "--json"))["instructions"]
+    big = p.root / "AGENTS.md"
+    big.write_text("a" * 9000)
+    link = p.root / "CLAUDE.md"
+    link.symlink_to(big)
+    info = json.loads(dev(p, "context", "--json").stdout)["instructions"]
+    assert info[0]["truncated"] is True and len(info[0]["text"].encode()) <= 8192
+    assert "error" in info[1] and info[1]["text"] == ""
+
+    too_big = p.tmp / "big.md"
+    too_big.write_text("x" * 8192)
+    assert dev(p, "state", "--file", str(too_big), check=False).returncode == 1
+
+    tracked = p.root / ".director/lead-state.md"
+    tracked.parent.mkdir(exist_ok=True)
+    tracked.write_text("tracked\n")
+    git(p.root, "add", "-f", ".director/lead-state.md")
+    small = p.tmp / "ok.md"
+    small.write_text("ok\n")
+    res = dev(p, "state", "--file", str(small), check=False)
+    assert res.returncode == 1 and "ignored by Git" in res.stderr
+    assert tracked.read_text() == "tracked\n"
 
 
-def test_memory_updates_are_serialized_and_idempotent(project):
+def test_context_excludes_session_snapshots_and_collapses_superseded_slots(project):
     p = project
-    p.cli("memory", "add", "  Français  ")
-    p.cli("memory", "add", "Français")
-    assert p.cli("memory", "show") == "Français\n"
-    with ThreadPoolExecutor(max_workers=4) as pool:
-        list(pool.map(lambda n: p.cli("memory", "add", str(n)), range(8)))
-    p.cli("memory", "rm", " Français")
-    p.cli("memory", "rm", "Français")
-    for bad in (" ", "two\nlines", "é" * 4096):
-        p.cli("memory", "add", bad, code=1)
-    assert sorted(p.cli("memory", "show").splitlines()) == list("01234567")
-    assert stat.S_IMODE((p.meta / "memory.md").stat().st_mode) == 0o600
+    agent = p.home / ".pi/agent"
+    root_sha8 = git(p.root, "rev-list", "--max-parents=0", "HEAD").strip()[:8]
+    slug_dir = agent / "memory/memories" / f"repo-{root_sha8}"
+    slug_dir.mkdir(parents=True)
+
+    # Older durable MUST rule + superseded v1 decision + newer v2 decision in same slot
+    must_rule = slug_dir / "20261220-080000-0001.md"
+    must_rule.write_text("---\nid: 1\ntype: project\ntitle: MUST keep lockfile deterministic\n---\n\nRule body.\n")
+    old_dec = slug_dir / "20261221-080000-0002.md"
+    old_dec.write_text("---\nid: 2\ntype: project\nslot: auth-token\ntitle: DECISION use HS256\n---\n\nOld.\n")
+    new_dec = slug_dir / "20261222-080000-0003.md"
+    new_dec.write_text("---\nid: 3\ntype: project\nslot: auth-token\ntitle: DECISION use EdDSA\n---\n\nNew.\n")
+
+    # Flood 15 newer ephemeral Dev worktree session handoffs & milestones
+    for i in range(15):
+        sess = slug_dir / f"20261228-12{i:04d}-sess.md"
+        sess.write_text(
+            f"---\nid: s{i}\ntype: session\nbranch: director/dev-{i:02d}\ntags: [handoff, auto-handoff]\n"
+            f"title: Handoff (director/dev-{i:02d})\n---\n\nEphemeral dev trajectory {i}.\n"
+        )
+
+    data = json.loads(dev(p, "context", "--json").stdout)
+    kept_paths = [x["path"] for x in data["pi_memory"]]
+    assert kept_paths == [str(new_dec), str(must_rule)]
+    joined = "\n".join(x["text"] for x in data["pi_memory"])
+    assert "EdDSA" in joined and "MUST keep lockfile" in joined
+    assert "HS256" not in joined and "Ephemeral dev trajectory" not in joined
 
 
-def test_state_atomic_and_size_includes_header(project):
+def test_dev_feed_isolates_sawtooth_overlay_and_seeds_only_durable_facts(project):
     p = project
-    src = put(p.home / "state", "T-1 waiting\n")
-    p.cli("state", "--file", src, "--engine", "agy")
-    path = p.meta / "lead-state.md"
-    with path.open() as first:
-        p.cli("state", "--file", put(src, "T-2 done\n"), "--engine", "codex")
-        assert re.fullmatch(r"updated_at: \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ\nengine: agy\n\nT-1 waiting\n", first.read())
-    saved = p.cli("state", "--show")
-    assert saved.endswith("engine: codex\n\nT-2 done\n")
-    for size in (8192, 100000):
-        p.cli("state", "--file", put(src, "a" * size), code=1)
-    assert path.read_text() == saved and stat.S_IMODE(path.stat().st_mode) == 0o600
+    agent = p.home / ".pi/agent"
+    root_sha8 = git(p.root, "rev-list", "--max-parents=0", "HEAD").strip()[:8]
+    slug_dir = agent / "memory/memories" / f"repo-{root_sha8}"
+    slug_dir.mkdir(parents=True)
+    (slug_dir / "20261225-010000-must.md").write_text(
+        "---\nid: m1\ntype: project\ntitle: MUST run offline tests\n---\n\nKeep tests offline.\n"
+    )
+    (slug_dir / "20261228-020000-handoff.md").write_text(
+        "---\nid: h1\ntype: session\nbranch: main\ntags: [handoff]\ntitle: Handoff (main)\n---\n\nLead baton.\n"
+    )
+    wt = p.tmp / "wt-dev1"
+    git(p.root, "worktree", "add", "-q", "-b", "director/dev1", str(wt))
 
-
-def test_worktree_writes_are_private_and_shared(project):
-    p = project
-    p.run("git", "init", "-q")
-    p.run("git", "-c", "user.email=a@b", "-c", "user.name=a", "commit", "-qm", "base", "--allow-empty")
-    work = p.home / "dev"
-    p.run("git", "worktree", "add", "-q", "-b", "dev", work)
-    p.cli("memory", "add", "local", cwd=work)
-    p.cli("state", "--file", put(p.home / "file", "ready"), cwd=work)
-    assert not (work / ".director").exists()
-    put(p.meta / ".memory.md.123456abcdef.tmp", "interrupted")
-    assert p.run("git", "status", "--porcelain") == ""
-    assert p.cli("context") == p.cli("context", cwd=work)
-    assert "local" in p.cli("context") and "ready" in p.cli("context")
-    p.run("git", "add", "-f", ".director/memory.md")
-    p.cli("memory", "add", "private", code=1)
-    assert p.cli("memory", "show") == "local\n"
-
-
-def test_existing_ignore_rules_are_preserved(project):
-    p = project
-    p.run("git", "init", "-q")
-    rules = put(p.meta / ".gitignore", "/memory.md\n")
-    p.cli("memory", "add", "local")
-    p.cli("state", "--file", put(p.home / "state", "unprotected"), code=1)
-    assert rules.read_text() == "/memory.md\n"
-    assert not (p.meta / "lead-state.md").exists()
-
-
-def test_refuse_links_and_skip_non_regular_instructions(project):
-    p = project
-    p.meta.mkdir()
-    target = put(p.home / "target", "sensitive-content")
-    (p.meta / "memory.md").symlink_to(target)
-    (p.meta / "lead-state.md").symlink_to(target)
-    (p.root / "AGENTS.md").symlink_to(target)
-    os.mkfifo(p.home / "pipe")
-    put(p.data / "config.json", '{"shared_instructions":["AGENTS.md","~/pipe"]}')
-    assert "sensitive-content" not in p.cli("context")
-    p.cli("memory", "add", "bad", code=1)
-    p.cli("state", "--file", target, code=1)
-    assert target.read_text() == "sensitive-content"
+    probe = (
+        "import json, os; print(json.dumps({"
+        "'mem': os.environ.get('PI_SAWTOOTH_MEMORY_DIR'),"
+        "'rec': os.environ.get('PI_SAWTOOTH_PROJECT_DIR'),"
+        "'bg': os.environ.get('PI_SAWTOOTH_DISABLE_BG_SYNC')"
+        "}))"
+    )
+    res = dev(p, "_feed", "pi-bolt", "python3", "-c", probe, cwd=wt)
+    info = json.loads(res.stdout.strip())
+    assert info["bg"] == "1"
+    overlay_mem = Path(info["mem"])
+    assert overlay_mem != agent / "memory"
+    seeded = sorted(p_md.name for p_md in (overlay_mem / "memories" / f"repo-{root_sha8}").glob("*.md"))
+    assert seeded == ["20261225-010000-must.md"]

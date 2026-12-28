@@ -52,7 +52,7 @@ export function renderBrief(t, view, brief, team, message, navigate, date) {
     body.child(v_flex().flex_none().gap(8)
       .child(h_flex().items_center().gap(8)
         .child(sectionLabel(t, lead ? "Tech lead" : "You").flex_none().text_color(lead ? t.action : t.secondary))
-        .child(div().flex_1()).child(source(brief.transcriptEngine === "codex" ? "Codex" : "Claude Code", turn.at)))
+        .child(div().flex_1()).child(source("Pi-Bolt", turn.at)))
       .child(lead ? text : text.p(12).rounded(radius.card).bg(t.tile)));
   };
   const showUpdate = ({ source: label, at, text, tone }) => {

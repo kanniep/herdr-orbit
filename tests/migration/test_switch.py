@@ -31,12 +31,12 @@ def switch(lab):
 
 
 def assert_issues_installed(lab, mode):
-    skill = lab.skills / "director-issues"
-    assert (lab.account / "skills/director-issues").readlink() == skill
-    for src in ("skill/director-issues/SKILL.md", "mods/director/lead/ISSUES.md"):
-        dest = skill / Path(src).name
-        assert dest.is_symlink() == (mode == "link")
-        assert dest.read_bytes() == (lab.source / src).read_bytes()
+    assert not (lab.skills / "director/SKILL.md").exists()
+    assert not (lab.skills / "director/LEAD.md").exists()
+    assert not os.path.lexists(lab.account / "skills/director")
+    assert not (lab.skills / "director-issues/SKILL.md").exists()
+    assert not (lab.skills / "director-issues/LEAD.md").exists()
+    assert not os.path.lexists(lab.account / "skills/director-issues")
     assert (lab.tools / "director-github").is_file()
 
 
@@ -58,7 +58,9 @@ def test_install_cutover(lab, mode, skip):
     assert (lab.tools / "director-ticket").is_symlink() == (mode == "link")
     assert (lab.source / ".git/director-install").read_bytes().startswith(b"director-hooks-3\0")
     assert not (lab.source / ".git/claudex-install").exists()
-    assert (lab.account / "skills/director").samefile(lab.skills / "director")
+    assert not (lab.skills / "director/SKILL.md").exists()
+    assert not (lab.skills / "director/LEAD.md").exists()
+    assert not os.path.lexists(lab.account / "skills/director")
     assert_issues_installed(lab, mode)
     assert not os.path.lexists(lab.account / "skills/claudex")
     assert json.loads((data / "install.json").read_bytes())["commit"] == target
@@ -164,6 +166,7 @@ def test_update_from_migrated_release_and_reinstall(lab, mode):
         assert not os.path.lexists(lab.skills / "director-issues")
         assert not os.path.lexists(lab.account / "skills/director-issues")
         assert not (lab.tools / "director-github").exists()
+        assert (lab.skills / "director/SKILL.md").exists()
         assert (lab.account / "skills/director").samefile(lab.skills / "director")
         lab.run(lab.tools / "director-update", "apply")
         assert_issues_installed(lab, mode)
@@ -184,10 +187,8 @@ def test_cutover_preserves_foreign_issues_paths(lab, conflict):
     else:
         account.symlink_to(primary)  # Even a matching link is not ours.
     switch(lab)
-    if conflict == "primary":
-        assert not os.path.lexists(account) and not (primary / "SKILL.md").exists()
-    else:
-        assert (primary / "SKILL.md").is_file()
+    assert not os.path.lexists(account) if conflict == "primary" else account.readlink() == primary
+    assert not (primary / "SKILL.md").exists()
     entries = json.loads((lab.app / "data/director/install.json").read_bytes())["files"]
     assert not {str(account), str(tool)} & {e["path"] for e in entries}
     lab.run("./install.sh", "--rollback", cwd=lab.source)
@@ -362,7 +363,7 @@ def test_release_copy_reupgrade_and_historical_brief(lab):
 import runpy, sys
 message = runpy.run_path(sys.argv[1])["message"]
 for value in ("Claudex: event", "Director: event", "You are the Claudex lead for /demo"):
-    assert not message({"type": "user", "message": {"content": value}}, "claude")
+    assert not message({"type": "message", "message": {"role": "user", "content": value}})
 """, script)
         if not attempt:
             lab.run("./install.sh", "--rollback", cwd=lab.source)

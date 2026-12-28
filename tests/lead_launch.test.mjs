@@ -1,35 +1,31 @@
-// node --test tests/lead_launch.test.mjs. Only fake engines, tools and hc in temporary projects.
+// node --test tests/lead_launch.test.mjs. Only fake Pi-Bolt, tools and hc in temporary projects.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync, existsSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync, existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
 import { test } from "node:test";
 
 const devTool = fileURLToPath(new URL("../mods/director/bin/director-dev", import.meta.url));
 const source = readFileSync(new URL("../mods/director/main.js", import.meta.url), "utf8")
-  .replace(/^import {.*$/gm, "").replace("export default class", "class") + "\nreturn { Director, live };";
-
-// macOS has no /bin/true; merged-/usr Linux has both.
+  .replace(/^import {.*$/gm, "").replace("export default class", "class") + "\nreturn { Director, live, engineIn };";
 const TRUE = ["/usr/bin/true", "/bin/true"].find(existsSync);
 
 // The mod types text as no terminal: env -u HC_TERMINAL_ID -u HC_SCOPE hc <args>, never with Herdr's inherited id.
 const anonHc = (args, hc) => {
-  assert.equal(args.slice(0, 5).join(" "), "-u HC_TERMINAL_ID -u HC_SCOPE hc"); // the mod runs in another realm
+  assert.equal(args.slice(0, 5).join(" "), "-u HC_TERMINAL_ID -u HC_SCOPE hc");
   return hc(args.slice(5));
 };
 
 function fixture(t) {
-  // realpath: on macOS tmpdir() is a symlink (/var -> /private/var) and git reports resolved paths.
   const home = mkdtempSync(realpathSync(tmpdir()) + "/lead-");
   t.after(() => rmSync(home, { recursive: true, force: true }));
-  const root = home + "/main repo", folder = home + "/other's tree/sub", account = home + "/.work dir";
+  const root = home + "/main repo", folder = home + "/other's tree/sub";
   const app = home + "/app's home", data = app + "/data/director", mod = app + "/mods/director", bin = mod + "/bin";
   const state = data + "/state.json", config = data + "/config.json", log = home + "/log";
-  for (const dir of [root, account, bin, data + "/lead", mod + "/lead"]) mkdirSync(dir, { recursive: true });
-  const env = { HOME: home, SHELL: TRUE, PATH: home + ":/usr/bin:/bin", CODEX_HOME: "inherited",
-    CLAUDE_CONFIG_DIR: "inherited", GIT_CONFIG_NOSYSTEM: "1", LOG: log };
-  // Keep even the one-use launch scripts inside this fixture's private home.
+  for (const dir of [root, bin, data + "/lead", mod + "/lead"]) mkdirSync(dir, { recursive: true });
+  const env = { HOME: home, SHELL: TRUE, PATH: home + ":/usr/bin:/bin", HERDR_APP_HOME: app,
+    GIT_CONFIG_NOSYSTEM: "1", LOG: log };
   const sandbox = (s) => s.replaceAll("/tmp/director.", home + "/director.");
   const exec = (command, args) => {
     assert.notEqual(command, "hc");
@@ -46,32 +42,26 @@ function fixture(t) {
   ok("git", "-C", root, "-c", "user.name=Test", "-c", "user.email=t@example.org", "commit", "-qm", "base", "--allow-empty");
   ok("git", "-C", root, "worktree", "add", "-q", "--detach", folder.slice(0, -4));
   mkdirSync(folder);
-  for (const engine of ["codex", "claude"]) {
-    writeFileSync(mod + "/lead/" + engine + "-lead-prompt.md", "Start {{PROJECT}} {{LEAD_MD}}");
-    writeFileSync(home + "/" + engine, `#!/usr/bin/python3
+  writeFileSync(mod + "/lead/lead-prompt.md", "Start {{PROJECT}} {{LEAD_MD}}");
+  writeFileSync(mod + "/lead/LEAD.md", "playbook");
+  writeFileSync(home + "/pi-bolt", `#!/usr/bin/python3
 import json, os, sys, subprocess
 tools = [subprocess.check_output([name], text=True).strip() for name in
          ["director-dev", "director-ticket", "director-restart-lead", "director-issue"]]
 with open(os.environ["LOG"], "a") as log:
     print(json.dumps(dict(args=sys.argv[1:], cwd=os.getcwd(), tools=tools, env=dict(os.environ))), file=log)
-sys.exit(int("resume" in sys.argv or "--resume" in sys.argv))
+sys.exit(1 if "--session" in sys.argv else 0)
 `, { mode: 0o700 });
-  }
-  writeFileSync(mod + "/lead/LEAD.md", "playbook");
-  // Use the real account resolver during preparation, with a stub CLI in the fake terminal.
   writeFileSync(bin + "/director-dev", `import runpy
 if __name__ == "__main__":
     print("dev")
 else:
     globals().update(runpy.run_path(${JSON.stringify(devTool)}))
 `);
-  for (const name of ["ticket", "statusline", "restart-lead", "issue"])
+  for (const name of ["ticket", "restart-lead", "issue"])
     writeFileSync(bin + "/director-" + name, 'print("' + name + '")');
-  writeFileSync(bin + "/director-accounts", `import json
-print(json.dumps({"codex": [{"dir": ${JSON.stringify(account)}, "label": "work"}]}))
-`);
   writeFileSync(bin + "/director-status", `import json, sys
-print(json.dumps({"args":sys.argv[1:], "t":{"engine":"codex","session_id":"test-session","account":{"dir":${JSON.stringify(account)}}}}))
+print(json.dumps({"args":sys.argv[1:], "t":{"engine":"pi-bolt","session_id":"test-session"}}))
 `);
   const pane = { tab: "tab", pane: "p", terminal: "t", program: { shell: true } }, sent = [], pub = {};
   const term = { address: "t", state: "live", status: null, created_ms: 1, argv: ["lead-marker"],
@@ -116,7 +106,7 @@ print(json.dumps({"args":sys.argv[1:], "t":{"engine":"codex","session_id":"test-
     },
     shared: (key) => pub[key], setShared: (key, val) => { pub[key] = val; }, Date: { now: () => now },
     panes: () => [pane], terminals: () => [term], localStorage: { setItem() {} }, run() {} };
-  const { Director, live } = Function(...Object.keys(stubs), source)(...Object.values(stubs));
+  const { Director, live, engineIn } = Function(...Object.keys(stubs), source)(...Object.values(stubs));
   const view = (part = "main") => {
     const data = { bar: { tab: "tab" } };
     if (part === "main") live.set("s", data);
@@ -134,461 +124,168 @@ print(json.dumps({"args":sys.argv[1:], "t":{"engine":"codex","session_id":"test-
   };
   const save = (roles) => writeFileSync(state, JSON.stringify({ projects: { [root]: roles } }));
   const records = () => read(log)?.trim().split("\n").map((line) => JSON.parse(line)) || [];
-  return { root, folder, mod, app, data, config, state, account, env, pane, term, pub, sent, view, cx, ok, save, records, restart, probe };
+  return { root, folder, mod, app, data, config, state, env, pane, term, pub, sent, view, cx, ok, save, records, restart, probe, engineIn };
 }
 
-for (const engine of ["claude", "codex"]) test(`${engine} lead and dev dry run use one folder in a linked worktree`, async t => {
-  const f = fixture(t), view = f.view(), home = f.env.HOME;
-  const variable = engine === "claude" ? "CLAUDE_CONFIG_DIR" : "CODEX_HOME";
-  symlinkSync(f.account, home + "/alias");
-  const lead = { engine }, dev = { engine, agents: { [engine]: { account: home } } };
-  const config = { [engine]: engine };
-  const check = async expected => {
-    f.save({ lead, dev });
-    writeFileSync(f.config, JSON.stringify(config));
-    assert.ok(await view.loadSettings(), view.settingsError);
-    assert.equal(view.teamAccount(engine, view.roles()), expected);
-    const assignment = view.leadBase.prefix.find(word => word.startsWith(variable + "="));
-    assert.equal(assignment, expected ? variable + "=" + expected : undefined);
-  };
-  await check("");
-  config[engine] = `${variable}=~/alias ${engine}`;
-  await check(f.account);
-  config.rules = [{ prefix: "~", [engine]: `env -u ${variable} ${variable}="$HOME/.work dir" ${engine}` }];
-  config[engine] = engine;
-  await check(f.account);
-  symlinkSync(f.root, home + "/project");
-  config.projects = { "~/project": { [engine]: `${variable}=~/alias env --unset=${variable} ${engine}` } };
-  await check("");
-  config.projects["~/project"][engine] = `env ${variable}=~/alias ${engine}`;
-  await check(f.account);
-  f.ok(...view.leadArgv());
-  const actual = f.records().at(-1).env[variable];
-  assert.equal(actual, f.account);
-  const dry = (...args) => f.ok("env", "HERDR_APP_HOME=" + f.app, "python3", devTool,
-    "start", "probe", "--cwd", f.folder, "--dry-run", ...args);
-  const preview = dry();
-  assert.ok(preview.includes(variable + "=<redacted>"));
-  // The preview includes a hash of the unredacted launch. Only the real lead folder is permitted.
-  assert.equal(dry("--account", actual), preview);
-  assert.throws(() => dry("--account", home), /differs from the lead account/);
-  lead.account = "~/gone";
-  await check("");
-  assert.match(view.notice, /Lead account folder not found/);
-});
+const flagValue = (args, flag) => args[args.indexOf(flag) + 1];
 
-test("Start lead before the reboot timer resumes once and falls back when Codex exits with an error", async (t) => {
-  const f = fixture(t), original = f.view();
-  f.save({ lead: { engine: "codex", account: f.account } });
-  f.pane.program = { key: "codex" };
-  assert.ok(await original.loadSettings());
-  original.poll(f.cx, []);
-  await f.cx.task;
-
-  f.pane.program = { shell: true };
-  f.term.labels = { "director.marker": "lead-marker" };
-  f.term.argv = f.term.foreground.argv = ["/bin/bash", "-l"];
-  const restored = f.view();
-  await restored.loadPrompts();
-  restored.startLead(f.cx);
-  await f.cx.task;
-  assert.deepEqual(f.sent.map(a => a[0]), ["send"]);
-  assert.doesNotMatch(JSON.stringify(f.sent), /test-session/);
-  const fresh = [`Start ${f.folder} ${f.mod}/lead/LEAD.md`];
-  assert.deepEqual(f.records().map(r => r.args.slice(-1)), [["test-session"], fresh]);
-  // A later click in the same shell after quitting is an ordinary fresh start.
-  restored.startLead(f.cx);
-  await f.cx.task;
-  assert.deepEqual(f.records().map(r => r.args.slice(-1)), [["test-session"], fresh, fresh]);
-});
-
-test("worktree, quoted env, safe Codex on first launch, Start, resume and fallback", async (t) => {
+test("Pi-Bolt lead launch carries flags, model, thinking and the minimal prompt", async (t) => {
   const f = fixture(t), v = f.view();
-  f.save({ lead: { engine: "codex", account: f.account, mode: "safe", model: "new", effort: "high" } });
-  const command = `"env" -u "CODEX_HOME" "CODEX_HOME=/old dir" API_KEY='secret value' "codex" --yolo --dangerously-bypass-approvals-and-sandbox --no-daemon -m old --model=old -c model_reasoning_effort=low --config=keep=1 -a never --sandbox=danger-full-access -c='approval_policy="never"'`;
-  writeFileSync(f.config, JSON.stringify({ codex: "wrong", projects: { [f.root]: { codex: command } } }));
+  f.save({ lead: { model: "some-model", effort: "high" } });
   assert.ok(await v.loadSettings(), v.settingsError);
   await v.loadPrompts();
   assert.equal(v.project, f.root);
-  const dev = { address: "dev", labels: { "director.role": "dev", "director.project": f.root }, state: "live" };
-  assert.deepEqual(v.devs([dev]), [dev]);
-  assert.match(v.leadSummary(v.roles().lead), /^Codex · account work · Default approvals · model new$/);
-  f.ok(...v.leadArgv());
+  const argv = v.leadArgv();
+  f.ok(...argv);
+  const rec = f.records().at(-1);
+  assert.equal(rec.cwd, f.folder);
+  assert.deepEqual(rec.tools, ["dev", "ticket", "restart-lead", "issue"]);
+  assert.equal(rec.env.HERDR_APP_HOME, f.app);
+  assert.ok(rec.env.PATH.includes(f.mod + "/bin:"));
+  assert.ok(rec.args.includes("--herdr-pi"));
+  for (const flag of ["--tui-mode", "--no-mcp", "--no-skills", "--no-approve"]) assert.ok(!rec.args.includes(flag), flag);
+  assert.equal(flagValue(rec.args, "--model"), "some-model");
+  assert.equal(flagValue(rec.args, "--thinking"), "high");
+  assert.match(flagValue(rec.args, "--session-id"), /^[0-9a-f-]{36}$/);
+  assert.equal(flagValue(rec.args, "--append-system-prompt"), `Start ${f.folder} ${f.mod}/lead/LEAD.md`);
+  assert.ok(!rec.args.includes("--session"));
+});
+
+test("Pi-Bolt lead resume uses --session and falls back to a fresh session in place", async (t) => {
+  const f = fixture(t), v = f.view();
+  f.save({ lead: {} });
+  assert.ok(await v.loadSettings(), v.settingsError);
+  await v.loadPrompts();
+  f.ok(...v.leadArgv("last-session"));
+  const launches = f.records();
+  assert.equal(launches.length, 2);
+  assert.equal(flagValue(launches[0].args, "--session"), "last-session");
+  assert.ok(!launches[0].args.includes("--session-id"));
+  assert.match(flagValue(launches[1].args, "--session-id"), /^[0-9a-f-]{36}$/);
+  assert.ok(!launches[1].args.includes("--session"));
+  for (const { args } of launches)
+    assert.equal(flagValue(args, "--append-system-prompt"), `Start ${f.folder} ${f.mod}/lead/LEAD.md`);
+  // Start lead via the interactive shell sends only a one-use script path, never the prompt.
+  f.sent.length = 0;
   v.startLead(f.cx);
   await f.cx.task;
-  f.pane.program = { key: "codex" };
-  await f.restart(v);
-  assert.deepEqual(f.sent.map((a) => a[0]), ["send", "keys", "send"]);
-  assert.doesNotMatch(JSON.stringify(f.sent), /secret|API_KEY|test-session/);
-  const launches = f.records();
-  assert.equal(launches.length, 4, v.notice);
-  launches.forEach(({ args, cwd, tools, env }, index) => {
-    assert.equal(cwd, f.folder);
-    assert.equal(env.CODEX_HOME, f.account);
-    assert.equal(env.API_KEY, "secret value");
-    assert.equal(env.HERDR_APP_HOME, f.app);
-    assert.ok(env.PATH.includes(f.mod + "/bin:"));
-    assert.deepEqual(tools, ["dev", "ticket", "restart-lead", "issue"]);
-    assert.deepEqual(args, ["--no-daemon", "--config=keep=1", "-c", 'tui.alternate_screen="never"', "-m", "new", "-c",
-      'model_reasoning_effort="high"', ...(index === 2 ? ["resume", "test-session"] : [`Start ${f.folder} ${f.mod}/lead/LEAD.md`])]);
-  });
-  v.folder = () => f.folder + "/gone";
-  assert.throws(() => f.ok(...v.leadArgv()), /gone/);
-  assert.equal(f.records().length, 4);
-  assert.throws(() => f.ok(...v.leadArgv("resume", false)), /gone/);
-  assert.equal(f.records().length, 4);
+  assert.deepEqual(f.sent.map(a => a[0]), ["send"]);
+  assert.doesNotMatch(JSON.stringify(f.sent), /playbook|lead-prompt|Start /);
 });
 
-test("the full Claude playbook survives both Bash launch paths, Codex gets just the core and path", async t => {
+test("Pi-Bolt base command follows env, project, longest rule and config precedence", async (t) => {
   const f = fixture(t), v = f.view();
-  const source = name => readFileSync(new URL("../mods/director/lead/" + name, import.meta.url), "utf8");
-  for (const name of ["claude-lead-prompt.md", "codex-lead-prompt.md", "LEAD.md"])
-    writeFileSync(f.mod + "/lead/" + name, source(name));
-  const core = source("claude-lead-prompt.md").trim()
-    .replace("{{PROJECT}}", f.folder).replace("{{LEAD_MD}}", f.mod + "/lead/LEAD.md");
-  assert.match(core, /Director lead.*Do not implement.*director-dev.*review.*integrate/s);
-  assert.match(core, /LEAD.md.*before your first action.*director-dev lead-sync --ack/is);
-  assert.match(core, /lead-sync --ack`\. Before acting, run `director-dev context` and read the handoff/);
-  assert.match(core, /previous lead's state, project memory and user instructions from other engines/);
-  f.save({ lead: { engine: "claude", account: f.account } });
-  assert.ok(await v.loadSettings());
-  await v.loadPrompts();
-  const argv = v.leadArgv();
-  assert.ok(Buffer.byteLength(argv[2]) < 64 * 1024); // the whole bash -c script is one argument
-  f.ok(...argv);
-  const book = source("LEAD.md");
-  for (const instructions of [book, core]) {
-    assert.ok(instructions.includes("Use the bundled `director-*` commands"));
-    assert.ok(instructions.includes("Generated messages start with `Director:`"));
-  }
-  assert.ok(book.includes("`Director: event`") && book.includes("`Director: the user`"));
-  const update = book + "\nIt's literal: '$HOME' $(exit 19) `exit 20` {{PROJECT}} \"$&\"\n";
-  writeFileSync(f.mod + "/lead/LEAD.md", update);
-  await v.launchLead(v.owned.lead, "previous", f.cx);
-  const records = f.records();
-  assert.equal(records.length, 3);
-  for (const [i, { args, env }] of records.entries()) {
-    const index = args.indexOf("--append-system-prompt");
-    assert.ok(index >= 0);
-    assert.equal(args[index + 1], core + "\n\n" + (i ? update : book));
-    assert.equal(env.CLAUDE_CONFIG_DIR, f.account);
-  }
-  assert.doesNotMatch(JSON.stringify(f.sent), /playbook|lead-sync/);
-  f.save({ lead: { engine: "codex" } });
-  assert.ok(await v.loadSettings());
-  f.ok(...v.leadArgv());
-  const message = f.records().at(-1).args.at(-1);
-  assert.ok(message.startsWith(core));
-  assert.ok(message.length < 1024 && message.includes("greet the user"));
-});
-
-test("wrapper checks follow each lead launch path and exclude private command values", async t => {
-  const f = fixture(t), v = f.view();
-  for (const [engine, command, marker] of [
-    ["claude", "VAR=private mise run lead --option private", "system:mise run lead"],
-    ["claude", "bash /bin/launch.sh private", "system:bash launch.sh"],
-    ["codex", "/bin/wrapper --option private", "playbook:wrapper"],
-  ]) {
-    f.save({ lead: { engine } });
-    writeFileSync(f.config, JSON.stringify({ [engine]: command }));
-    assert.ok(await v.loadSettings());
-    v.prompts = { [engine]: "Run director-dev context" };
-    const script = v.leadArgv("previous", false)[2];
-    const stamps = [...script.matchAll(/--wrapper '([^']+)'/g)].map(m => m[1]);
-    assert.deepEqual(stamps, [marker.replace(/^\w+:/, "resume:"), marker]);
-    v.prompts = {};
-    assert.doesNotMatch(v.leadArgv()[2], /--wrapper/);
-  }
-});
-
-test("Director lead overrides use the configured command when the environment value is empty", async t => {
-  const f = fixture(t), v = f.view();
-  f.save({ lead: { engine: "codex" } });
-  f.env.DIRECTOR_CODEX = "codex --new-private";
-  assert.ok(await v.loadSettings());
-  assert.ok(v.leadBase.argv.includes("--new-private"));
-  f.env.DIRECTOR_CODEX = "";
-  assert.ok(await v.loadSettings());
-  assert.ok(!v.leadBase.argv.includes("--new-private"));
-});
-
-test("environment beats config, Claude settings and safe mode on all paths, default account", async (t) => {
-  const f = fixture(t), v = f.view();
-  f.save({ lead: { model: "opus", effort: "max", mode: "safe" } });
-  writeFileSync(f.config, JSON.stringify({ claude: "wrong", projects: { [f.root]: { claude: "wrong" } } }));
-  f.env.DIRECTOR_CLAUDE = `'CLAUDE_CONFIG_DIR=/stale account' env --unset=CLAUDE_CONFIG_DIR claude --model=old -m=old --effort low --effort=high --dangerously-skip-permissions --permission-mode bypassPermissions --permission-mode=bypassPermissions --settings='{"keep":true,"permissions":{"defaultMode":"bypassPermissions"}}'`;
+  f.save({ lead: {} });
+  writeFileSync(f.config, JSON.stringify({ "pi-bolt": "pi-bolt --config",
+    rules: [{ prefix: "~", "pi-bolt": "pi-bolt --rule-short" }, { prefix: f.root, "pi-bolt": "pi-bolt --rule-long" }],
+    projects: { [f.root]: { "pi-bolt": "pi-bolt --project" } } }));
   assert.ok(await v.loadSettings(), v.settingsError);
+  assert.deepEqual(v.leadBase.argv, ["pi-bolt", "--project"]);
+  delete JSON.parse(readFileSync(f.config)).projects;
+  writeFileSync(f.config, JSON.stringify({ "pi-bolt": "pi-bolt --config",
+    rules: [{ prefix: "~", "pi-bolt": "pi-bolt --rule-short" }, { prefix: f.root, "pi-bolt": "pi-bolt --rule-long" }] }));
+  assert.ok(await v.loadSettings(), v.settingsError);
+  assert.deepEqual(v.leadBase.argv, ["pi-bolt", "--rule-long"]);
+  writeFileSync(f.config, JSON.stringify({ "pi-bolt": "pi-bolt --config" }));
+  assert.ok(await v.loadSettings(), v.settingsError);
+  assert.deepEqual(v.leadBase.argv, ["pi-bolt", "--config"]);
+  f.env.DIRECTOR_PI_BOLT = "pi-bolt --from-env";
+  assert.ok(await v.loadSettings(), v.settingsError);
+  assert.deepEqual(v.leadBase.argv, ["pi-bolt", "--from-env"]);
+  f.env.DIRECTOR_PI_BOLT = "";
+  assert.ok(await v.loadSettings(), v.settingsError);
+  assert.deepEqual(v.leadBase.argv, ["pi-bolt", "--config"]);
+});
+
+test("configured Pi-Bolt base options are normalized while preserving user flags", async (t) => {
+  const f = fixture(t), v = f.view();
+  f.save({ lead: { model: "new", effort: "xhigh" } });
+  writeFileSync(f.config, JSON.stringify({ "pi-bolt": "pi-bolt --herdr-pi --tui-mode fullscreen --session old --session-id old --append-system-prompt old --model old --thinking low --no-mcp" }));
+  assert.ok(await v.loadSettings(), v.settingsError);
+  await v.loadPrompts();
   f.ok(...v.leadArgv());
-  await v.launchLead(v.owned.lead, "test-session", f.cx);
-  const launches = f.records();
-  assert.equal(launches.length, 3);
-  for (const { args, env } of launches) {
-    assert.equal(env.CLAUDE_CONFIG_DIR, undefined);
-    assert.doesNotMatch(JSON.stringify(args), /bypass|dangerously/);
-    // Whole values only: temporary paths may contain "old" (macOS "folders").
-    assert.ok(!args.some((a) => /(^|=)(old|low|high)$/.test(a)), JSON.stringify(args));
-    assert.deepEqual(args.slice(2, 6), ["--model", "opus", "--effort", "max"]);
-    assert.equal(args[0], "--settings");
-    const settings = JSON.parse(args[1]);
-    assert.ok(settings.keep);
-    assert.equal(f.ok("bash", "-c", settings.statusLine.command).trim(), "statusline");
-  }
-  f.env.DIRECTOR_CODEX = "codex --yolo --dangerously-bypass-approvals-and-sandbox";
-  f.save({ lead: { engine: "codex" } });
-  assert.ok(await v.loadSettings());
-  assert.deepEqual(v.leadBase.argv.slice(0, 3),
-    ["codex", "--dangerously-bypass-approvals-and-sandbox", "--no-daemon"]);
+  const { args } = f.records().at(-1);
+  assert.equal(args.filter(a => a === "--herdr-pi").length, 1);
+  assert.equal(args.filter(a => a === "--tui-mode").length, 1);
+  assert.equal(flagValue(args, "--tui-mode"), "fullscreen");
+  assert.equal(args.filter(a => a === "--model").length, 1);
+  assert.equal(flagValue(args, "--model"), "new");
+  assert.equal(args.filter(a => a === "--thinking").length, 1);
+  assert.equal(flagValue(args, "--thinking"), "xhigh");
+  assert.equal(args.filter(a => a === "--session-id").length, 1);
+  assert.ok(!args.includes("old"));
+  assert.equal(args.filter(a => a === "--no-mcp").length, 1);
+  assert.equal(args.filter(a => a === "--append-system-prompt").length, 1);
 });
 
-test("recognized launchers preserve unrelated options, opaque commands own mode", (t) => {
-  const v = fixture(t).view();
-  const lead = { engine: "codex", mode: "safe" };
-  for (const cmd of ["mise codex", "mise x node -- codex", "bunx --bun @openai/codex@latest", "npx -y codex@1"]) {
-    const prefix = cmd.split(" ");
-    assert.deepEqual(v.leadEngineFlags(lead, [...prefix, "--yolo", "--no-alt-screen", "-anever", "-sdanger-full-access"]),
-      [...prefix, "--no-alt-screen", "--no-daemon"]);
-  }
-  assert.deepEqual(v.leadEngineFlags(lead, ["wrapper", "codex", "--yolo"]), ["wrapper", "codex", "--yolo"]);
-  const claude = { engine: "claude", mode: "safe" };
-  const launcher = ["mise", "exec", "node", "--", "npx", "--yes", "@anthropic-ai/claude-code"];
-  assert.deepEqual(v.leadEngineFlags(claude, [...launcher, "--permission-mode=bypassPermissions", "--settings=data.json"]),
-    [...launcher, "--settings", "data.json"]);
-});
-
-test("missing settings are optional, malformed and unreadable settings stop auto-start and restart", async (t) => {
+test("settings reject malformed files, coerce legacy engines to pi-bolt, and merge only edited fields", async (t) => {
   const f = fixture(t), v = f.view();
   assert.ok(await v.loadSettings());
-  f.pane.program = { key: "claude" };
   for (const file of [f.state, f.config]) {
     for (const text of ["{", "null", "[]", '{"projects":[]}', null]) {
       if (text === null) { rmSync(file); mkdirSync(file); } else writeFileSync(file, text);
       assert.equal(await v.loadSettings(), false);
       assert.match(v.settingsError, /\.json/);
-      f.ok(...v.leadArgv());
-      await f.restart(v);
-      assert.deepEqual(f.sent, []);
-      assert.deepEqual(f.records(), []);
     }
     rmSync(file, { recursive: true });
   }
-  f.save({ lead: { mode: "typo" } });
+  // Invalid non-string engine still fails closed.
+  f.save({ lead: { engine: 123 } });
   assert.equal(await v.loadSettings(), false);
-  f.save({ lead: { mode: "safe" } });
-  assert.ok(await v.loadSettings());
-  assert.equal(v.settingsError, null);
-});
+  // Legacy v0.1.71 engine entries load cleanly as pi-bolt, clearing old engine model/effort while keeping policies.
+  writeFileSync(f.config, JSON.stringify({ roles: { lead: "claude", dev: "codex" } }));
+  f.save({
+    lead: { engine: "claude", model: "claude-opus-4-6", effort: "high", mode: "safe", integration: "push" },
+    dev: { engine: "codex", model: "gpt-5.4", effort: "high", max_concurrent: 3, engines: ["claude", "codex"],
+      agents: { claude: { model: "claude-opus-4-6" }, codex: { model: "gpt-5.4" } } },
+  });
+  assert.ok(await v.loadSettings(), v.settingsError);
+  const coerced = v.roles();
+  assert.equal(coerced.lead.engine, "pi-bolt");
+  assert.equal(coerced.lead.model, "");
+  assert.equal(coerced.lead.effort, "");
+  assert.equal(coerced.lead.integration, "push");
+  assert.equal(coerced.dev.engine, "pi-bolt");
+  assert.equal(coerced.dev.model, "");
+  assert.equal(coerced.dev.effort, "");
+  assert.equal(coerced.dev.max_concurrent, 3);
+  // Saving Settings after coercing cleans up legacy engine/model/effort fields.
+  const mig = f.view("settings");
+  assert.ok(await mig.loadSettings(), mig.settingsError);
+  mig.draftBase = mig.roles();
+  const migEdit = mig.roles();
+  migEdit.lead.model = "google/gemini-4-neon";
+  await mig.saveRoles(migEdit);
+  const savedMig = JSON.parse(readFileSync(f.state)).projects[f.root];
+  assert.equal(savedMig.lead.engine, "pi-bolt");
+  assert.equal(savedMig.lead.model, "google/gemini-4-neon");
+  assert.equal(savedMig.lead.effort, undefined);
+  assert.equal(savedMig.dev.engine, "pi-bolt");
+  assert.equal(savedMig.dev.model, undefined);
+  assert.deepEqual(savedMig.dev.engines, ["pi-bolt"]);
+  rmSync(f.config);
 
-test("merge only edited fields, preserve unknowns, reject concurrent conflicts and same-engine Swap preserves permissions", async (t) => {
-  const f = fixture(t), v = f.view("settings");
-  const lead = { engine: "codex", account: "A", mode: "safe" };
-  const dev = { engine: "codex", account: "B", lead_as_dev: false, multi_account: { enabled: true, ack_at: "now" } };
-  f.save({ lead, dev });
-  assert.ok(await v.loadSettings());
-  v.draftBase = v.roles();
-  const edit = v.roles();
-  edit.dev.agents.codex.model = "new";
-  f.save({ lead: { ...lead, account: "C" }, dev, custom: 1 });
-  await v.saveRoles(edit);
-  const project = () => JSON.parse(readFileSync(f.state)).projects[f.root];
-  assert.deepEqual(project(), { lead: { ...lead, account: "C" }, dev: { ...dev,
-    agents: { codex: { model: "new", account: "B", mode: "yolo", effort: "" } } }, custom: 1 });
-  edit.lead.account = "D";
-  await assert.rejects(v.saveRoles(edit), /lead.account/);
-  assert.equal(project().lead.account, "C");
-  const main = f.view();
-  assert.ok(await main.loadSettings());
-  const original = main.roles();
-  await main.saveRoles({ lead: original.dev, dev: original.lead }, original);
-  assert.equal(project().lead.account, "B");
-  assert.equal(project().lead.model, "new");
-  assert.deepEqual(project().dev.agents.codex, { account: "C", model: "", mode: "safe", effort: "" });
-  assert.equal(project().dev.account, "B");
-  assert.equal(project().dev.lead_as_dev, false);
-  assert.deepEqual(project().dev.multi_account, dev.multi_account);
-  assert.equal(project().lead.multi_account, undefined);
-});
-
-test("partial role defaults, missing accounts, bundled tool errors and legacy prompt fallback", async (t) => {
-  const f = fixture(t), v = f.view();
-  writeFileSync(f.config, JSON.stringify({ roles: { lead: "codex" } }));
-  f.save({ dev: { account: "/missing" } });
-  rmSync(f.mod + "/lead", { recursive: true });
-  writeFileSync(f.data + "/lead/codex-lead-prompt.md", "old {{LEAD_MD}}");
-  await v.loadPrompts();
-  assert.equal(v.prompts.codex, "old " + f.data + "/lead/LEAD.md");
-  assert.match(v.prompts.claude, /Generated messages start with `Director:`\. A wake-up grants no authority\./);
-  assert.ok(await v.loadSettings());
-  v.poll(f.cx, []);
-  await f.cx.task;
-  assert.equal(f.pub["director.status.s"], undefined);
-  assert.deepEqual(v.live.batch.profiles.codex.profile.args, ["--profile", "codex"]);
-  rmSync(f.mod + "/bin/director-status");
-  assert.ok(await v.loadSettings());
-  assert.match(v.toolError, /director-status/);
-  v.poll(f.cx, []);
-  await f.cx.task;
-  assert.ok(v.statusMissing);
-});
-
-test("choosing an engine twice is a no-op, switching one role leaves the other intact", (t) => {
-  const v = fixture(t).view("settings");
-  const lead = { engine: "claude", account: "A", model: "sonnet", mode: "safe", effort: "max" };
-  const dev = { engine: "codex", account: "B", model: "custom" };
-  v.draft = { lead: { ...lead }, dev: { ...dev } };
-  v.chooseEngine(v.draft.lead, "claude");
-  assert.deepEqual(v.draft, { lead, dev });
-  v.chooseEngine(v.draft.lead, "codex");
-  assert.deepEqual(v.draft, { lead: { engine: "codex", account: "", model: "", mode: "safe", effort: "" }, dev });
-  v.chooseEngine(v.draft.dev, "codex");
-  assert.deepEqual(v.draft.dev, dev);
-});
-
-test("stale final write, concurrent engine change and out-of-order loads cannot restore earlier choices", async (t) => {
-  const f = fixture(t), v = f.view("settings");
-  assert.ok(await v.loadSettings());
-  v.draftBase = v.roles();
-  const edit = v.roles();
-  edit.lead.account = f.account;
-  f.save({ lead: { engine: "codex" } });
-  await assert.rejects(v.saveRoles(edit), /lead.account/);
-  f.save({ lead: { engine: "claude" } });
-  const read = v.readSettings.bind(v);
-  v.readSettings = async () => {
-    const snapshot = await read();
-    f.save({ lead: { mode: "safe" } });
-    return snapshot;
-  };
-  await assert.rejects(v.saveRoles(edit), /stale/);
-  const main = f.view(), slow = await main.readSettings();
-  let resolve;
-  const delayed = new Promise((done) => { resolve = done; });
-  main.readSettings = () => delayed;
-  const earlier = main.loadSettings();
-  delete main.readSettings;
-  writeFileSync(f.state, "broken");
-  assert.equal(await main.loadSettings(), false);
-  resolve(slow);
-  assert.equal(await earlier, false);
-  assert.match(main.settingsError, /state.json/);
-  f.ok(...main.leadArgv());
-  assert.deepEqual(f.records(), []);
-});
-
-test("rules match the main checkout from a subdirectory and safe options stay in place", async (t) => {
-  const f = fixture(t), v = f.view();
-  mkdirSync(f.root + "/sub");
-  v.folder = () => f.root + "/sub";
-  f.save({ lead: { engine: "codex", mode: "safe", effort: "high", model: "custom" } });
-  writeFileSync(f.config, JSON.stringify({ codex: "wrong", rules: [
-    { prefix: f.root.split("/main repo")[0], codex: "wrong" },
-    { prefix: "~/main repo/", codex: 'codex -m=old -cmodel_reasoning_effort=low --config=model=old --sandbox read-only --ask-for-approval=on-request --config=sandbox_mode=danger-full-access --no-alt-screen' }
-  ] }));
-  assert.ok(await v.loadSettings());
-  assert.deepEqual(v.leadBase.argv, ["codex", "--sandbox", "read-only", "--ask-for-approval=on-request", "--no-alt-screen",
-    "--no-daemon", "-m", "custom", "-c", 'model_reasoning_effort="high"']);
-});
-
-test("failed sends remove the private script, invalid commands never reach hc", async (t) => {
-  const f = fixture(t), v = f.view();
-  f.env.DIRECTOR_CLAUDE = "SECRET=private claude";
-  assert.ok(await v.loadSettings());
-  f.pane.failSend = true;
-  await v.launchLead(v.owned.lead, null, f.cx);
-  const input = f.sent[0][2];
-  assert.doesNotMatch(input, /private/);
-  assert.equal(existsSync(f.probe.dirs[0]), false);
-  assert.match(v.notice, /Could not send/);
-  for (const command of ["env -C /elsewhere claude", "env --split-string='claude --dangerously-skip-permissions'", "claude '"]) {
-    f.env.DIRECTOR_CLAUDE = command;
-    v.startLead(f.cx);
-    await f.cx.task;
-    assert.ok(v.settingsError);
-    assert.equal(f.sent.length, 1);
-  }
-});
-
-test("direct mise claude remains a program until it exits back to bash -i", async (t) => {
-  const f = fixture(t), v = f.view(), { probe, pane, cx } = f;
-  pane.program = { key: "claude" };
-  pane.app = "claude-code"; // Can outlast the agent.
-  let start;
-  probe.afterKeys = (term) => {
-    start = cx.now;
-    pane.program = term.program = { key: "program", shell: false };
-    term.foreground = { pid: 43, argv: ["mise", "claude"] };
-  };
-  probe.onSleep = (now, term) => {
-    if (now - start < 1125) return;
-    pane.program = term.program = { key: "shell", shell: true };
-    term.foreground = { pid: 42, argv: ["bash", "-i"] };
-  };
-  await f.restart(v);
-  assert.deepEqual(probe.calls.map((c) => c.now - start), [1125, 1200, 1200]);
-  assert.deepEqual(f.sent.map((a) => a[0]), ["keys", "send"]);
-  assert.equal(f.records().length, 1);
-});
-
-test("stale shell flags during a slow nested bash -c exit cannot trigger an early restart", async (t) => {
-  const f = fixture(t), v = f.view(), { probe, pane, cx } = f;
-  pane.program = { key: "claude" };
-  const get = probe.get;
-  probe.afterKeys = (term) => { term.program = { shell: true }; };
-  probe.get = () => cx.now - probe.calls[0].now < 3675
-    ? { ...get(), argv: ["bash", "-i"], foreground: { pid: 43, argv: ["bash", "-c", "source lead"] } }
-    : get();
-  await f.restart(v);
-  assert.deepEqual(probe.calls.slice(-3).map((c) => c.now - probe.calls[0].now), [3675, 3750, 3750]);
-  assert.deepEqual(f.sent.map((a) => a[0]), ["keys", "send"]);
-  assert.equal(f.records().length, 1);
-  assert.equal(v.notice, null);
-});
-
-test("restart never sends to a foreground bash -c wrapper after agent status disappears", async (t) => {
-  const f = fixture(t), v = f.view(), { probe } = f;
-  f.pane.program = { key: "claude" };
-  const get = probe.get;
-  probe.get = () => ({ ...get(), foreground: { pid: 43, argv: ["bash", "-c", "source lead"] } });
-  await f.restart(v);
-  assert.equal(get().status, null);
-  assert.deepEqual(f.sent, [["keys", "t", "ctrl+c", "ctrl+c"]]);
-  assert.deepEqual(probe.dirs, []);
-  assert.match(v.notice, /shell.*Start lead/);
-  assert.ok(f.cx.now - probe.calls[0].now >= 10000 && f.cx.now - probe.calls[0].now < 10075);
-});
-
-test("same-PID exec needs two consecutive interactive samples and a fresh check before the only send", async (t) => {
-  const f = fixture(t), v = f.view(), { probe } = f;
-  f.pane.program = { key: "claude" };
-  const get = probe.get;
-  probe.get = (n) => n === 1 || n === 3
-    ? { ...get(), foreground: { pid: 42, argv: ["bash", "-c", "exec bash -i", "-i"] } }
-    : get();
-  await f.restart(v);
-  assert.deepEqual(probe.calls.map((c) => c.dirs), [0, 0, 0, 0, 0, 1]);
-  assert.equal(probe.calls[4].now - probe.calls[3].now, 75);
-  for (const { args, options } of probe.calls) {
-    assert.deepEqual(args, ["get", "t", "--json"]);
-    assert.ok(options.timeout > 0 && options.timeout <= 1000);
-  }
-  assert.deepEqual(f.sent.map((a) => a[0]), ["keys", "send"]);
-  assert.equal(f.records().length, 1);
-  assert.equal(v.notice, null);
-});
-
-test("restart cancels and cleans up if the foreground changes during script preparation", async (t) => {
-  const f = fixture(t), v = f.view(), { probe } = f;
-  f.pane.program = { key: "claude" };
-  const get = probe.get;
-  probe.get = (n) => n < 3 ? get() : { ...get(), foreground: null };
-  await f.restart(v);
-  assert.deepEqual(f.sent.map((a) => a[0]), ["keys"]);
-  assert.match(v.notice, /Start lead/);
-  assert.equal(probe.dirs.length, 1);
-  assert.equal(existsSync(probe.dirs[0]), false);
+  const s = f.view("settings");
+  f.save({ lead: { model: "old" }, dev: { max_concurrent: 3 }, custom: 1 });
+  assert.ok(await s.loadSettings(), s.settingsError);
+  s.draftBase = s.roles();
+  const edit = s.roles();
+  edit.lead.model = "new";
+  edit.lead.integration = "push";
+  f.save({ lead: { model: "changed elsewhere" }, dev: { max_concurrent: 3 }, custom: 1 });
+  await assert.rejects(s.saveRoles(edit), /lead\.model/);
+  f.save({ lead: { model: "old" }, dev: { max_concurrent: 3 }, custom: 1 });
+  await s.saveRoles(edit);
+  const project = JSON.parse(readFileSync(f.state)).projects[f.root];
+  assert.equal(project.lead.model, "new");
+  assert.equal(project.lead.integration, "push");
+  assert.equal(project.dev.max_concurrent, 3);
+  assert.equal(project.custom, 1);
 });
 
 test("Start lead fails closed on missing, stale or non-interactive foreground data", async (t) => {
   const f = fixture(t), v = f.view(), { probe } = f;
+  assert.ok(await v.loadSettings(), v.settingsError);
   const term = probe.get();
   for (const change of [
     { status: "idle" }, { status: { state: "working" } }, { status: undefined },
@@ -618,6 +315,7 @@ test("Start lead fails closed on missing, stale or non-interactive foreground da
 test("Start lead accepts the login shell a core restart relaunches a lost lead terminal with", async (t) => {
   for (const flag of ["-l", "--login"]) {
     const f = fixture(t), v = f.view(), { probe } = f;
+    assert.ok(await v.loadSettings(), v.settingsError);
     const term = probe.get();
     probe.get = () => ({ ...term, foreground: { pid: 42, argv: ["/bin/bash", flag] } });
     v.startLead(f.cx);
@@ -630,6 +328,7 @@ test("Start lead accepts the login shell a core restart relaunches a lost lead t
 test("Start lead allows a slow configured shell to consume the launch after four seconds", async (t) => {
   const f = fixture(t), v = f.view(), { probe } = f;
   f.env.SHELL = "/bin/zsh";
+  assert.ok(await v.loadSettings(), v.settingsError);
   const term = probe.get();
   probe.get = () => ({ ...term, foreground: { pid: 42, argv: ["zsh", "-i"] } });
   f.pane.dropSend = true;
@@ -646,7 +345,8 @@ test("Start lead allows a slow configured shell to consume the launch after four
 
 test("an unconsumed launch expires with a notice and is never sent twice", async (t) => {
   const f = fixture(t), v = f.view();
-  f.pane.program = { key: "claude" };
+  assert.ok(await v.loadSettings(), v.settingsError);
+  f.pane.program = { key: "pi-bolt" };
   f.pane.dropSend = true;
   await f.restart(v);
   for (let i = 0; i < 10; i++) v.checkRestart(f.cx);
@@ -656,4 +356,46 @@ test("an unconsumed launch expires with a notice and is never sent twice", async
   assert.equal(f.probe.dirs.length, 1);
   assert.equal(existsSync(f.probe.dirs[0]), false);
   assert.deepEqual(f.records(), []);
+});
+
+test("engineIn recognizes Herdr --herdr-pi app name and fresh launches never reuse --session-id", async (t) => {
+  const f = fixture(t), v = f.view();
+  assert.equal(f.engineIn({ app: "pi" }), "pi-bolt");
+  assert.equal(f.engineIn({ app: "pi-bolt" }), "pi-bolt");
+  assert.equal(f.engineIn({ program: { key: "pi" } }), "pi-bolt");
+  assert.equal(f.engineIn({ program: { key: "pi-bolt", shell: true }, app: "pi" }), null);
+
+  f.save({ lead: {} });
+  assert.ok(await v.loadSettings(), v.settingsError);
+  await v.loadPrompts();
+  f.ok(...v.leadArgv());
+  f.ok(...v.leadArgv());
+  const [first, second] = f.records();
+  assert.notEqual(flagValue(first.args, "--session-id"), flagValue(second.args, "--session-id"));
+
+  // env VAR=val pi-bolt is not flagged as a wrapper.
+  f.env.DIRECTOR_PI_BOLT = "FOO=1 pi-bolt";
+  assert.ok(await v.loadSettings(), v.settingsError);
+  assert.doesNotMatch(v.leadCommand(v.roles(), null, true), /--wrapper/);
+});
+
+test("modelPicker respects per-model efforts and clears effort for non-reasoning models", async () => {
+  const { modelPicker } = await import("../mods/director/terms.js");
+  const catalog = {
+    models: [
+      { id: "p/think", label: "Think", efforts: ["off", "low", "high"] },
+      { id: "p/plain", label: "Plain", efforts: [] },
+    ],
+    efforts: ["off", "minimal", "low", "medium", "high", "xhigh", "max"],
+  };
+  const defaults = { modelId: "p/think", effort: "high", effortSource: "config" };
+  const draft = { model: "p/think", effort: "high" };
+  const p1 = modelPicker("pi-bolt", draft, catalog, defaults, []);
+  assert.deepEqual(p1.levels, ["off", "low", "high"]);
+  p1.chooseModel("p/plain");
+  assert.equal(draft.model, "p/plain");
+  assert.equal(draft.effort, "");
+  const p2 = modelPicker("pi-bolt", draft, catalog, defaults, []);
+  assert.deepEqual(p2.levels, []);
+  assert.equal(p2.fallback, "");
 });

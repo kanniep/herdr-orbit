@@ -224,13 +224,13 @@ def test_unconfirmed_post_is_not_replayed_even_with_stale_search(app):
 
 def test_mod_fault_fingerprint_changes_with_director_version(app):
     app.enable("unknown", "unverified")
-    app.run("_mod", "board", "TypeError", "codex")
+    app.run("_mod", "board", "TypeError", "pi-bolt")
     first = app.posted(1)[0]
-    assert "Engine: codex" in first["body"] and "TypeError" in first["title"]
-    app.run("_mod", "board", "TypeError", "codex")
+    assert "Engine: pi-bolt" in first["body"] and "TypeError" in first["title"]
+    app.run("_mod", "board", "TypeError", "pi-bolt")
     app.run("_mod", "board", "private-error", code=2)
     app.manifest.write_text('{"version":"1.2.4","mode":"copy"}')
-    app.run("_mod", "board", "TypeError", "codex")
+    app.run("_mod", "board", "TypeError", "pi-bolt")
     posts = app.posted(2)
     assert posts[0]["body"].split()[-1] != posts[1]["body"].split()[-1]
 

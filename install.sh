@@ -1,28 +1,29 @@
 #!/usr/bin/env bash
-# Install Director: the Herdr mod (with its tools and the lead playbooks), the Claude Code skills, a New tab entry
+# Install Director: the Herdr mod (with its tools and the lead playbooks), a New tab entry
 # (programs.json) and the editor keys (keys.json). What it installs is listed in data/director/install.json (the
 # manifest): a reinstall replaces only what it installed, refuses paths it does not own, and backs up local changes.
 usage() {
   cat <<'EOF'
-Usage: ./install.sh [--link] [--no-bin] [--hooks | --no-hooks] [--backup]
+Usage: ./install.sh [--link] [--no-bin] [--hooks | --no-hooks] [--backup] [--with-sawtooth]
        ./install.sh --upgrade [--session NAME]
        ./install.sh --migrate --session NAME
        ./install.sh --check | --rollback | --uninstall | --help
 
-  (no option)   copy the mod, director-* tools, the Claude skills and playbooks
-  --link        symlink for development and install the clone's README commit-msg hook
-  --no-bin      skip the copies of the tools in ~/.local/bin (Director calls them from the mod folder;
-                they are only a convenience for your own shell)
-  --hooks       opt in to auto-update: Git pull/merge/checkout/rebase in this checkout reinstall Director
-  --no-hooks    turn auto-update off for this checkout (and restore the Git hooks it wrapped)
-  --backup      move existing paths Director did not install to data/director/backup/ instead of refusing
-  --check       check the mod with herdr-app and verify the Director commands and skills
+  (no option)     copy the mod, director-* tools and playbooks
+  --link          symlink for development and install the clone's README commit-msg hook
+  --no-bin        skip the copies of the tools in ~/.local/bin (Director calls them from the mod folder;
+                  they are only a convenience for your own shell)
+  --hooks         opt in to auto-update: Git pull/merge/checkout/rebase in this checkout reinstall Director
+  --no-hooks      turn auto-update off for this checkout (and restore the Git hooks it wrapped)
+  --backup        move existing paths Director did not install to data/director/backup/ instead of refusing
+  --with-sawtooth install pi-sawtooth in Pi-Bolt, disable stock compaction, and run pi-bolt compile
+  --check         check the mod with herdr-app and verify the Director commands and playbooks
   --upgrade     check the previous installation, show the plan and ask before migrating
   --rollback    restore the previous verified copy or undo the namespace migration
   --uninstall   remove what the manifest lists (settings and your changes are kept) and the hooks
 
-DIRECTOR_BIN selects the shell bin directory. Foreign director-* commands and
-skills are skipped even with --backup.
+DIRECTOR_BIN selects the shell bin directory. Foreign director-* commands
+are skipped even with --backup.
 EOF
 }
 set -euo pipefail
@@ -30,8 +31,7 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 herdr="${HERDR_APP_HOME:-$HOME/.config/herdr-app}"
 bin="${DIRECTOR_BIN-}"
 bin="${bin:-$HOME/.local/bin}"
-skills="${CLAUDE_SKILLS:-$HOME/.claude/skills}"
-action=install mode=copy hooks=keep tools=yes backup=no
+action=install mode=copy hooks=keep tools=yes backup=no sawtooth=no
 for arg in "$@"; do
   case "$arg" in
     --upgrade|--migrate)
@@ -47,12 +47,17 @@ for arg in "$@"; do
     --no-hooks) hooks=no ;;
     --no-bin) tools=no ;;
     --backup) backup=yes ;;
+    --with-sawtooth) sawtooth=yes ;;
     -h|--help) usage; exit 0 ;;
     *) usage >&2; exit 1 ;;
   esac
 done
+if [ "$sawtooth" = yes ] && [ "$action" != install ]; then
+  usage >&2
+  exit 1
+fi
 # Absolute destinations: they are recorded in the manifest and the hook state.
-for var in herdr bin skills; do [[ ${!var} = /* ]] || printf -v "$var" '%s/%s' "$PWD" "${!var}"; done
+for var in herdr bin; do [[ ${!var} = /* ]] || printf -v "$var" '%s/%s' "$PWD" "${!var}"; done
 
 # Everything needed is checked before anything is changed.
 missing=()
@@ -82,10 +87,26 @@ if [[ $action = install || $action = upgrade || $action = migrate ]]; then
   fi
 fi
 if [ "$action" = install ]; then need hc "Herdr's terminal CLI, installed with Herdr"; fi
+if [[ $action = install && $sawtooth = yes ]]; then need pi-bolt "install Pi-Bolt first for --with-sawtooth"; fi
 if [ "${#missing[@]}" -gt 0 ]; then
   echo "Nothing was changed. Missing:" >&2
   printf '  %s\n' "${missing[@]}" >&2
   exit 1
+fi
+if [[ $action = install && $sawtooth = yes ]]; then
+  python3 - <<'PY'
+import json, os, sys
+from pathlib import Path
+agent = Path(os.environ.get("PI_CODING_AGENT_DIR") or (Path.home() / ".pi" / "agent")).expanduser()
+cfg = agent / "settings.json"
+if cfg.exists():
+    try:
+        data = json.loads(cfg.read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            raise ValueError()
+    except (OSError, ValueError):
+        sys.exit(f"{cfg} is not valid JSON")
+PY
 fi
 
 if [ "$action" = upgrade ]; then
@@ -107,11 +128,11 @@ fi
 
 if [[ $action = install || $action = check ]]; then
   herdr-app check "$here/mods/director"
-  for cmd in accounts dev github issue open restart-lead status statusline ticket update watch; do
+  for cmd in dev github issue open restart-lead rsi status ticket update watch; do
     tool="$here/mods/director/bin/director-$cmd"
     [[ -f $tool && -r $tool && ! -L $tool ]] || { echo "Missing, linked or unreadable tool: $tool" >&2; exit 1; }
   done
-  for doc in skill/{director,director-issues}/SKILL.md mods/director/lead/{LEAD,ISSUES}.md; do
+  for doc in mods/director/lead/{LEAD,ISSUES}.md mods/director/lead/lead-prompt.md; do
     path="$here/$doc"
     [[ -f $path && -r $path && ! -L $path ]] || { echo "Missing, linked or unreadable file: $path" >&2; exit 1; }
   done
@@ -122,13 +143,13 @@ fi
 # Older updaters pass only --link / --no-bin. Keep explicit overrides for manual moves.
 if [[ $action = install && -f $herdr/data/director/install.json ]]; then
   {
-    IFS= read -r -d '' saved_bin && IFS= read -r -d '' saved_skills || exit 1
+    IFS= read -r -d '' saved_bin || exit 1
   } < <(python3 - "$herdr/data/director/install.json" <<'PY'
 import json, os, sys
 from pathlib import Path
 try:
     info = json.loads(Path(sys.argv[1]).read_bytes())
-    for key in ("bin", "skills"):
+    for key in ("bin",):
         paths = set()
         for entry in info.get("files", []):
             label = entry.get("label", "")
@@ -148,16 +169,15 @@ except (AttributeError, KeyError, TypeError, ValueError, OSError):
 PY
   )
   if [[ ! ${DIRECTOR_BIN+x} && -n $saved_bin ]]; then bin="$saved_bin"; fi
-  if [[ ! ${CLAUDE_SKILLS+x} && -n $saved_skills ]]; then skills="$saved_skills"; fi
 fi
 
 # Files and JSON entries, planned in full (ownership, collisions, JSON validity) before the first change.
-python3 - "$action" "$here" "$herdr" "$bin" "$skills" "$mode" "$tools" "$backup" <<'PY'
+python3 - "$action" "$here" "$herdr" "$bin" "$mode" "$tools" "$backup" <<'PY'
 import ctypes, errno, fcntl, hashlib, json, os, runpy, shutil, subprocess, sys, tempfile, time
 from pathlib import Path
 
-action, here, herdr, bindir, skills, mode, tools, backup = sys.argv[1:9]
-here, herdr, bindir, skills = Path(here), Path(herdr), Path(bindir), Path(skills)
+action, here, herdr, bindir, mode, tools, backup = sys.argv[1:8]
+here, herdr, bindir = Path(here), Path(herdr), Path(bindir)
 data = herdr / "data/director"
 manifest = data / "install.json"
 link = mode == "--link"
@@ -304,9 +324,7 @@ if action == "uninstall" and legacy:
          f"then ./install.sh --uninstall.")
 
 targets = []  # (label, destination, source)
-account_links = set()
-skipped_skills = set()
-# A user may have replaced the entire skill directory with a link. Never prune through it.
+# A user may have replaced a legacy skill directory with a link. Never prune through it.
 for path, entry in list(owned.items()):
     if entry.get("label", "").startswith("skills/") and Path(path).parent.is_symlink():
         del owned[path]
@@ -319,49 +337,12 @@ if action == "install":
             targets.append((f"bin/{tool.name}", bindir / tool.name, tool))
     targets.append(("data/director/lead", data / "lead", mod / "lead"))
 
-    # Treat each skill as a unit. Never add a playbook to a stranger's directory or follow its link.
-    dev = runpy.run_path(str(mod / "bin/director-dev"))
-    playbooks = dev["CLAUDE_PLAYBOOKS"]
-    for name, book in playbooks.items():
-        dest = skills / name
-        paths = [dest / "SKILL.md", dest / book]
-        if dest.is_symlink() or (dest.exists() and (
-                not dest.is_dir() or not any(str(path) in owned for path in paths) or any(
-                    os.path.lexists(path) and owned.get(str(path), {}).get("fp") != fingerprint(path)
-                    for path in paths))):
-            skipped_skills.add(name)
-            print(f"  {dest} already exists or was edited: skill skipped", file=sys.stderr)
-        else:
-            targets += [(f"skills/{name}/SKILL.md", paths[0], here / "skill" / name / "SKILL.md"),
-                        (f"skills/{name}/{book}", paths[1], mod / "lead" / book)]
-
-    # Reuse account discovery without reading credentials or account labels.
-    catalog = runpy.run_path(str(mod / "bin/director-accounts"))
-    link_skill = dev["link_claude_skill"]
-    cfg = catalog["_read_json"](data / "config.json")
-    accounts = catalog["account_dirs"]("claude", str(Path.home()), cfg, absolute_only=True)
-    # Keep launch-time links for accounts outside the catalog on subsequent installs.
-    account_labels = {f"account/{name}" for name in playbooks}
-    for entry in owned.values():
-        if entry.get("label") in account_labels:
-            accounts.add(str(Path(entry["path"]).parent.parent))
-    for folder in accounts:
-        try:
-            account = Path(folder)
-            if not account.is_absolute() or not account.is_dir():
-                continue
-            parent = (account / "skills").resolve()
-            if parent != skills.resolve():
-                account_links.update(parent / name for name in playbooks if name not in skipped_skills)
-        except (OSError, ValueError, RuntimeError):
-            continue
-
 # Never write into the checkout itself, nor replace a folder that contains it.
 root = Path(os.path.realpath(here))
-for path in [d for _, d, _ in targets] + list(account_links) + [Path(p) for p in owned]:
+for path in [d for _, d, _ in targets] + [Path(p) for p in owned]:
     real = Path(os.path.realpath(path.parent)) / path.name
     if real == root or root in real.parents or real in root.parents:
-        fail(f"{path} overlaps this checkout ({here}): point HERDR_APP_HOME, DIRECTOR_BIN and CLAUDE_SKILLS "
+        fail(f"{path} overlaps this checkout ({here}): point HERDR_APP_HOME and DIRECTOR_BIN "
              f"elsewhere (nothing was changed).")
 
 
@@ -408,12 +389,7 @@ if conflicts:
          + "".join(f"  {p}\n" for p in conflicts)
          + "Move them away, or rerun with --backup to move them to " + str(data / "backup") + " first.")
 
-keep_paths = {str(d) for _, d, _ in targets} | {str(d) for d in account_links}
-# Skipped skills are outside this update, including their other file and any account links.
-for path, entry in owned.items():
-    label = entry.get("label", "")
-    if any(label.startswith(f"skills/{name}/") or label == f"account/{name}" for name in skipped_skills):
-        keep_paths.add(path)
+keep_paths = {str(d) for _, d, _ in targets}
 prune = []  # (path, still unchanged?)
 for path, e in owned.items():
     if action != "rollback" and path not in keep_paths:
@@ -532,7 +508,6 @@ plan.sort(key=lambda item: item[0] not in ("mods/director", "data/director/lead"
 staged = {}
 changes = []
 created_skills = set()
-created_links = {}
 transaction = None
 backups = None
 can_rollback = (action == "install" and not link and old and old.get("mode") == "copy"
@@ -615,7 +590,7 @@ def save():
     info["schema"] = 3
     if old and old.get("recovery"):
         info["recovery"] = old["recovery"]
-    info["destinations"] = {"bin": str(bindir), "skills": str(skills)}
+    info["destinations"] = {"bin": str(bindir)}
     if action == "rollback":
         info = {**old, **record["release"], "files": list(state.values())}
         info.pop("rollback", None)
@@ -760,21 +735,6 @@ try:
         if result.get("message"):
             print(result["message"])
     publish()
-    for dest in sorted(account_links):
-        target = skills / dest.name
-        try:
-            entry = link_skill(dest, target, owned)
-        except OSError as exc:
-            print(f"  Could not link {dest}: {exc}", file=sys.stderr)
-            continue
-        if entry is None:
-            state.pop(str(dest), None)
-            print(f"  {dest} already exists: left in place")
-        else:
-            state[str(dest)] = entry
-            if target in created_skills and str(dest) not in owned:
-                created_links[dest] = entry["fp"]
-            print(f"  {dest} -> {target}")
     for path, unchanged in prune:
         if unchanged and action == "install":
             continue
@@ -813,12 +773,6 @@ except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired) as e:
         save()
     else:
         recover()
-        for path, fp in created_links.items():
-            try:
-                if path.is_symlink() and os.readlink(path) == fp["target"]:
-                    path.unlink()
-            except OSError as exc:
-                print(f"Could not remove {path}: {exc}", file=sys.stderr)
     if transaction:
         print(f"Staging retained at {transaction}", file=sys.stderr)
     fail(f"Install stopped: {e}")
@@ -915,7 +869,7 @@ enable_hooks() (
   install_wrappers "${update_hooks[@]}"
   # The state is data, never shell code: format, last installed commit, options, destinations.
   tmp="$(mktemp "$state.XXXXXX")"
-  printf '%s\0' director-hooks-3 "$(git -C "$here" rev-parse HEAD)" "$mode" "$tools" "$herdr" "$bin" "$skills" > "$tmp"
+  printf '%s\0' director-hooks-3 "$(git -C "$here" rev-parse HEAD)" "$mode" "$tools" "$herdr" "$bin" > "$tmp"
   mv "$tmp" "$state"
   echo "  Auto-update on: Git updates of this checkout reinstall Director (./install.sh --no-hooks to stop)."
 )
@@ -955,12 +909,89 @@ esac
 if [ "$tools" = yes ]; then
   case ":$PATH:" in *":$bin:"*) ;; *) echo "Optional: add $bin to your PATH to run director-dev and the other tools from your shell." ;; esac
 fi
-if ! command -v codex >/dev/null && ! command -v claude >/dev/null; then
-  echo "Warning: neither Claude Code nor the Codex CLI was found. Install and sign in to one, then choose it for both roles in Settings." >&2
-elif ! command -v codex >/dev/null; then
-  echo "Codex CLI not found. Claude Code is enough. In Settings, choose Claude for both roles and click Save."
-elif ! command -v claude >/dev/null; then
-  echo "Claude Code not found. Codex is enough. In Settings, choose Codex for both roles and click Save."
+if ! command -v pi-bolt >/dev/null; then
+  echo "Warning: pi-bolt was not found on PATH. Install and sign in to Pi-Bolt before starting the lead." >&2
+elif [ "$sawtooth" = yes ]; then
+  python3 - <<'PY'
+import json, os, subprocess, sys, tempfile
+from pathlib import Path
+
+REPO_SPEC = "git:github.com/kanniep/pi-sawtooth"
+agent = Path(os.environ.get("PI_CODING_AGENT_DIR") or (Path.home() / ".pi" / "agent")).expanduser()
+cfg = agent / "settings.json"
+
+def load_settings(path: Path) -> dict:
+    if not path.exists():
+        return {}
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        sys.exit(f"{path} is not valid JSON")
+    return data
+
+def has_sawtooth(data: dict) -> bool:
+    for key in ("packages", "extensions"):
+        items = data.get(key)
+        if isinstance(items, list):
+            for item in items:
+                text = json.dumps(item) if isinstance(item, dict) else (item if isinstance(item, str) else "")
+                if "pi-sawtooth" in text:
+                    return True
+    return False
+
+data = load_settings(cfg)
+if not has_sawtooth(data):
+    subprocess.run(["pi-bolt", "install", REPO_SPEC], check=True)
+    data = load_settings(cfg)
+
+comp = data.get("compaction")
+comp_dict = dict(comp) if isinstance(comp, dict) else {}
+if comp_dict.get("enabled") is not False:
+    comp_dict["enabled"] = False
+    data["compaction"] = comp_dict
+    real = Path(os.path.realpath(cfg))
+    real.parent.mkdir(parents=True, exist_ok=True)
+    mode = (real.stat().st_mode & 0o777) if real.exists() else 0o600
+    fd, tmp = tempfile.mkstemp(prefix=".settings.", dir=str(real.parent))
+    try:
+        os.fchmod(fd, mode)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=2)
+            f.write("\n")
+        os.replace(tmp, real)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+subprocess.run(["pi-bolt", "compile"], check=True)
+print("Configured pi-sawtooth in Pi-Bolt (compaction.enabled = false).")
+PY
+else
+  python3 - <<'PY'
+import json, os
+from pathlib import Path
+
+agent = Path(os.environ.get("PI_CODING_AGENT_DIR") or (Path.home() / ".pi" / "agent")).expanduser()
+cfg = agent / "settings.json"
+configured = False
+try:
+    data = json.loads(cfg.read_text(encoding="utf-8"))
+    if isinstance(data, dict):
+        has_pkg = any(
+            "pi-sawtooth" in (json.dumps(x) if isinstance(x, dict) else (x if isinstance(x, str) else ""))
+            for k in ("packages", "extensions")
+            if isinstance(data.get(k), list)
+            for x in data[k]
+        )
+        comp_off = isinstance(data.get("compaction"), dict) and data["compaction"].get("enabled") is False
+        configured = has_pkg and comp_off
+except (OSError, ValueError):
+    configured = False
+if not configured:
+    print("Optional: run ./install.sh --with-sawtooth to configure pi-sawtooth compaction and memory in Pi-Bolt.")
+PY
 fi
 echo "Open it in Herdr: New tab -> Director (or search Director in the palette)."
 if [ "$mode" = --link ]; then touch -h "$herdr/mods/director"; fi

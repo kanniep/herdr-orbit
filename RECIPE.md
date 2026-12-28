@@ -1,14 +1,12 @@
 # Director
 
-A Herdr tab where one coding agent leads and others work for it. The lead (Claude Code or Codex) runs in the left
-half and is the only one you talk to: it splits your request, hands each task to a dev (Claude Code, Codex,
-Antigravity or another agent Herdr knows, each in its own Git worktree), answers their questions, reviews and
-asks before merging by default. The right half lists the project's devs live, with their state and usage, and shows a dev's
-own terminal when you click it. A side panel on the far right shows what changed in each worktree, the project's tickets and each
-account's plan usage. A thin
+A Herdr tab where Pi-Bolt leads and works for you. The lead runs in the left
+half and is the only one you talk to: it splits your request, hands each task to a dev (Pi-Bolt, each in its own Git worktree), answers their questions, reviews and
+asks before merging by default. The right half lists the project's devs live, with their state and context, and shows a dev's
+own terminal when you click it. A side panel on the far right shows what changed in each worktree and the project's tickets. A thin
 bar on top shows the project, notices and controls.
 
-![The Director tab on a demo project: the lead's conversation on the left, the Dev Team header and four dev cards in the middle, the side panel with changed files and Plan usage on the right, the bar on top](preview.png)
+![The Director tab on a demo project: the lead's conversation on the left, the Dev Team header and four dev cards in the middle, the side panel with changed files on the right, the bar on top](preview.png)
 
 ## Director design system
 
@@ -62,8 +60,8 @@ across backdrop, panel, tile, hover and selected. For backgrounds the comparison
 | ink | #0E1013 | #0E1013 | 7.36:1 against primary | Text on bright coral |
 
 Always pair status color with an icon and a text label. Say who or what is blocking work.
-Keep failures distinct from usage warnings and idle or disconnected sessions. Reserve the accent
-for direction and decisions. Keep permission settings separate from integration and merge approval.
+Keep failures distinct from context or cost warnings and idle or disconnected sessions. Reserve the accent
+for direction and decisions. Keep integration and merge approval separate.
 The older dense views use aliases from the same palette. In order, `ansi1…6` map to danger,
 working, attention, doing, review and doing. `ansi9` maps to danger.
 
@@ -123,8 +121,7 @@ return card(t).child(heading).child(data(t, ticket.id)).child(statusPill(t, "rev
   Use `emptyState(t, title, hint, action)` to offer a next step and
   `toast(t, message, failed)` for transient feedback. The caller owns placement and dismissal.
 - `agentTile(t, devNumber, size, { engine, caption, history })` pairs the number with the engine mark.
-  Use `engineIcon(t, engine, size)` in compact rows. Claude Code uses the coral asterisk, Codex the
-  blue slashes, Antigravity the amber sparkle and other or unknown engines the purple grid.
+  Use `engineIcon(t, engine, size)` in compact rows. Pi-Bolt uses the coral sparkle.
   Resolve the engine from session status, then the terminal label. Never infer it from the dev
   number or a role default. Resolve the live number before the saved ticket number.
 - `statusPill(t, state, label)` accepts working, doing, waiting, blocked (Needs lead), review,
@@ -170,7 +167,7 @@ The tab has four regions; every pane is a copy of the `director` mod except the 
    Click for **Tell it to re-read** (again when idle) or **Restart lead**. The badge
    disappears once the lead acknowledges the current playbook.
    **Side panel** is filled while open. **Settings** opens the project dialog. The **⋯** menu keeps
-   **Settings**, **⇄ Swap** (hover to see the roles), **Layout** and **Exit**.
+   **Settings**, **Layout** and **Exit**.
    The second row shows the lead's branch when available for this project. **Integration** shows the project's current level
    with a dropdown arrow. The menu marks the current level
    with a check, explains each choice on hover and saves a selection immediately without restarting the lead.
@@ -205,41 +202,22 @@ The tab has four regions; every pane is a copy of the `director` mod except the 
      Keep the last sync and **Message your lead…** below the scrolling updates. In a short Brief
      with decisions, let them scroll with the cards so the questions remain reachable. Enter and **↑**
      submit one message. **Queued** waits for an idle lead and **Sent** confirms delivery.
-   - The first line shows the lead icon, **Tech lead**, engine, session status, account pill from 700px
-     wide, repository and branch with a worktree tag when applicable, and the Settings gear.
-     Hover over the heading for the account and over the repository for its path.
-   - The second line shows one model and effort tag (e.g. `Opus 5.5 · high`), the
-     access pill (`Bypass permissions`, `Full access`… with an `ansi1` border when nothing is asked), a 46×6px
+   - The first line shows the lead icon, **Tech lead**, engine, session status, repository and branch with a
+     worktree tag when applicable, and the Settings gear. Hover over the heading for the engine and over the
+     repository for its path.
+   - The second line shows one model and effort tag (e.g. `GPT-5 · high`), a 46×6px
      context meter (`ansi2` up to 60%, `ansi3` to 85%, `ansi1` above) with its percent, the session cost
-     (`$1.60`, Claude only), up to two usage bars for reported windows with 38×7px tracks showing what is
-     left, then the token total (Codex) or a `skill: <name>` pill (Claude). Narrow banners prioritize usage
-     and show percentages used instead of bars. Limits stay dim below 70% usage and turn amber at 70% and red at 90%.
+     (`$1.60`), and the token total. Narrow banners show the compact values.
 3. **Dev team** (right half, balanced with the lead in terminal columns). The `Dev team` header
-   shows the live count and engine filters. Click an engine to see its live devs and click it again
-   to clear the filter. There is one badge per agent allowed for new devs
-   (Settings → Devs), the default first with a ring, then Settings order. A badge counts the devs running
-   on it (`Codex 2`); an agent that is not installed is dimmed; a dev still running on an agent removed
-   from the list keeps its badge. The count highlights waiting devs first, then working devs. Hover for
-   both counts. From 320px wide, account pills appear beside the badges if they all fit. Plan usage appears
-   only in the badge tooltips. Hovering a badge shows its stats, from data already polled (no process
-   per hover): name and default or allowed status, the devs running on it (`Running now: 2 devs (Dev #3,
-   Dev #5)`), the account (`default account` when none is set), model and effort defaults, the mode, then
-   **Plan usage** with one text bar per window (`5h ▓▓▓░░░░░░░ 31% used · resets 15:40`, then `Day …` and
-   `Week ▓▓▓▓▓▓░░░░ 58% used · 31% of the week gone · resets Dec 22 09:00`) and a verdict from the worst window,
-   named when several are shown (`Week: …`), by share used and pace (projected use at the reset = used ÷ share of
-   the window gone, floored at 5%): **Nearly out** from 90% used, **Burning fast: out around 14:20 at this pace**
-   when projected at 100% or more, **Getting high** from 75% used or 85% projected, **Plenty left** under 50% used
-   and 60% projected, else **On track**.
-   Without figures it says why: `No usage report yet`, `… for this account: it shows after its first
-   session`, `Basic agent: no usage data`, or multiple account devs. On two
-   lines the badges sit on the second line. Multiple accounts add a red `⚠ MULTI` badge and a `multi user`
-   pill after the count and hide account usage.
+   shows the live count and the Pi-Bolt badge. The count highlights waiting devs first, then working devs.
+   Hover for both counts. Hovering the badge shows the running devs (`Running now: 2 devs (Dev #3,
+   Dev #5)`) and model and effort defaults, from data already polled (no process per hover).
+
    - **List** — Live devs appear newest first. Each card pairs the dev symbol and number with its engine.
      A terminal number takes precedence over a saved ticket number. The status shows an animated signal
      only during work. **Needs lead** marks a blocked session and **Waiting external** a dependency.
      The ticket ID and title, worktree slug, reported progress and session figures follow.
-     Hover over the identity for the account. Basic agents show their reported or configured mode.
-     Select a branch in Files to highlight its card. Click a live card to watch its terminal unless it
+     Hover over the identity for the engine and model. Select a branch in Files to highlight its card. Click a live card to watch its terminal unless it
      already has its own pane. **+ Note** opens the inbox without switching terminals.
      Below the live cards, a review keeps its branch link while a worktree has `director/<slug>` checked out.
      The saved number appears as **Last Dev 01**, for example. Click to open Files on that branch.
@@ -251,7 +229,6 @@ The tab has four regions; every pane is a copy of the `director` mod except the 
 4. **Side panel** (optional, far right, full height under the bar, minimum + 320px, pane `Inspector`). Herdr supplies the pane title. The Inspector fills the
    pane and shares the 52px header height with Tech lead and Dev team. The header shows the selected
    checkout or dev, branch and actions. **Files** and **Tickets** follow, with an open ticket count.
-   **Plan usage** stays at the bottom while the list above it scrolls.
    - **Files** shows one chip per worktree (main branch first, then each linked branch without its
      `director/` prefix). Each dev has an engine mark and a 6px state dot, mint while working. Hover over
      the chip for the checkout path, branch and each dev's number, slug, task and open tickets. Hover over
@@ -264,17 +241,8 @@ The tab has four regions; every pane is a copy of the `director` mod except the 
      or estimate when available. Lead activity and warnings wrap under the title.
      `NOW` comes first, then `blocked`, `review`, `doing`, `todo` and `backlog`,
      newest first in each group. Hover over the title for details, time and comment count.
-   - **Plan usage** card, at the bottom (top border, 11px text, at most 4 rows and 190px). One row per account
-     with usage data, from the main copy's 4 s poll (the accounts the Dev Team header reads, then the lead's
-     own when it is another one), generic over engines: the engine name in its tint, the account label dim
-     (`default` when unknown) and the short verdict on the right (dim while ok, `ansi3` for **Getting high** or
-     **Burning fast**, `ansi1` for **Nearly out**); below, its first two windows (`5h`, `Day`, then `wk`) with a
-     56×4px bar and the percentage, colored `ansi2`, `ansi3` or `ansi1` by that window's verdict level, pace included.
-     Hover over a bar for its window, share used and reset time, over a row for the engine,
-     who uses the account (Lead, Devs or both), the account and every window. Before the first poll it reads
-     "Waiting for the first usage report…"; with no data, "No usage reported yet: it shows after each agent's
-     first session". **▾** in its header hides it to a small **Usage ▴** chip, which brings it back; the choice
-     is remembered per project. The card steps aside while a ticket is edited in the panel.
+
+
 
 The separate **Director Board** tab shows **Director Board**, the open count, a **Board | List | To decide** switch,
 **Filters · N**, **Show done** and **+ New ticket**. Each project remembers its last view.
@@ -354,50 +322,26 @@ A paused status keeps its checkmark and explains the remedy. Temporary network f
 automatically. Opening Settings for an enabled project refreshes shared GitHub access in the background.
 
 At 1040px wide or more, **Lead** and **Devs** sit side by side. In narrower dialogs Devs comes first.
-The lead can use Claude Code or Codex (not Antigravity). Opening Settings refreshes `agents.json` from Herdr's local
-`knownAgents()`. Both roles offer **Auto-approve** and **Ask first**. Hover for the engine's own terms.
+Both roles use Pi-Bolt. There are no permission modes or accounts.
 
-In **Lead**, **Integration** sits below Account. **Ask** (default) waits for your go before merging a dev's
-work. **Local** merges reviewed work locally when checks pass, reports what remains unpushed
-and never prompts for a push. An explicit push request still applies. **Push** (waiting color)
-also pushes the branch after merging. Hover for each description. Show the selected description
-below the choices. The hint and **I'm away** point to **Decisions** for delegated actions.
+In **Lead**, **Integration** controls what happens after review. **Ask** (default) waits for your go before
+merging a dev's work. **Local** merges reviewed work locally when checks pass, reports what remains unpushed
+and never prompts for a push. An explicit push request still applies. **Push** (waiting color) also pushes
+the branch after merging. Hover for each description. Show the selected description below the choices.
+The hint and **I'm away** point to **Decisions** for delegated actions.
 **Save** records `ask`, `merge` or `push` in `state.json` under `projects[<root>].lead.integration`.
-See [settings compatibility](CONTRACT.md#lead-decisions-per-project) for old values. The lead reads the choice before
-each integration without restarting. **⇄ Swap** keeps it with the lead.
+See [settings compatibility](CONTRACT.md#lead-decisions-per-project) for old values. The lead reads the
+choice before each integration without restarting.
 
-In **Devs**, click an agent's name for its project settings. The list scrolls independently on the left
-and moves above the detail below 680px. Expand **Not installed** to see unavailable agents. Each row has
-an icon and an **Allowed** checkbox. **Use by default** also allows the agent. The **Default** pill marks
-the current choice. Choose another default before disallowing it. The first save records the explicit list
-of allowed agents and copies the original default's settings to its entry in `dev.agents`.
-
-- **Full support** includes Model, Effort/Reasoning, Permissions/Approvals and Account. Model and Account
-  use the same dropdown, at most 360px wide. Opening Settings or switching engines or accounts
-  refreshes models in the background. The note below Model identifies the catalog or fallback.
-  Configured IDs come after Default and before the remaining models. Saved IDs stay selectable.
-  Effort follows the selected model, with the engine’s choices as a fallback. The slider starts at
-  **Default** and fills through the named level. Click a step, drag, or use the arrow keys, Home and End.
-  A single level appears beside **Default**. An empty list reads **Not adjustable**. Model and effort
-  show the selected account's defaults, for example
-  **Default (Opus 5.5)** and **Default (high)**. They read **Default** while loading or when unknown.
-  On the lead’s engine, Account reads **Same as lead · <label>** and is read-only while multiple accounts
-  are off. The label, model and effort defaults, Dev Team tooltip and Plan usage follow the lead’s effective
-  folder. With multiple accounts on, **Same as lead** and the engine default are separate choices.
-  On other engines, a note names a restricted saved account and explains the fallback.
-  Expand **Multiple account devs** below Account to read the warning. Tick **I have read and understood**
-  before enabling the switch.
-- **Antigravity** (`agy`, devs only) is a full agent too. Its Model choices are the labels of `agy models`
-  (from **Loading agy models…** to **Models from agy models.**). Matching ID and label variants share
-  one entry. The slider shows their levels in `agy --help` order and selects the exact model ID.
-  Hovering **Auto-approve** / **Ask first** shows **Skip permissions** / **Agent mode**. Account is
-  a read-only line, the signed-in account and **· one account**, plus a **Sign-in** line (e.g. **Signed in with
-  Google**) when Director can verify it. No Multiple account devs section. It cannot lead.
-- **Basic support** offers Mode and an optional Command. An empty field uses the configured or catalog
-  command. The hint shows which flags **Auto-approve** (`yolo`) adds or when to supply your own. **Ask first**
-  (`safe`) adds no flags. A basic default disables **⇄ Swap**.
-- **Gemini CLI** is not listed: Antigravity replaces it. A saved Gemini default or allowed entry is ignored (the
-  default falls back to `roles.dev`, else Codex) unless `config.json`'s `engines` has a `gemini` entry.
+In **Devs**, Model and Effort set the default for every dev in this project (the lead may still pick per-task `--model` / `--effort` from Pi-Bolt's `enabledModels` using `director-status models --json --details --enabled`). Opening Settings refreshes the Pi-Bolt
+catalog in the background. The note below Model identifies the catalog or fallback. Configured IDs and
+`enabledModels` come after Default and before the remaining models. Saved IDs stay selectable.
+Effort follows the selected model, with Pi-Bolt's choices as a fallback (`off`, `minimal`, `low`, `medium`,
+`high`, `xhigh`, `max`). The slider starts at **Default** and fills through the named level. Click a step,
+drag, or use the arrow keys, Home and End. A single level appears beside **Default**. An empty list reads
+**Not adjustable**. Model and effort show Pi-Bolt's defaults, for example **Default (GPT-5)** and
+**Default (high)**. They read **Default** while loading or when unknown.
+**Max concurrent devs** sets one limit across all worktrees of this project.
 
 The footer explains restart behavior beside **Cancel**, **Save** and **Save and restart lead** (`ansi3`).
 The **editor** is a 1100×760 window: the file, a
@@ -410,27 +354,25 @@ status bar with `Find  Ctrl+F`, `Line  Ctrl+G`, `Wrap`, the language name, and *
 - **Model and effort** in the lead header and live dev cards preview the role's settings until the terminal
   reports its own values. The tag’s tooltip names the source of each value even when the visible
   tag shrinks to the model alone. The **Start lead** tooltip also previews the selected model. Director looks up
-  defaults in the background with `director-status defaults` and reuses them for three minutes per engine and account.
-  Settings requests fresh defaults when opened and when the effective engine or account changes.
+  defaults in the background with `director-status defaults` and reuses them for three minutes.
+  Settings requests fresh defaults when opened.
 - **Opening**: palette → **Director**, or New tab → **Director**. One Director tab per space: opening it again
   selects the existing tab. In a remote space it shows "Director needs a local space. Remote spaces are not
   supported." The first open builds the layout (one pane action per 150 ms step) and focuses the lead.
 - **The lead pane** runs a shell that stays when the agent quits; the agent starts in the space's folder with
-  its role and the full playbook in its system prompt (Claude) or the role and playbook path in its first
-  message (Codex) and `mods/director/bin` first on its PATH.
-  **Start lead** types the lead command back into that shell.
+  its role prompt passed through `--append-system-prompt` and `mods/director/bin` first on its PATH.
+  **Start lead** types the lead command back into that shell. The prompt tells the lead to read `LEAD.md`
+  and acknowledge it.
 - **Dev cards**: click a live one to show its terminal in the bottom-right pane; **← Devs**, picking another, or the
   dev exiting brings the list back. A dev already open in a pane of its own is not clickable.
-- **⋯ → ⇄ Swap** changes to `Click again: swap` (`ansi3`) for 4 s. Closing the menu cancels confirmation.
-  A second click exchanges the lead and dev roles (engine, account, model, effort, mode) and restarts the lead.
 - **⋯ → Exit** opens a confirmation even with no agents running. It lists the lead and live devs
   (number, slug, state) and marks uncommitted and unmerged worktrees under **Worktrees kept**.
   **Cancel** leaves everything running. **Exit Director** (`ansi3`) stops this project's devs and lead,
   ends polling and closes its panes. A warning toast lists failures. After reopening the same space
-  and folder, **Start lead** tries the saved session with the same engine and account.
+  and folder, **Start lead** tries the saved session in the same folder.
 - **Settings**: **Save** keeps the lead running; **Save and restart lead** restarts it once it has been idle for
-  1.5 s, resuming its conversation (`claude --resume` / `codex resume`) when the engine and account folder are
-  unchanged, else starting a new one. Devs take new settings at their next start.
+  1.5 s, resuming its conversation (`--session <uuid>`) when the working folder is unchanged, else starting a new one.
+  Devs take new settings at their next start.
 - **Director layout** in Settings starts off. Choose **Turn on**, check the active layout’s name and
   **Confirm switch** to use a copy across the window. It keeps your options and clicks and adds the D
   to Director and Board tabs, including overflow, and Director pane strips. **Tabs only** keeps a
@@ -493,11 +435,9 @@ Only `Director: ` messages are sent. Preserved historical instructions can conta
 
 ### Mod and tools
 
-
 The mod folder is `mods/director/` and is self-contained for the mod itself: its tools in `mods/director/bin/` are
 Python scripts called by absolute path (`python3 <appHome>/mods/director/bin/<tool>`), the lead gets that `bin/`
-first on its PATH, and `mods/director/lead/` holds `LEAD.md`, `ISSUES.md`, `claude-lead-prompt.md` and
-`codex-lead-prompt.md`. A full install also needs `./install.sh` from the repository (see Watch out).
+first on its PATH, and `mods/director/lead/` holds `LEAD.md`, `ISSUES.md` and `lead-prompt.md`. A full install also needs `./install.sh` from the repository (see Watch out).
 
 - **Tab structure**: the mod builds its own tab with `pane.split` / `pane.swap` / `pane.resize` / `pane.rename`
   from the bar pane, and recognises its panes by name (`Tech lead`, `Dev team`, `Inspector`, including legacy titles)
@@ -507,53 +447,46 @@ first on its PATH, and `mods/director/lead/` holds `LEAD.md`, `ISSUES.md`, `clau
   `{…, part: "head", slot: "lead" | "feed"}` the two headers; `{…, part: "settings"}` the dialog;
   `{…, part: "files"}` the side panel (`files.js`, `tickets.js`, Git parsers in `gitstat.js`);
   `{…, part: "board"}` the Board tab (`tickets.js`);
-  `{…, part: "editor", file, root}` the editor window (`editor.js`). `terms.js` holds each engine's words and the plan usage wording.
+  `{…, part: "editor", file, root}` the editor window (`editor.js`). `terms.js` holds the Pi-Bolt wording.
 - **`mod.json`**: `place: "none"`, one palette entry → `tab.new {mod: "director", name: "Director"}`.
 - **herdr functions**: `exec`, `hc`, `run`, `panes`, `spaces`, `terminals`, `focused`, `props`, `theme`,
   `readTextFile`, `writeTextFile` (expected-text guarded), `watchFolder`, `shared` / `setShared`,
   `openOverlay` / `closeOverlay`, `nextCommand`, `localStorage`.
 - **Commands**: `tab.new`, `tab.select`, `tab.close`, `pane.split`, `pane.swap`, `pane.resize`, `pane.rename`,
   `pane.focus`, `pane.zoom`, `pane.close`, `terminal.show`.
-- **Programs it runs**: `python3` (its tools: `director-status` for the headers, `director-accounts` for the
-  Account lists, `director-issue` for opt-in public reports, `director-statusline` as Claude Code's
-  status line, `director-ticket` for the Tickets view),
+- **Programs it runs**: `python3` (its tools: `director-status` for the headers, defaults and models,
+  `director-issue` for opt-in public reports, `director-ticket` for the Tickets view),
   `git` (read-only), `sh`, `grep`, `test`, `mkdir`, `mktemp`, `bash`, `hc send` / `hc keys` / `hc interrupt` /
-  `hc get`, and `claude` or `codex` in the lead pane. The lead itself runs `director-dev` (starts devs as
+  `hc get`, and `pi-bolt` in the lead pane. The lead itself runs `director-dev` (starts devs as
   herdr-core terminals without a pane, labelled `director.role=dev`, `director.task`, `director.engine`,
   `director.lead`, `director.project`), `director-ticket`, `director-restart-lead` and, for GitHub issues,
   `director-github`.
 - **Files it reads and writes**: `<appHome>/data/director/` (`config.json`, `state.json`, `install.json`,
   `auto-issue.json`, `issue-queue.json`, `leads.json`, `restart.json`, `ticket-queue.json`), the project's
   `.director/` (`tickets.json`, `learned.md`, `github.json`, `runs/`,
-  `worktrees/`), project files through the editor, and `~/.claude*` / `~/.codex*` (session status, usage,
-  account email; tokens are never read out), `~/.gemini/antigravity-cli/` (read only: `settings.json`'s model and
-  its logs' sign-in line), and caches `agy models` / `agy usage` in `~/.cache/director/`.
-- **Art**: `brand/Director.svg` (bar, loader, Settings), `brand/Director-icon.svg` (New tab), `gear.svg` (the spinning skill gear).
+  `worktrees/`), project files through the editor, Pi-Bolt's agent folder (`$PI_CODING_AGENT_DIR` or
+  `~/.pi/agent`: session JSONL under `sessions/`, `settings.json`, `models-store.json`, `AGENTS.md`; tokens are
+  never read out), and caches in `~/.cache/director/` (`pi-status-cache.json`, `pi-bolt-models.json`).
+- **Art**: `brand/Director.svg` (bar, loader, Settings), `brand/Director-icon.svg` (New tab).
 - **Keys**: the section `"mod:director": {"ctrl-s": "director.save", "ctrl-f": "director.find", "ctrl-g":
   "director.goto", "f3": "director.find-next", "shift-f3": "director.find-prev"}`.
 
 ## Watch out
 
 - **Tell the person before adding it**: it runs programs (`exec`, `hc`: Python tools, Git, the agents, typing
-  into terminals), reads and writes files outside its folder (the project, `~/.claude*`, `~/.codex*`,
-  `data/director/`; it only reads `~/.gemini/antigravity-cli/`), and starts agents with no approvals and no sandbox
-  by default (Settings can switch each role to the engine's default approvals). It checks for updates.
-  Antigravity’s `agy models` and `agy usage` contact Google.
+  into terminals), reads and writes files outside its folder (the project, Pi-Bolt's agent folder,
+  `data/director/`), and starts agents with no approvals and no sandbox. It checks for updates.
   Follow GitHub CI uses `gh` to read checks. When asked to handle GitHub issues, the lead uses
   `gh` to post AI-labelled replies from the user's account. Auto issue uses `gh` to publish public reports from the
   user’s GitHub account only for projects they enable.
 - **Copying `mods/director/` is not enough.** The gallery-installing agent must ALSO run `./install.sh` from a
-  clone of the repository: it installs the `director` and `director-issues` skills under `~/.claude/skills/`,
-  the **New tab > Director** entry in `programs.json`, the `mod:director` keys in `keys.json`, and optional copies
-  of the tools in `~/.local/bin` (`--no-bin` skips them). Auto-update Git hooks are opt-in (`--hooks`). Everything it writes is
-  listed in `data/director/install.json` and removed by `./install.sh --uninstall` if unchanged. A Claude lead
-  receives the playbook even without the skill.
-- **Requirements**: `git`, `python3` ≥ 3.9, Claude Code and/or the Codex CLI (both roles may use the same engine),
+  clone of the repository: it adds the **New tab > Director** entry in `programs.json`, the `mod:director` keys in
+  `keys.json`, and optional copies of the tools in `~/.local/bin` (`--no-bin` skips them). Auto-update Git hooks
+  are opt-in (`--hooks`). Everything it writes is listed in `data/director/install.json` and removed by
+  `./install.sh --uninstall` if unchanged. Legacy skill files and account links are retired.
+- **Requirements**: `git`, `python3` ≥ 3.9, Pi-Bolt (`pi-bolt`) installed and signed in,
   and `hc` (installed with Herdr). `install.sh` checks Herdr, `hc`, `git` and Python before it changes anything;
   the bar names a missing Director tool or a `python3` that cannot run.
-- **First Claude lead launch.** When Claude Code asks whether you trust the project folder, Herdr shows
-  **Needs you** in the lead terminal’s header. Choose **Yes, I trust this folder** only if you trust the project.
-  The default **No, exit** quits the lead. Click **Start lead** to try again.
 - **Platforms**: macOS and Linux (`director-status` falls back to `ps` on macOS where Linux reads `/proc`).
   Windows only through WSL, untested. **Local spaces only**: remote spaces are refused.
 - **Keep the folder name `mods/director/`.** Tool paths and the icon in `programs.json` depend on it.
@@ -571,25 +504,20 @@ first on its PATH, and `mods/director/lead/` holds `LEAD.md`, `ISSUES.md`, `clau
   `director.marker` core label it writes on its own terminals, and starts the lead once in the restarted lead
   shell. Panes made by a version without the label still show "Panes not verified" after a restart. Close them
   or use **⋯ → Layout** to create new ones.
-- **Codex needs `--no-daemon` and the inline TUI** (`-c tui.alternate_screen="never"`) inside Herdr: Director adds
-  both to every Codex it starts.
-- **Usage limits**: a Claude session not started by Director shows `limits: n/a` until restarted from Director.
-- **Multiple account devs** are off by default and carry a terms-of-service warning in Settings.
 
 ## Done when
 
 - `herdr-app check mods/director` passes and `./install.sh` finishes with `data/director/install.json` written.
 - In a temporary clone with default Git hooks, `./install.sh --link` adds a `commit-msg` check across worktrees.
-  Changes under `mods/director/` or `skill/`, or to `install.sh`, require a staged `README.md` change or a
+  Changes under `mods/director/`, or to `install.sh`, require a staged `README.md` change or a
   `Docs: <reason>` trailer. Check that `--uninstall` restores any previous hook and a copy install adds none.
 - Palette → **Director** opens one tab per space; opening it again selects the same tab.
-- The bar, both headers, the lead terminal, the Devs list and the side panel appear; the lead pane starts the
-  chosen engine and its header fills (model, access, context) within a few seconds.
+- The bar, both headers, the lead terminal, the Devs list and the side panel appear; the lead pane starts
+  Pi-Bolt and its header fills (model, effort, context, cost) within a few seconds.
 - `director-dev run demo --cwd <worktree> --file brief.md --task Demo` from the lead shows a Demo card with a
   working signal; clicking it shows the dev's terminal; **← Devs** returns to the list.
 - **Integration** changes the level in the bar, Settings and **I'm away** without restarting the lead.
 - **Decisions** saves individual choices and all three presets for this project and updates the bar without restarting the lead.
-- **⋯ → ⇄ Swap** clicked twice within 4 s swaps the roles in the headers and restarts the lead.
 - Files lists a changed file with `+`/`−` counts; clicking it opens the editor; Ctrl+S saves it.
 - **+ New** in Tickets delivers `Director: the user added T-n: "…"` to the idle lead.
 - `python3 -m pytest -q -n auto tests` and `node --test tests/*.mjs` pass in the repository (run them concurrently).

@@ -1,13 +1,12 @@
 #!/usr/bin/env python3
-"""director-dev: drive visible Herdr agent devs (interactive TUI) for a Director lead.
+"""director-dev: drive visible Herdr Pi-Bolt devs (interactive TUI) for a Director lead.
 
-Part of Director (a Herdr mod): the lead is the session the user talks to; devs are agent sessions it
+Part of Director (a Herdr mod): the lead is the session the user talks to; devs are Pi-Bolt sessions it
 drives, each in its own worktree, watched live in the Director tab. A dev is a herdr-core terminal WITHOUT a pane. The
 lead talks to it with `hc send` / `hc keys` and follows its agent status (`hc get`: status.state, turn). CONTRACT.md
 is the source of truth for settings, commands and labels.
 
-    director-dev start <name> --cwd DIR [--task T] [--engine KEY] [--model M] [--effort E]
-                      [--mode yolo|safe|auto] [--account DIR|default] [--dry-run]
+    director-dev start <name> --cwd DIR [--task T] [--engine pi-bolt] [--model M] [--effort E] [--dry-run]
     director-dev ask   <name> --file PROMPT.md [--if-clean BASE_OID] [--expect OUT] [--log LOG] [--timeout S]
     director-dev run   <name> --cwd DIR --file PROMPT.md [start options] [--expect OUT] [--log LOG]
                       [--timeout S] [--keep]
@@ -18,9 +17,8 @@ is the source of truth for settings, commands and labels.
     director-dev stop  <name> [--log LOG]
     director-dev engines [--json]            (known dev engines and project permissions)
     director-dev lead-sync [--ack] [--json] (check or acknowledge the installed lead playbook)
-    director-dev context [--engine KEY] [--json] (read the shared lead context)
-    director-dev state (--show | --file F) [--engine KEY] (read or replace the handoff)
-    director-dev memory add FACT | rm FACT | show (shared project preferences)
+    director-dev context [--json]            (read the shared lead context)
+    director-dev state (--show | --file F)   (read or replace the orchestration handoff)
     director-dev integration [--json]        (lead integration level: ask, merge or push)
     director-dev decisions [--json]          (what the lead decides alone in this project)
     director-dev ls    [--all]               (devs of the current repository; --all: every project)
@@ -44,77 +42,33 @@ ask, reply, wait and run exit 5 if a turn ends without the --expect file on a pa
 start, run, ask and reply refuse dispatch (exit 2) for open tickets assigned to lead or user.
 Use a slug of 1-29 lowercase letters, digits, underscores or hyphens, without outer hyphens.
 Pass the full slug, even when it begins with dr-. For example, dr-x names the terminal dr-dr-x.
-start and run exit 2 for disallowed engines, accounts or unsupported options, including on --dry-run.
+start and run exit 2 for disallowed engines or unsupported options, including on --dry-run.
 New launches exit 75 when all dev slots are taken. Retry when a dev exits.
-start --dry-run defaults to the current directory when --cwd is omitted. It previews Dev #1 without querying hc
-(with Spread load on, hc is read to count the live devs).
-
-Spread load (dev.spread_load: true, per project only) picks the engine of a new dev when --engine, --model,
---effort and --account are all absent: the allowed, installed full-support engines and the default, the lowest
-plan usage (director-status --profile, unknown = 50) + 10 per live dev on that engine. An engine at 95 % or more
-is skipped unless all are. A tie goes to the default. It never changes accounts.
+start --dry-run defaults to the current directory when --cwd is omitted. It previews Dev #1 without querying hc.
 
 Settings (precedence: permitted flags > state.json projects[<root>] > config.json > defaults), in
 $HERDR_APP_HOME/data/director/ (default ~/.config/herdr-app/data/director/):
     integration  project lead.integration only. Missing or invalid values mean ask.
     decisions    project lead.decisions only. Unset keys are off after legacy conversion.
     max_concurrent  state dev.max_concurrent (per project only), empty = unlimited.
-    spread_load     state dev.spread_load (per project only), only true enables it.
-    engine  state dev.engine > config roles.dev > codex. The default is always allowed. dev.engines lists
-            other permitted keys. Without it, "Lead can also be dev" (dev.lead_as_dev,
-            on by default) also permits the lead engine (state lead.engine > config roles.lead
-            > claude). Each engine has its own settings in dev.agents[<key>].
-    model   --model  > agent.model  > the engine's default
-    effort  --effort > agent.effort > the engine's default
-    mode    --mode   > agent.mode > dev.mode > yolo
-    account On the lead engine, use the lead's account (Settings, then the command, then the engine
-            default). A different --account is refused unless dev.multi_account is enabled with ack_at.
-            Then --account > agent.account > lead account. "default" means the engine's own folder.
-            Other engines use the engine default or permitted dev account. Without an agent object,
-            use legacy dev model, effort and account on the default engine. Missing folders warn and
-            fall back to default. Without dev.engines multiple accounts also permit Claude and Codex.
-            agy (Antigravity) has one account: its sign-in lives in the OS keyring, not a folder. A saved
-            account is ignored and --account other than default exits 2.
-    base    $DIRECTOR_CODEX / $DIRECTOR_CLAUDE / $DIRECTOR_AGY > agent.command (basic only)
-            > config projects[<root>].<engine> > longest rules[].prefix .<engine>
-            > config .<engine> > bare CLI (full) or config engines.<key>.command > agents.json run (basic)
-<root> is the repository's main checkout (also from a worktree). Herdr's catalog key `antigravity` (and saved settings
-under it) is read as `agy`. Only claude and codex can lead.
+    engine  always pi-bolt (Pi-Bolt). The only dev and lead engine.
+    model   --model  > dev.agents.pi-bolt.model > dev.model > the engine's default
+    effort  --effort > dev.agents.pi-bolt.effort > dev.effort > the engine's default
+            (off, minimal, low, medium, high, xhigh, max)
+    base    $DIRECTOR_PI_BOLT > config projects[<root>].pi-bolt > longest rules[].prefix .pi-bolt
+            > config .pi-bolt > bare `pi-bolt`
+<root> is the repository's main checkout (also from a worktree).
 `hc run` has no shell: leading `VAR=value` words of a base command become `env VAR=value` ($VAR and ~ expanded).
-An account is applied as CLAUDE_CONFIG_DIR (claude) or CODEX_HOME (codex) in front of the base command, and wins
-over the same variable set or unset there. The default unsets it even when inherited.
+Without a Herdr status the dev stays starting until readiness or wait times out. An idle report can finish a turn
+after 60s without a counter change.
 
-Basic engines get known auto-approval flags in yolo mode (see engines --json). Safe adds nothing.
-Gemini CLI (Herdr key gemini) is superseded by Antigravity: it is not an engine unless config.json's "engines" has a
-"gemini" entry. A saved dev.engine / dev.engines naming it is ignored.
---account, --model and --effort require a full engine. Without a Herdr status the dev stays
-starting until readiness or wait times out. An idle report can finish a turn after 60s without a counter change.
-
-Full engines run the base command plus Director's flags:
-    codex   yolo: --dangerously-bypass-approvals-and-sandbox; always (Herdr needs them): --no-daemon
-            -c 'tui.alternate_screen="never"'; model: -m M; effort: -c 'model_reasoning_effort="E"'
-            Folder trust for this invocation: -c 'projects={"/resolved/cwd"={trust_level="trusted"}}'
-    claude  yolo: --dangerously-skip-permissions; model: --model M; effort: --effort E
-            --settings JSON with "statusLine" = director-statusline (when installed) and, in yolo, "skipDangerousModePermissionPrompt"
-    agy     yolo: --dangerously-skip-permissions; model: --model M; effort: --effort E
-            Folder trust for this session only: --settings '{"trustedWorkspaces":["/resolved/cwd"]}' unless
-            the base has its own --settings. Safe adds nothing: Antigravity's own agent mode decides (Auto by default).
-    - A flag already in the base command is not added again (clap rejects some repeated flags); a model or effort
-      already in the base is replaced by the one picked here.
-    - A base that is a wrapper Director cannot see into (its program, after `env` and VAR=value words, is not
-      `codex` / `claude` / `agy`, e.g. `mise codex`) gets model, effort and folder trust. The wrapper owns yolo,
-      the daemon, the TUI and the settings. For agy, known launchers count as agy itself (`mise x -- agy`,
-      `mise exec agy@latest -- agy`, `mise -- agy`): yolo, model and effort apply to agy's own arguments.
-    - mode safe removes the yolo flags visible in the base (not those inside a wrapper) and adds none: the dev then
-      asks before acting, and every approval is an exit 3 for the lead to answer.
-
-    - mode auto requires a direct Claude Code (--permission-mode auto) or Codex (--approve-for-me,
-      workspace-write) command with verified local help. Unsupported commands exit 2, including on dry run.
-      The engine reviews requests. The lead answers remaining prompts (exit 3).
-
-All modes trust the new dev's --cwd. Interactive Claude Code can remember this decision for the repository.
-`start` answers its folder dialog once after checking the paths. Antigravity's folder prompt (shown when the base
-brings its own --settings) is answered the same way. Only yolo answers the Bypass Permissions warning.
+Pi-Bolt runs the base command plus Director's minimal flags (inheriting ~/.pi/agent/settings.json):
+    --herdr-pi
+    --model M          when selected
+    --thinking E       when selected (off|minimal|low|medium|high|xhigh|max)
+    --session-id UUID  for a fresh launch; --session UUID when resumed
+    - A flag already in the base command is not added again; a model or effort already in the base is
+      replaced by the one picked here.
 
 Labels (read by the mod): director.role=dev, director.number, director.engine, director.task, director.slug, director.lead (the lead's
 $HC_TERMINAL_ID, omitted when unset), director.project. Terminal name: dr-<name>, at most 32 chars of [a-z0-9-_].
@@ -131,13 +85,14 @@ import os
 import re
 import runpy
 import secrets
+import uuid
 import shlex
 import shutil
 import stat
 import subprocess
 import sys
 import time
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from functools import lru_cache
@@ -154,39 +109,20 @@ SEND_CHECK_WAITS = (2.0, 3.0, 3.0)  # after each timed-out send, the pause befor
 SEND_TAIL_LINES = 12  # the bottom of the screen, where an agent's prompt shows pasted text
 HISTORY_LINES = 20000  # history kept by --log
 HISTORY_TIMEOUT_S = 30.0  # reading that much history is far slower than other hc calls
-FULL_ENGINES = {"codex": "Codex", "claude": "Claude Code", "agy": "Antigravity"}
-LEAD_ENGINES = ("codex", "claude")  # engines that can lead, and the ones with account folders
-ENGINE_ALIASES = {"antigravity": "agy"}  # Herdr's catalog key for the Antigravity CLI
-AGY_PROGRAMS = ("agy", "antigravity")  # the Antigravity CLI's executable and its symlink
-# Herdr catalog agents another engine replaces: hidden unless config.json's "engines" names them.
-SUPERSEDED = {"gemini": "agy"}  # Gemini CLI → Antigravity
-MODES = ("yolo", "safe", "auto")
-AUTO_FLAGS = {"claude": ["--permission-mode", "auto"], "codex": ["--approve-for-me"]}
+FULL_ENGINES = {"pi-bolt": "Pi-Bolt"}
+LEAD_ENGINES = ("pi-bolt",)
+THINKING_LEVELS = ("off", "minimal", "low", "medium", "high", "xhigh", "max")
 IDLE = {"idle", "done"}
 STUCK = {"blocked", "error"}  # the lead must look: exit 3
 SETTINGS_DIR = Path(os.environ.get("HERDR_APP_HOME", Path.home() / ".config" / "herdr-app")) / "data" / "director"
 CONFIG = SETTINGS_DIR / "config.json"
 STATE = SETTINGS_DIR / "state.json"
-AGENTS = SETTINGS_DIR / "agents.json"
-CODEX_YOLO = "--dangerously-bypass-approvals-and-sandbox"
-CODEX_ALT_SCREEN = 'tui.alternate_screen="never"'
-CLAUDE_YOLO = "--dangerously-skip-permissions"
-AGY_YOLO = "--dangerously-skip-permissions"
-# gemini: only when config.json's "engines" brings Gemini CLI back (see SUPERSEDED).
-YOLO_FLAGS = {"codex": [CODEX_YOLO], "claude": [CLAUDE_YOLO], "agy": [AGY_YOLO], "gemini": ["--yolo"]}
-ACCOUNT_ENV = {"claude": "CLAUDE_CONFIG_DIR", "codex": "CODEX_HOME"}
 ASSIGN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
-CLAUDE_ACCEPT = re.compile(r"^\s*(?:2\.\s*)?yes, i accept\s*$", re.I | re.M)
-# Spread load: score = plan % used + SPREAD_PER_DEV per live dev on the engine.
-SPREAD_UNKNOWN = 50
-SPREAD_FULL = 95
-SPREAD_PER_DEV = 10
-USAGE_TIMEOUT_S = 5.0
 
 
 def canon(key: object) -> str:
-    """One engine key per CLI: Herdr's catalog names the Antigravity CLI `antigravity`, Director `agy`."""
-    return ENGINE_ALIASES.get(key, key) if isinstance(key, str) else ""
+    """Engine keys are always pi-bolt."""
+    return key if isinstance(key, str) else ""
 
 
 # ---------------------------------------------------------------- settings and command
@@ -194,13 +130,11 @@ def canon(key: object) -> str:
 
 @dataclass
 class DevSpec:
-    """What a dev runs: engine, model, effort, mode, account and the engine's base command."""
+    """What a dev runs: engine, model, effort and the engine's base command."""
 
-    engine: str = "codex"
+    engine: str = "pi-bolt"
     model: str = ""
     effort: str = ""
-    mode: str = "yolo"
-    account: str = ""  # a config folder (CLAUDE_CONFIG_DIR / CODEX_HOME), "" = the engine's default
     base: list[str] = field(default_factory=list)
     installed: bool = True
 
@@ -314,46 +248,16 @@ def _text(value: object) -> str:
 
 
 def engine_catalog(cfg: dict) -> dict[str, Engine]:
-    """Local Herdr launchers plus built-ins and hand-written additions. Preserve run's argv boundaries."""
-    engines = {key: Engine(name, [key]) for key, name in FULL_ENGINES.items()}
-    agents = _read_json(AGENTS).get("agents")
-    custom = cfg.get("engines")
-    kept = set(map(canon, custom)) if isinstance(custom, dict) else set()
-    for item in agents if isinstance(agents, list) else []:
-        if not isinstance(item, dict):
-            continue
-        key, run = canon(_text(item.get("key"))), item.get("run")
-        if key in SUPERSEDED and key not in kept:
-            continue  # e.g. Gemini CLI: Antigravity replaces it unless config.json's engines keeps it
-        if (not key or key == "director" or not isinstance(run, list) or not run or not _text(run[0])
-                or not all(isinstance(arg, str) and "\0" not in arg for arg in run)):
-            continue
-        if key in FULL_ENGINES:
-            run = [key]  # Herdr's launcher must never change how Director applies mode flags.
-        elif _launches_full_engine(run):
-            continue
-        installed = item.get("installed")
-        engines[key] = Engine(_text(item.get("name")) or FULL_ENGINES.get(key, key), run,
-                              installed if isinstance(installed, bool) else None)
-    if isinstance(custom, dict):
-        for key, item in custom.items():
-            key = canon(key)
-            if not _text(key) or key == "director" or not isinstance(item, dict):
-                continue
-            if key not in engines and _text(item.get("command")):
-                engines[key] = Engine(key, [])
-            if key in engines and _text(item.get("name")):
-                engines[key].name = item["name"]
-    return engines
+    """The single Pi-Bolt engine."""
+    return {"pi-bolt": Engine("Pi-Bolt", ["pi-bolt"], None)}
 
 
-def _command_override(engine: str, root: str, cfg: dict, agent_command: str) -> str:
-    if engine in FULL_ENGINES:
-        command = os.environ.get("DIRECTOR_" + engine.upper())
-        if command:
-            return command
-    if engine not in FULL_ENGINES and agent_command:
-        return agent_command
+def _command_override(engine: str, root: str, cfg: dict) -> str:
+    if engine != "pi-bolt":
+        return ""
+    command = os.environ.get("DIRECTOR_PI_BOLT")
+    if command:
+        return command
     proj = _for_root(cfg.get("projects"), root)
     if _text(proj.get(engine)):
         return proj[engine]
@@ -364,168 +268,20 @@ def _command_override(engine: str, root: str, cfg: dict, agent_command: str) -> 
              and (root == p or root.startswith(p.rstrip("/") + "/"))]
     if rules:
         return max(rules, key=lambda r: len(r[0]))[1]
-    top = _text(cfg.get(engine))
-    if top or engine in FULL_ENGINES:
-        return top
-    custom = cfg.get("engines")
-    item = custom.get(engine) if isinstance(custom, dict) else None
-    return _text(item.get("command")) if isinstance(item, dict) else ""
+    return _text(cfg.get(engine))
 
 
-def base_command(engine: str, root: str, cfg: dict | None = None, entry: Engine | None = None,
-                 agent_command: str = "") -> list[str]:
+def base_command(engine: str, root: str, cfg: dict | None = None) -> list[str]:
     """Resolve the base argv without evaluating shell code."""
     cfg = _read_json(CONFIG) if cfg is None else cfg
-    command = _command_override(engine, root, cfg, agent_command)
+    command = _command_override(engine, root, cfg)
     if command:
         return _envify(shlex.split(command))
-    entry = entry or engine_catalog(cfg).get(engine)
-    return list(entry.run) if entry else [engine]
-
-
-class AccountMismatch(ValueError):
-    """An account override refused by the project's dev settings."""
+    return ["pi-bolt"]
 
 
 class EngineMismatch(ValueError):
     """An engine override refused by the project's dev settings."""
-
-
-def _multi_account_enabled(multi: object) -> bool:
-    if not isinstance(multi, dict) or multi.get("enabled") is not True:
-        return False
-    ack = multi.get("ack_at")
-    return isinstance(ack, str) and bool(ack.strip())
-
-
-def _resolve_account(engine: str, saved: str, account: str | None, multi: bool, *, lead: bool = False) -> str:
-    """Check an explicit --account before a missing folder can fall back to the default."""
-    saved = _norm(saved) if saved != "default" else ""
-    if account is None:
-        return saved
-    requested = _norm(account) if account != "default" else ""
-    if multi:
-        return requested
-    default = _norm(f"~/.{engine}")
-    if (requested or default) != (saved or default):
-        source = "lead account" if lead else "dev account in Settings"
-        raise AccountMismatch(f"director-dev: --account {account} differs from the {source}. "
-                              "Multiple account devs are off (Settings > Devs).")
-    return saved
-
-
-CLAUDE_PLAYBOOKS = {"director": "LEAD.md", "director-issues": "ISSUES.md"}
-
-
-def unchanged_skill_file(path: Path, owned: dict) -> bool:
-    """Match install.sh's fingerprints before sharing a primary skill with another account."""
-    if path.is_symlink():
-        fp = {"kind": "link", "target": os.readlink(path)}
-    elif path.is_file():
-        digest = hashlib.sha256(path.read_bytes()).hexdigest() + ("+x" if path.stat().st_mode & 0o111 else "")
-        fp = {"kind": "file", "digest": digest}
-    else:
-        return False
-    return owned.get(str(path), {}).get("fp") == fp
-
-
-def link_claude_skill(dest: Path, target: Path, owned: dict) -> dict | None:
-    """Shared by install and launch. Even a matching foreign link must stay unowned."""
-    dest.parent.mkdir(exist_ok=True)
-    label = "account/" + dest.name
-    entry = {"path": str(dest), "label": label, "fp": {"kind": "link", "target": str(target)}}
-    try:
-        dest.symlink_to(target)
-    except FileExistsError:
-        previous = owned.get(str(dest), {})
-        if not dest.is_symlink() or previous.get("label") != label or previous.get("fp") != {
-                "kind": "link", "target": os.readlink(dest)}:
-            return None
-        if previous != entry:
-            tmp = dest.with_name("." + dest.name + "-" + secrets.token_hex(8))
-            tmp.symlink_to(target)
-            try:
-                if not dest.is_symlink() or os.readlink(dest) != previous["fp"]["target"]:
-                    return None
-                os.replace(tmp, dest)
-            finally:
-                tmp.unlink(missing_ok=True)
-    return entry
-
-
-def ensure_claude_skill(data: Path, account: str) -> None:
-    """Link the installed skills on first launch of an extra account, including custom skill roots."""
-    if not account or not Path(account).is_absolute():
-        return
-    folder = None
-    locks = ()
-    try:
-        account_dir = Path(account)
-        if not account_dir.is_dir() or account_dir.resolve() == (Path.home() / ".claude").resolve():
-            return
-        if data.is_dir():
-            update = runpy.run_path(str(Path(__file__).resolve().with_name("director-update")))
-            locks = update["installation_locks"](data)
-            folder = ticket_api().Folder(os.open(data, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW))
-            folder.lock()
-        manifest = _read_json(data / "install.json")
-        files = manifest.get("files")
-        owned = {}
-        if isinstance(files, list):
-            for entry in files:
-                if not isinstance(entry, dict) or not isinstance(entry.get("path"), str):
-                    return  # Do not rewrite an invalid manifest.
-                owned[entry["path"]] = entry
-        sources = {e["label"]: Path(path).parent for path, e in owned.items()
-                   if isinstance(e.get("label"), str) and Path(path).is_absolute()}
-        parent = (account_dir / "skills").resolve()
-        changed = False
-        for name, book in CLAUDE_PLAYBOOKS.items():
-            source = sources.get(f"skills/{name}/SKILL.md")
-            if name == "director" and not isinstance(files, list):
-                source = Path.home() / ".claude/skills/director"
-            dest = parent / name
-            try:
-                if not source or source.is_symlink() or not source.is_dir() or parent == source.parent.resolve():
-                    continue
-                if isinstance(files, list) and not all(
-                        unchanged_skill_file(source / file, owned) for file in ("SKILL.md", book)):
-                    continue
-                entry = link_claude_skill(dest, source, owned)
-            except (OSError, RuntimeError) as exc:
-                log.warning("Cannot link %s: %s", dest, exc)
-                continue
-            if entry and owned.get(str(dest)) != entry:
-                owned[str(dest)] = entry
-                changed = True
-        if changed and folder and isinstance(files, list):
-            manifest["files"] = list(owned.values())
-            folder.write("install.json", json.dumps(manifest, indent=2) + "\n")
-    except (OSError, ValueError, RuntimeError) as exc:
-        log.warning("Cannot link Director skills for %s: %s", account, exc)
-    finally:
-        if folder:
-            folder.close()
-        for fd in reversed(locks):
-            os.close(fd)
-
-
-def _canon_dev(dev: dict) -> dict:
-    """dev settings with alias keys (`antigravity`) read as their engine (`agy`); the canonical entry wins."""
-    dev = dict(dev)
-    if isinstance(dev.get("engine"), str):
-        dev["engine"] = canon(dev["engine"])
-    if isinstance(dev.get("engines"), list):
-        keys = [canon(e) if isinstance(e, str) else e for e in dev["engines"]]
-        dev["engines"] = [e for i, e in enumerate(keys) if not isinstance(e, str) or e not in keys[:i]]
-    agents = dev.get("agents")
-    if isinstance(agents, dict):
-        merged = {k: v for k, v in agents.items() if k not in ENGINE_ALIASES}
-        for alias, key in ENGINE_ALIASES.items():
-            if alias in agents and key not in merged:
-                merged[key] = agents[alias]
-        dev["agents"] = merged
-    return dev
 
 
 class DevSettings:
@@ -534,145 +290,101 @@ class DevSettings:
     def __init__(self, root: str):
         self.root = root
         cfg, state = _load_json(CONFIG), _load_json(STATE)
-        self.accounts_known = cfg is not None and state is not None
         self.cfg = cfg or {}
         self.engines = engine_catalog(self.cfg)
         project = _for_root((state or {}).get("projects"), root)
-        self.dev = _canon_dev(project["dev"]) if isinstance(project.get("dev"), dict) else {}
+        self.dev = project["dev"] if isinstance(project.get("dev"), dict) else {}
         self.lead = project["lead"] if isinstance(project.get("lead"), dict) else {}
-        roles = self.cfg.get("roles") if isinstance(self.cfg.get("roles"), dict) else {}
-        self.default = next((e for e in (self.dev.get("engine"), canon(roles.get("dev")))
-                             if _text(e) in self.engines), "codex")
-        self.lead_engine = next((e for e in (self.lead.get("engine"), roles.get("lead"))
-                                 if _text(e) in LEAD_ENGINES), "claude")
-        self.multi = _multi_account_enabled(self.dev.get("multi_account"))
-        self.allowed = {self.default}
-        if "engines" in self.dev:
-            keys = self.dev["engines"]
-            if isinstance(keys, list):
-                self.allowed.update(e for e in keys if _text(e) in self.engines)
-        elif self.multi:
-            self.allowed.update(LEAD_ENGINES)
-        elif self.dev.get("lead_as_dev") is not False:
-            self.allowed.add(self.lead_engine)
+        self.default = "pi-bolt"
+        self.lead_engine = "pi-bolt"
+        self.allowed = {"pi-bolt"}
 
     def check_engine(self, picked: str) -> None:
         if picked in self.allowed:
             return
-        if "engines" in self.dev or self.multi:
-            keys = ", ".join(sorted(self.allowed))
-            raise EngineMismatch(f"director-dev: --engine {picked} is not allowed. "
-                                 f"Allowed engines: {keys}. See Settings > Devs or director-dev engines.")
-        extra = f" or {self.lead_engine} (Lead can also be dev)" if len(self.allowed) > 1 else ""
-        raise EngineMismatch(f"director-dev: --engine {picked} is not allowed: devs run on {self.default}{extra}. "
-                             "See Settings (Lead: Lead can also be dev; Devs).")
+        raise EngineMismatch(f"director-dev: --engine {picked} is not allowed: devs run on pi-bolt (Pi-Bolt).")
 
-    def command(self, key: str, cwd: str, agent_command: str, *, pin: bool = False) -> tuple[list[str], bool]:
-        entry = self.engines[key]
-        argv = base_command(key, self.root, self.cfg, entry, agent_command)
+    def command(self, key: str, cwd: str) -> tuple[list[str], bool]:
+        if key != "pi-bolt":
+            raise ValueError(f"unsupported engine {key}")
+        argv = base_command(key, self.root, self.cfg)
         index = _program_index(argv)
         if index >= len(argv) or not argv[index]:
             raise ValueError(f"missing executable for engine {key}")
-        if argv == entry.run and entry.installed is not None and (not pin or not entry.installed):
-            return argv, entry.installed
         # A custom launcher can be local to the dev's worktree or use its own PATH.
         program = argv[index]
         path = next((w[5:] for w in reversed(argv[:index]) if w.startswith("PATH=")), None)
         if os.path.dirname(program):
             program = os.path.join(cwd or self.root, program)
-        elif path is not None or pin:
-            dirs = path.split(os.pathsep) if path is not None else os.get_exec_path()
+        elif path is not None:
+            dirs = path.split(os.pathsep)
             path = os.pathsep.join(os.path.join(cwd or self.root, d) for d in dirs)
         executable = shutil.which(program, path=path)
-        if pin and executable:
-            # The dev terminal may have a different PATH from the lead that checked --help.
-            argv[index] = executable
         return argv, executable is not None
 
     def spec(self, key: str, cwd: str, *, model: str | None = None, effort: str | None = None,
-             mode: str = "", account: str | None = None, listing: bool = False) -> DevSpec:
+             listing: bool = False) -> DevSpec:
         """Resolve the same settings for discovery and launch, including unselected engines in listings."""
-        dev = self.dev
-        agents = dev.get("agents")
-        entry = agents.get(key) if isinstance(agents, dict) else None
-        agent = entry if isinstance(entry, dict) else None
         if not listing:
             self.check_engine(key)
-        if key not in FULL_ENGINES and any(v is not None for v in (model, effort, account)):
-            raise EngineMismatch(f"director-dev: basic engine {key} does not support --model, --effort or --account")
-        mode = mode or (agent or {}).get("mode", dev.get("mode", "yolo"))
-        if mode not in MODES and not listing:
-            raise EngineMismatch(f"director-dev: invalid mode for {key}. Check Settings > Devs.")
-        if mode == "auto" and key not in AUTO_FLAGS and not listing:
-            raise EngineMismatch(f"director-dev: --mode auto is not supported by {key}. See Settings > Devs.")
         try:
-            base, installed = self.command(key, cwd, _text((agent or {}).get("command")), pin=mode == "auto" and not listing)
+            base, installed = self.command(key, cwd)
         except ValueError as exc:
-            if not listing and mode == "auto":
-                raise EngineMismatch(f"director-dev: --mode auto requires a valid {key} base command.") from exc
             if not listing:
                 raise
             log.warning("invalid base command for %s: %s", key, exc)
             base, installed = [], False
-        spec = DevSpec(engine=key, mode=mode, base=base, installed=installed)
+        spec = DevSpec(engine=key, base=base, installed=installed)
         if key not in FULL_ENGINES:
             return spec
-
-        legacy = dev if key == self.default and dev.get("engine") in ("", None, key) else {}
-        defaults = agent if agent is not None else legacy
+        dev = self.dev
+        agents = dev.get("agents")
+        agent = agents.get(key) if isinstance(agents, dict) else None
+        saved_engine = _text(dev.get("engine"))
+        # Ignore legacy top-level model/effort saved for another engine (e.g. claude/codex).
+        legacy_top = dev if not saved_engine or saved_engine == key else {}
+        defaults = agent if isinstance(agent, dict) else legacy_top
+        if model is not None and model != "":
+            model = _validate_model(model)
         spec.model = model if model is not None else _text(defaults.get("model"))
         spec.effort = effort if effort is not None else _text(defaults.get("effort"))
-        if key not in ACCOUNT_ENV:
-            # Antigravity keeps its sign-in in the OS keyring, not in a folder: one account, never switched.
-            if account not in (None, "", "default"):
-                raise AccountMismatch(f"director-dev: {key} has one signed-in account: --account is not supported")
-            return spec
-
-        saved = _text(defaults.get("account"))
-        shared = key == self.lead_engine
-        if shared and not self.accounts_known:
-            raise AccountMismatch("director-dev: cannot verify the lead account. Check config.json and state.json.")
-        if shared and account == "":
-            account = None
-        if shared and (not self.multi or (not saved and account is None)):
-            saved, missing = lead_account(key, _text(self.lead.get("account")), base, self.root)
-            if missing and not listing:
-                log.warning("Lead account folder not found: %s. Using the default account.", missing)
-        elif agent is not None and not self.multi and saved and saved != "default":
-            permitted = _text(legacy.get("account"))
-            try:
-                saved = _resolve_account(key, permitted, saved, False)
-            except AccountMismatch:
-                if not listing:
-                    log.warning("Ignoring dev.agents.%s.account: multiple account devs are off (Settings > Devs). "
-                                "Using the default account.", key)
-                saved = ""
-        spec.account = _resolve_account(key, saved, account, self.multi, lead=shared)
-        if spec.account and not os.path.isdir(spec.account):
-            if not listing:
-                log.warning("account %s is not a folder: the default account is used", spec.account)
-            spec.account = ""
+        if spec.effort and spec.effort not in THINKING_LEVELS:
+            raise EngineMismatch("director-dev: invalid --effort (off, minimal, low, medium, high, xhigh, max)")
         return spec
 
 
+def _enabled_models() -> list[str]:
+    agent_dir = Path(os.environ.get("PI_CODING_AGENT_DIR") or Path.home() / ".pi" / "agent").expanduser()
+    try:
+        data = json.loads((agent_dir / "settings.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    rows = data.get("enabledModels") if isinstance(data, dict) else None
+    if not isinstance(rows, list):
+        return []
+    return [x.strip() for x in rows if isinstance(x, str) and x.strip()]
+
+
+def _validate_model(model: str) -> str:
+    allowed = _enabled_models()
+    if not allowed or model in allowed:
+        return model
+    if "/" not in model:
+        matches = [m for m in allowed if m.rsplit("/", 1)[-1] == model]
+        if len(matches) == 1:
+            return matches[0]
+    raise EngineMismatch(
+        f"director-dev: --model {model!r} is not in Pi-Bolt enabledModels ({', '.join(allowed)}). "
+        "Run 'director-status models --json --details --enabled' to inspect allowed models."
+    )
+
+
 def resolve_spec(root: str, engine: str = "", model: str | None = None, effort: str | None = None,
-                 mode: str = "", account: str | None = None, *, cwd: str = "") -> DevSpec:
-    """Apply the project's engine and account permissions before building the dev command."""
-    if mode and mode not in MODES:
-        raise ValueError(f"unknown mode {mode!r} (yolo, safe or auto)")
+                 *, cwd: str = "") -> DevSpec:
+    """Apply the project's engine permissions before building the dev command."""
     settings = DevSettings(root)
-    configured = settings.dev.get("engine")
-    if not engine and not mode and configured and configured != settings.default:
-        agents = settings.dev.get("agents")
-        saved = agents.get(configured) if isinstance(agents, dict) and isinstance(configured, str) else None
-        if isinstance(saved, dict) and saved.get("mode") == "auto":
-            raise EngineMismatch("director-dev: saved engine for --mode auto is unavailable. Check Settings > Devs.")
-    spec = settings.spec(canon(engine) or settings.default, cwd, model=model, effort=effort, mode=mode, account=account)
-    if spec.mode == "auto":
-        error = auto_error(spec, cwd or root)
-        if error:
-            raise EngineMismatch(f"director-dev: --mode auto unavailable for {spec.engine}. {error} See Settings > Devs.")
-    return spec
+    settings.check_engine(canon(engine) or settings.default)
+    return settings.spec("pi-bolt", cwd, model=model, effort=effort)
 
 
 def _program_index(argv: list[str], i: int = 0) -> int:
@@ -692,125 +404,24 @@ def _program(argv: list[str]) -> str:
     return Path(argv[i]).name if i < len(argv) else ""
 
 
-def _engine_offset(argv: list[str], programs: tuple[str, ...] | dict, packages: tuple[str, ...] = ()) -> int:
-    """Index just past `programs` when argv runs one directly or through a known launcher (`mise exec|x … --`,
-    `mise --`, `npx`/`bunx` with one of `packages` or a program name), else 0. Command position only, as in
-    main.js engineOffset: an opaque script can take the name as data and owns its own flags."""
-    i = 0
-    while i < len(argv):
-        start = _program_index(argv, i)
-        if start != i:
-            i = start
-            continue
-        program = Path(argv[i]).name
-        i += 1
-        if program in programs:
-            return i
-        if program == "mise":
-            if i < len(argv) and argv[i] in ("exec", "x"):
-                try:
-                    i = argv.index("--", i + 1) + 1
-                except ValueError:
-                    return 0
-            elif i < len(argv) and argv[i] == "--":
-                i += 1
-        elif program in ("npx", "bunx"):
-            while i < len(argv) and argv[i] in ("-y", "--yes", "--bun"):
-                i += 1
-            if i < len(argv) and argv[i] == "--":
-                i += 1
-            if i < len(argv):
-                package = argv[i]
-                if package.startswith("@"):
-                    hit = any(package == name or package.startswith(name + "@") for name in packages)
-                    return i + 1 if hit else 0
-                if package.partition("@")[0] in programs:
-                    return i + 1
-        else:
-            return 0
-    return 0
+def lead_prompt_path() -> Path:
+    return Path(__file__).resolve().parents[1] / "lead" / "lead-prompt.md"
 
 
-def _launches_full_engine(argv: list[str]) -> bool:
-    """Whether argv runs a full engine, directly or through a known launcher."""
-    return _engine_offset(argv, (*FULL_ENGINES, *AGY_PROGRAMS), ("@anthropic-ai/claude-code", "@openai/codex")) > 0
-
-
-def lead_account(engine: str, selected: str, argv: list[str], root: str) -> tuple[str, str]:
-    """Used by main.js and dev dispatch. Return the effective folder and any missing selection."""
-    if not _text(selected):
-        selected = _account_prefix(argv, ACCOUNT_ENV[engine])[-1]
-    if not selected or selected == "default":
-        return "", ""
-    path = _norm(os.path.join(root, os.path.expanduser(selected)))
-    if not os.path.isdir(path):
-        return "", selected
-    return ("" if path == _norm(f"~/.{engine}") else path), ""
-
-
-def _account_prefix(argv: list[str], var: str) -> tuple[str, list[str], list[str], list[str], str]:
-    """Split env options, other assignments, command and the last account setting, as in main.js."""
-    selected = ""
-    env = bool(argv) and Path(argv[0]).name == "env"
-    head = argv[0] if env else "env"
-    opts: list[str] = []
-    sets: list[str] = []
-    i = 1 if env else 0
-    while i < len(argv):
-        tok = argv[i]
-        if env and tok in ("-u", "--unset"):
-            if i + 1 < len(argv) and argv[i + 1] == var:
-                selected = ""
-            else:
-                opts += argv[i:i + 2]
-            i += 2
-        elif env and (tok.startswith("--unset=") or (tok.startswith("-u") and not tok.startswith("--"))):
-            unset = tok[len("--unset="):] if tok.startswith("--unset=") else tok[2:]
-            if unset == var:
-                selected = ""
-            else:
-                opts.append(tok)
-            i += 1
-        elif env and tok in ("-C", "--chdir", "-S", "--split-string", "-P"):
-            opts += argv[i:i + 2]
-            i += 2
-        elif env and tok == "--":
-            env = False
-            i += 1
-        elif env and tok.startswith("-"):
-            if tok in ("-i", "--ignore-environment", "-"):
-                selected = ""
-            opts.append(tok)
-            i += 1
-        elif ASSIGN.match(tok):
-            if tok.startswith(var + "="):
-                selected = os.path.expandvars(tok.partition("=")[2])
-            else:
-                sets.append(tok)
-            i += 1
-        elif Path(tok).name == "env":
-            head, env = tok, True
-            i += 1
-        else:
-            break
-    return head, opts, sets, argv[i:], selected
-
-
-def with_account(argv: list[str], engine: str, account: str) -> list[str]:
-    """Apply the account after stripping config assignments and unsets from the base command."""
-    var = ACCOUNT_ENV.get(engine)
-    if not var:
-        return argv
-    head, opts, sets, command, _ = _account_prefix(argv, var)
-    if account:
-        sets.append(f"{var}={account}")
-    else:
-        opts.extend(["-u", var])
-    return [head, *opts, *sets, *command]
+def lead_prompt_text(project: str = "", lead_md: str = "") -> str:
+    try:
+        text = lead_prompt_path().read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
+    if project:
+        text = text.replace("{{PROJECT}}", project)
+    if lead_md or project:
+        text = text.replace("{{LEAD_MD}}", lead_md or str(lead_prompt_path().with_name("LEAD.md")))
+    return text
 
 
 def _drop_option(argv: list[str], names: tuple[str, ...], value: str | None = None) -> list[str]:
-    """argv without the option `names` (with its value: `--x v` or `--x=v`); only if its value is `value` when set."""
+    """argv without the option names (with its value: --x v or --x=v); only if its value is value when set."""
     out, i = [], 0
     while i < len(argv):
         tok = argv[i]
@@ -826,194 +437,36 @@ def _drop_option(argv: list[str], names: tuple[str, ...], value: str | None = No
     return out
 
 
-def _codex_configs(argv: list[str]) -> list[str]:
-    """The key=value overrides given with -c / --config."""
-    vals = []
-    for i, tok in enumerate(argv):
-        if tok in ("-c", "--config") and i + 1 < len(argv):
-            vals.append(argv[i + 1])
-        elif tok.startswith("--config="):
-            vals.append(tok[len("--config="):])
-        elif tok.startswith("-c") and len(tok) > 2:
-            vals.append(tok[2:])
-    return vals
+DEV_APPEND_PROMPT = (
+    "You are a Director dev worker driven by a tech lead, not an interactive human. "
+    "Never call ask_user_question; ask blocking questions in plain text."
+)
 
 
-def _drop_codex_config(argv: list[str], key: str) -> list[str]:
-    """argv without the -c / --config overrides of key."""
-    out, i = [], 0
-    hit = lambda v: v.split("=", 1)[0].strip() == key  # noqa: E731
-    while i < len(argv):
-        tok = argv[i]
-        if tok in ("-c", "--config") and i + 1 < len(argv) and hit(argv[i + 1]):
-            i += 2
-            continue
-        if (tok.startswith("--config=") and hit(tok[len("--config="):])) or \
-                (tok.startswith("-c") and not tok.startswith("--") and len(tok) > 2 and hit(tok[2:])):
-            i += 1
-            continue
-        out.append(tok)
-        i += 1
-    return out
-
-
-def auto_error(spec: DevSpec, cwd: str) -> str:
-    """Verify the actual CLI, never executing a wrapper, subcommand or custom options to discover support."""
-    engine, base = spec.engine, spec.base
-    if not spec.installed:
-        return "CLI not installed."
-    i = _program_index(base)
-    if _program(base) != engine or any(t.startswith("-") for t in base[:i]):
-        return f"Use {engine} directly without a wrapper or env options."
-    # Allow only options whose effect we know. In particular a config, profile, --add-dir,
-    # permission override or '--' could change the rights or swallow our mode flag.
-    args = base[i + 1:]
-    values = ("--model", "--effort") if engine == "claude" else ("--model", "-m")
-    while args:
-        flag, eq, value = args.pop(0).partition("=")
-        if engine == "codex" and flag in ("--no-daemon", "--no-alt-screen") and not eq:
-            continue
-        if not eq and args:
-            value = args.pop(0)
-        if flag not in values or not value or value.startswith("-"):
-            return f"Remove custom base options from the {engine} command."
-    command = with_account(base[:i + 1], engine, spec.account)
-    try:
-        result = subprocess.run([*command, "--help"], cwd=cwd, stdin=subprocess.DEVNULL,
-                                capture_output=True, text=True, errors="replace", timeout=1.8, check=False)
-    except (OSError, subprocess.TimeoutExpired, ValueError):
-        return f"Could not check {engine} --help."
-    # Claude wraps the choices across lines. An unrelated 'auto' elsewhere is insufficient.
-    help_text = result.stdout
-    if engine == "claude":
-        supported = re.search(r'(?m)^\s*--permission-mode\s+[^\n]*(?:\n[ \t]+[^-\s][^\n]*)*', help_text)
-        verified = supported and re.search(r'''["']auto["']''', supported.group())
-    else:
-        verified = re.search(r"(?m)^\s*--approve-for-me(?:\s|$)", help_text)
-    if result.returncode or not verified:
-        return f"Could not verify {engine} {' '.join(AUTO_FLAGS[engine])} in CLI help."
-    return ""
-
-
-def statusline_command() -> str:
-    """director-statusline beside this script or on PATH, '' when not installed."""
-    here = Path(__file__).resolve().parent / "director-statusline"
-    if here.is_file() and os.access(here, os.X_OK):
-        return str(here)
-    return shutil.which("director-statusline") or ""
-
-
-def _agy_variant(model: str, argv: list[str]) -> bool:
-    """A variant sets its own effort. Never ask agy for a catalog during launch."""
-    if not model:
-        for i, arg in enumerate(argv):
-            if arg == "--model" and i + 1 < len(argv):
-                model = argv[i + 1]
-            elif arg.startswith("--model="):
-                model = arg.split("=", 1)[1]
-    stem, _, level = model.rpartition("-")
-    if not stem or not level:
-        return False
-    cache = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "director" / "agy-models.json"
-    try:
-        regular = stat.S_ISREG(cache.lstat().st_mode)
-    except OSError:
-        regular = False
-    data = _read_json(cache) if regular else {}
-    rows, efforts = data.get("models"), data.get("efforts")
-    known = level in ("low", "medium", "high", "xhigh")
-    if isinstance(rows, list):
-        for row in rows:
-            if isinstance(row, dict) and row.get("id") == model:
-                supported = known or (isinstance(efforts, list) and level in efforts)
-                return supported and _text(row.get("label")).lower().endswith(f" ({level})")
-    # Saved variants also work before the first refresh (or after a cache eviction).
-    return known
-
-
-def build_argv(spec: DevSpec) -> list[str]:
-    """The dev's full argv: the base command plus Director's flags (rules in the module docstring)."""
+def build_argv(spec: DevSpec, *, session_id: str = "", session: str = "",
+               append_prompt: str = "") -> list[str]:
+    """The dev's full argv: the base command plus Director's minimal Pi-Bolt flags."""
     argv = list(spec.base)
-    if spec.mode == "auto":
-        argv.extend(AUTO_FLAGS[spec.engine])
-    if spec.engine not in FULL_ENGINES:
-        if spec.mode == "yolo":
-            argv.extend(flag for flag in YOLO_FLAGS.get(spec.engine, ()) if flag not in argv)
-        return argv
-    # agy follows known launchers (`mise x -- agy`, `mise exec agy@latest -- agy`): they run agy itself, so its
-    # flags apply as for a plain agy. Claude and Codex keep the wrapper rule.
-    offset = _engine_offset(argv, AGY_PROGRAMS) if spec.engine == "agy" else 0
-    plain = offset > 0 if spec.engine == "agy" else _program(argv) == spec.engine
-    yolo = spec.mode == "yolo"
-    if not plain and not yolo:
-        log.warning("mode safe: %s is a wrapper, its own flags may still skip approvals", _program(spec.base))
-    if spec.engine == "codex":
-        if spec.model:
-            argv = _drop_option(argv, ("-m", "--model"))
-        if spec.effort:
-            argv = _drop_codex_config(argv, "model_reasoning_effort")
-        if plain:
-            argv = [t for t in argv if t not in (CODEX_YOLO, "--yolo")]
-            if yolo:
-                argv.append(CODEX_YOLO)
-            if "--no-daemon" not in argv:
-                argv.append("--no-daemon")
-            if "--no-alt-screen" not in argv and not any(
-                    c.split("=", 1)[0].strip() == "tui.alternate_screen" for c in _codex_configs(argv)):
-                argv += ["-c", CODEX_ALT_SCREEN]
-        if spec.model:
-            argv += ["-m", spec.model]
-        if spec.effort:
-            argv += ["-c", f"model_reasoning_effort={json.dumps(spec.effort)}"]
-        return with_account(argv, spec.engine, spec.account)
-    if spec.engine == "agy":
-        # Through a launcher only agy's own arguments change: the launcher's stay as they are.
-        head, argv = (argv[:offset], argv[offset:]) if plain else ([], argv)
-        has_effort = spec.effort or any(arg.split("=", 1)[0] == "--effort" for arg in argv)
-        variant = has_effort and _agy_variant(spec.model, argv)
-        if spec.model:
-            argv = _drop_option(argv, ("--model",))
-        if variant or spec.effort:
-            argv = _drop_option(argv, ("--effort",))
-        if plain:
-            argv = [t for t in argv if t != AGY_YOLO]
-            if yolo:
-                argv.append(AGY_YOLO)
-        argv = head + argv
-        if spec.model:
-            argv += ["--model", spec.model]
-        if spec.effort and not variant:
-            argv += ["--effort", spec.effort]
-        return argv
-    # claude
     if spec.model:
         argv = _drop_option(argv, ("--model",))
     if spec.effort:
-        argv = _drop_option(argv, ("--effort",))
-    if plain:
-        bypass_mode = _drop_option(argv, ("--permission-mode",), "bypassPermissions") != argv
-        if not yolo:
-            argv = [t for t in argv if t != CLAUDE_YOLO]
-            argv = _drop_option(argv, ("--permission-mode",), "bypassPermissions")
-        elif CLAUDE_YOLO not in argv and not bypass_mode:
-            argv.append(CLAUDE_YOLO)
-        if not any(t == "--settings" or t.startswith("--settings=") for t in argv):
-            settings: dict = {}
-            status = statusline_command()
-            if status:
-                settings["statusLine"] = {"type": "command", "command": shlex.quote(status)}
-            if yolo:
-                settings["skipDangerousModePermissionPrompt"] = True
-            if settings:
-                argv += ["--settings", json.dumps(settings, separators=(",", ":"))]
+        argv = _drop_option(argv, ("--thinking",))
+    if session or session_id:
+        argv = _drop_option(argv, ("--session", "--session-id"))
+    if "--herdr-pi" not in argv:
+        argv.append("--herdr-pi")
     if spec.model:
-        argv += ["--model", spec.model]
+        argv.extend(["--model", spec.model])
     if spec.effort:
-        argv += ["--effort", spec.effort]
-    return with_account(argv, spec.engine, spec.account)
-
-
-# ---------------------------------------------------------------- hc
+        argv.extend(["--thinking", spec.effort])
+    if session:
+        argv.extend(["--session", session])
+    elif session_id:
+        argv.extend(["--session-id", session_id])
+    if append_prompt:
+        argv = _drop_option(argv, ("--append-system-prompt",))
+        argv.extend(["--append-system-prompt", append_prompt])
+    return argv
 
 
 def term_name(name: str) -> str:
@@ -1332,189 +785,33 @@ def labels_for(spec: DevSpec, task: str, root: str) -> list[str]:
     return out
 
 
-def codex_output(chunks: Iterable[bytes], height: Callable[[], int]) -> Iterator[bytes]:
-    """Keep short inline Codex redraws at the bottom, including after the feed resizes the terminal."""
-    # On a resize Codex erases even scrollback (3J), then addresses rows from the top.
-    # Within each synchronized update, give it back its original rows, then insert blank
-    # lines above them. Save and move the cursor with the text. A full screen needs
-    # no padding until a redraw shortens the UI again.
-    controls = re.compile(rb"\033\[(?:\?2026[hl]|3?J|(\d{1,5});\d{1,5}H)")
-    partial = re.compile(rb"\033(?:\[\??[\d;]{0,11})?\Z")
-    pad = 0
-    bottom = None
-    reflow = redraw = False
-
-    def adjust(match: re.Match[bytes]) -> bytes:
-        nonlocal pad, bottom, reflow, redraw
-        code = match[0]
-        if code == b"\033[?2026h":
-            if bottom is None:  # Codex sometimes sends two begin markers
-                bottom, redraw = 0, False
-                if pad:
-                    return code + f"\0337\033[H\033[{pad}M\0338\033[{pad}A".encode()
-        elif bottom is not None:
-            if code == b"\033[3J":
-                reflow = redraw = True
-                bottom = pad = 0
-            elif code == b"\033[J":
-                redraw = True  # clear to the end, e.g. closing a menu can shorten the UI
-            elif match[1]:
-                bottom = max(bottom, int(match[1]))
-            else:  # end synchronized update
-                if reflow and bottom and (redraw or pad):
-                    room = max(0, height() - bottom)
-                    pad = room if redraw else min(pad, room)  # partial updates can omit the footer
-                bottom = None
-                if pad:
-                    return f"\0337\033[H\033[{pad}L\0338\033[{pad}B".encode() + code
-        return code
-
-    # A PTY read can split an escape sequence. Never hold an entire frame (it
-    # could contain a terminal query that the program needs answered now).
-    pending = b""
-    for chunk in chunks:
-        data = pending + chunk
-        tail = partial.search(data)
-        pending = tail[0] if tail else b""
-        yield controls.sub(adjust, data[:tail.start()] if tail else data)
-    yield pending
-
-
-def codex_stdout() -> None:
-    """Filter only stdout. Keep the engine on hc's original PID, input and controlling terminal."""
-    import fcntl
-    import signal
-    import termios
-    import tty
-
-    master, slave = os.openpty()
-
-    def resize(*_) -> None:
-        fcntl.ioctl(master, termios.TIOCSWINSZ, fcntl.ioctl(0, termios.TIOCGWINSZ, bytes(8)))
-
-    tty.setraw(slave)
-    resize()
-    if not os.fork():
-        os.close(slave)
-        signal.signal(signal.SIGWINCH, resize)
-        resize()
-
-        def chunks() -> Iterator[bytes]:
-            while True:
-                try:
-                    chunk = os.read(master, 65536)
-                except OSError:  # Linux returns EIO when the slave closes
-                    break
-                if not chunk:
-                    break
-                yield chunk
-
-        for data in codex_output(chunks(), lambda: os.get_terminal_size(0).lines):
-            if data:
-                sys.stdout.buffer.write(data)
-                sys.stdout.buffer.flush()
-        os._exit(0)
-    os.dup2(slave, 1)
-    os.close(slave)
-    os.close(master)
-
-
 def feed_exec(engine: str, argv: list[str]) -> None:
-    """Start on the last row like the lead. Keep argv literal, including account overrides and wrappers.
-
-    engine "codex-bottom" also filters Codex's redraws (config.json "feed_bottom_codex": true, off by default: it
-    depends on Codex's current redraw sequences); plain "codex" only starts on the last row."""
+    """Start on the last row like the lead. Keep argv literal, including base overrides and wrappers."""
     if os.isatty(0) and os.isatty(1):
         os.write(1, b"\033[999B")
-        if engine == "codex-bottom":
-            codex_stdout()
-        elif engine == "claude":
-            # Give Ghostty a screen of blank scrollback to pull down if the pane grows.
-            os.write(1, b"\033[999S")
     os.execvp(argv[0], argv)
 
 
-def run_args(name: str, cwd: str, spec: DevSpec, task: str, root: str, instance: str = "", number: int = 1) -> list[str]:
-    """The `hc run` arguments that start the dev."""
-    argv = build_argv(spec)
-    # Keep one check for the actual launch, including overrides that Settings won't know about.
-    check = "model" if spec.model else "effort" if spec.effort and "--effort" in argv else ""
-    if spec.engine == "codex":
-        # Codex splits dotted -c keys even inside quotes (e.g. .director/worktrees).
-        # Keep the entire path in the TOML value, including for wrappers.
-        path = json.dumps(cwd, ensure_ascii=False).replace("\x7f", "\\u007f")
-        trust = f'projects={{{path}={{trust_level="trusted"}}}}'
-        if trust not in _codex_configs(argv):
-            argv += ["-c", trust]
-            check = "trust"
-    elif spec.engine == "agy" and not any(t == "--settings" or t.startswith("--settings=") for t in argv):
-        # Session-only settings (never saved): trust the dev's folder, or Antigravity asks at startup.
-        argv += ["--settings", json.dumps({"trustedWorkspaces": [cwd]}, ensure_ascii=False)]
-        check = "settings"
+def run_args(name: str, cwd: str, spec: DevSpec, task: str, root: str, instance: str = "", number: int = 1,
+             *, lead: bool = False) -> list[str]:
+    """The hc run arguments that start the dev."""
+    session_id = str(uuid.uuid4())
+    append = lead_prompt_text(cwd) if lead else DEV_APPEND_PROMPT
+    argv = build_argv(spec, session_id=session_id, append_prompt=append)
     program = _program(spec.base)
-    wrapper = check and spec.engine in FULL_ENGINES and program not in (spec.engine, *AGY_PROGRAMS)
-    # A catalog key can coincide with the private Codex filter mode.
-    mode = "basic" if spec.engine == "codex-bottom" else spec.engine
-    if spec.engine == "codex" and _read_json(CONFIG).get("feed_bottom_codex") is True:
-        mode = "codex-bottom"
-    launch = [sys.executable, str(Path(__file__).resolve()), "_feed", mode]
+    wrapper = spec.engine in FULL_ENGINES and program != spec.engine
+    check = "model" if spec.model else "effort" if spec.effort else ""
+    launch = [sys.executable, str(Path(__file__).resolve()), "_feed", spec.engine]
     if os.environ.get("HERDR_APP_HOME"):
         launch = ["env", f"HERDR_APP_HOME={os.environ['HERDR_APP_HOME']}", *launch]
-    # Compare the effective launch (including account, mode and wrapper) without putting its values on labels.
-    launch_id = hashlib.sha256(json.dumps([cwd, spec.mode, launch, argv]).encode()).hexdigest()
+    # A fresh session id differs on every launch; keep it out of the reuse identity.
+    stable = _drop_option(argv, ("--session", "--session-id"))
+    launch_id = hashlib.sha256(json.dumps([cwd, launch, stable]).encode()).hexdigest()
     return ["run", "--bg", "--no-parent", "--name", term_name(name), *labels_for(spec, task or name, root),
             "--label", f"director.slug={name}", "--label", f"director.number={number}",
             "--label", f"director.launch={launch_id}",
-            *(["--label", f"director.wrapper={check}:{program}"] if wrapper else []),
+            *(["--label", f"director.wrapper={check}:{program}"] if wrapper and check else []),
             *(["--label", f"director.instance={instance}"] if instance else []), "--cwd", cwd, "--", *launch, *argv]
-
-
-def claude_dialog(text: str, cwd: str, root: str, info: dict) -> tuple[str, list[str]] | None:
-    """Only answer a folder prompt for this dev and, if shown, its own repository."""
-    if "bypass permissions mode" in text.lower() and CLAUDE_ACCEPT.search(text):
-        return "bypass", ["down", "enter"]
-    actual = (info.get("foreground") or {}).get("cwd") or info.get("cwd")
-    home = str(Path.home().resolve())
-    if actual != cwd or cwd == home:
-        return None
-    lines = [line.strip() for line in text.splitlines() if line.strip()]
-    paths = [line for line in lines if line.startswith(("/", "~/"))]
-    if "Do you trust the files in this folder?" in lines and paths == [cwd]:
-        if lines[-2:] in (["1. Yes, proceed", "2. No, exit"], ["❯ 1. Yes, proceed", "2. No, exit"]):
-            return "trust", ["enter"]
-    pairs = list(zip(lines, lines[1:]))
-    if ("Accessing workspace:", cwd) not in pairs or not any(s.startswith("Quick safety check:") for s in lines):
-        return None
-    yes = "Yes, I trust this folder"
-    repo = "This folder is part of the repository at:"
-    if repo in lines:
-        if paths != [cwd, root] or root == home or (repo, root) not in pairs:
-            return None
-        yes += " and its repository"
-    elif paths != [cwd]:
-        return None
-    # Claude Code 2.1.351 selects No by default. Require the exact two choices and footer.
-    if lines[-3:] == ["❯ No, exit", yes, "enter to confirm · esc to cancel"]:
-        return "trust", ["down", "enter"]
-    if lines[-3:] == ["No, exit", "❯ " + yes, "enter to confirm · esc to cancel"]:
-        return "trust", ["enter"]
-    return None
-
-
-def agy_dialog(text: str, cwd: str, info: dict) -> tuple[str, list[str]] | None:
-    """Antigravity's folder trust prompt for exactly this dev's folder, with "Yes" selected (Director normally
-    trusts the folder with --settings; a base command with its own --settings still shows the prompt)."""
-    actual = (info.get("foreground") or {}).get("cwd") or info.get("cwd")
-    if actual != cwd or cwd == str(Path.home().resolve()):
-        return None
-    lines = [line.strip() for line in text.splitlines() if line.strip()]
-    paths = [line for line in lines if line.startswith(("/", "~/"))]
-    if ("Do you trust the contents of this project?" not in lines or ("Accessing workspace:", cwd) not in zip(lines, lines[1:])
-            or paths != [cwd]):
-        return None
-    if "> Yes, I trust this folder" in lines and "No, exit" in lines:
-        return "trust", ["enter"]
-    return None
 
 
 class StartupBlocked(RuntimeError):
@@ -1556,21 +853,11 @@ def list_engines(root: str, cwd: str = "") -> list[dict]:
     for key, entry in settings.engines.items():
         spec = settings.spec(key, cwd, listing=True)
         command = redacted(spec.base)
-        review = {}
-        if key in AUTO_FLAGS:
-            error = auto_error(spec, cwd or root)
-            review = {"auto_flags": [] if error else AUTO_FLAGS[key], "auto_error": error}
-        if key in ACCOUNT_ENV:
-            # Settings also previews a draft lead change before it is saved.
-            command_account, _ = lead_account(key, "", spec.base, root)
-            if command_account:
-                review["command_account"] = command_account
         rows.append({"key": key, "name": entry.name, "installed": spec.installed,
                      "allowed": key in settings.allowed, "default": key == settings.default,
-                     "support": "full" if key in FULL_ENGINES else "basic", "command": command,
-                     "yolo_flags": YOLO_FLAGS.get(key, []), **review,
-                     "settings": {"model": spec.model, "effort": spec.effort, "mode": spec.mode,
-                                  "account": spec.account, "command": shlex.join(command)}})
+                     "support": "full", "command": command,
+                     "settings": {"model": spec.model, "effort": spec.effort,
+                                  "command": shlex.join(command)}})
     return rows
 
 
@@ -1688,50 +975,20 @@ INSTRUCTION_LIMIT = 12
 
 
 def context_engine(args, settings: DevSettings, entry: object) -> str:
-    active = entry.get("engine") if isinstance(entry, dict) and not entry.get("ended_at") else None
-    key = canon(args.engine or _text(active) or settings.lead_engine)
-    if not re.fullmatch(r"[a-zA-Z0-9._-]{1,64}", key):
+    key = canon(args.engine or settings.lead_engine)
+    if key != "pi-bolt":
         raise ValueError("Invalid lead engine")
     return key
 
 
-def context_account(settings: DevSettings, key: str) -> Path:
-    """Swap moves the previous lead's account to dev.agents."""
-    agents = settings.dev.get("agents")
-    saved = agents.get(key) if isinstance(agents, dict) else None
-    if settings.lead_engine == key:
-        base = base_command(key, settings.root, settings.cfg)
-        directory, _ = lead_account(key, _text(settings.lead.get("account")), base, settings.root)
-        return Path(directory) if directory else Path.home() / ("." + key)
-    if not isinstance(saved, dict) and settings.default == key:
-        saved = settings.dev
-    account = _text(saved.get("account")) if isinstance(saved, dict) else ""
-    account = account or os.environ.get(ACCOUNT_ENV[key], "")
-    if account and account != "default":
-        path = Path(account).expanduser()
-        if path.is_absolute() and path.is_dir():
-            return path
-    return Path.home() / ("." + key)
-
-
-def instruction_paths(root: Path, settings: DevSettings, engine: str, claude: Path) -> tuple[list[Path], bool]:
+def instruction_paths(root: Path, settings: DevSettings) -> tuple[list[Path], bool]:
     if "shared_instructions" in settings.cfg:
         paths = settings.cfg["shared_instructions"]
         if not isinstance(paths, list) or not all(_text(p) for p in paths[:INSTRUCTION_LIMIT]):
             raise ValueError("shared_instructions must be a list of file paths")
         return [root / Path(p).expanduser() for p in paths[:INSTRUCTION_LIMIT]], len(paths) > INSTRUCTION_LIMIT
-    paths = []
-    if engine != "claude":
-        paths.append(claude / "CLAUDE.md")
-    if engine != "codex":
-        paths.append(context_account(settings, "codex") / "AGENTS.md")
-    if engine != "agy":
-        gemini = Path.home() / ".gemini"
-        paths.extend(d / name for d in (gemini, gemini / "config") for name in ("AGENTS.md", "GEMINI.md"))
-    if engine != "claude":
-        paths.append(root / "CLAUDE.md")
-    if engine not in ("codex", "agy"):
-        paths.append(root / "AGENTS.md")
+    agent = Path(os.environ.get("PI_CODING_AGENT_DIR") or (Path.home() / ".pi" / "agent")).expanduser()
+    paths = [agent / "AGENTS.md", root / "AGENTS.md", root / "CLAUDE.md"]
     return paths, False
 
 
@@ -1762,25 +1019,174 @@ def context_file(path: Path, directory: int | None = None) -> dict | None:
     return part
 
 
+def _fnv1a_8(text: str) -> str:
+    h = 0x811C9DC5
+    for b in text.encode("utf-8"):
+        h = ((h ^ b) * 0x01000193) & 0xFFFFFFFF
+    return f"{h:08x}"
+
+
+def _parse_sawtooth_frontmatter(path: Path) -> dict[str, str] | None:
+    """Parse scalar YAML frontmatter keys from a pi-sawtooth Markdown file (rejecting symlinks)."""
+    try:
+        if path.is_symlink() or not path.is_file():
+            return None
+        with path.open("rb") as fh:
+            head = fh.read(4096).decode("utf-8", errors="ignore")
+    except OSError:
+        return None
+    lines = head.splitlines()
+    if not lines or lines[0].strip() != "---":
+        return {}
+    meta: dict[str, str] = {}
+    for line in lines[1:]:
+        if line.strip() == "---":
+            break
+        key, sep, raw = line.partition(":")
+        if not sep:
+            continue
+        k = key.strip().lower()
+        v = raw.strip()
+        if len(v) >= 2 and v[0] == v[-1] and v[0] in ("'", '"'):
+            v = v[1:-1]
+        if k:
+            meta[k] = v
+    return meta
+
+
+def _resolve_sawtooth_slug_dir(root: Path, mem_root: Path) -> Path | None:
+    """Locate the pi-sawtooth project directory under mem_root by root-commit SHA8 or path FNV-1a."""
+    if not mem_root.is_dir() or mem_root.is_symlink():
+        return None
+    if (root / ".git").exists():
+        proc = subprocess.run(
+            ["git", "-C", root, "rev-list", "--max-parents=0", "HEAD"],
+            capture_output=True, text=True, check=False,
+        )
+        if proc.returncode == 0:
+            try:
+                dirs = sorted(d.name for d in mem_root.iterdir() if d.is_dir() and not d.is_symlink() and d.name != "_global")
+            except OSError:
+                dirs = []
+            for oid in proc.stdout.splitlines():
+                sha8 = oid.strip()[:8]
+                if len(sha8) == 8:
+                    match = next((d for d in dirs if d.endswith("-" + sha8)), None)
+                    if match:
+                        return mem_root / match
+    slug_base = re.sub(r"[^a-z0-9._-]+", "-", root.name.lower()).strip("-") or "workspace"
+    cand = mem_root / f"{slug_base}-{_fnv1a_8(str(root))}"
+    return cand if (cand.is_dir() and not cand.is_symlink()) else None
+
+
+def _active_durable_sawtooth_files(slug_dir: Path, limit: int | None = INSTRUCTION_LIMIT) -> list[Path]:
+    """Return newest non-session durable facts, collapsing superseded slot/title revisions."""
+    try:
+        candidates = sorted(
+            (f for f in slug_dir.iterdir() if f.suffix == ".md" and not f.is_symlink() and f.is_file()),
+            key=lambda p: p.name,
+            reverse=True,
+        )
+    except OSError:
+        return []
+    kept: list[Path] = []
+    seen_slots: set[str] = set()
+    for f in candidates:
+        fm = _parse_sawtooth_frontmatter(f)
+        if fm is None:
+            continue
+        mtype = fm.get("type", "").strip().lower()
+        if mtype == "session":
+            continue
+        scope = fm.get("scope", "").strip().lower()
+        slot = fm.get("slot", "").strip().lower()
+        title = re.sub(r"\s+", " ", fm.get("title", "").strip().lower())
+        slot_key = f"{mtype}|{scope}|slot:{slot}" if slot else (f"{mtype}|{scope}|title:{title}" if title else "")
+        if slot_key:
+            if slot_key in seen_slots:
+                continue
+            seen_slots.add(slot_key)
+        kept.append(f)
+        if limit is not None and len(kept) >= limit:
+            break
+    return kept
+
+
+def sawtooth_memory_paths(root: Path, agent: Path) -> list[Path]:
+    """Resolve team .pi/LEDGER.md plus active non-session pi-sawtooth project facts (up to 12 entries)."""
+    paths: list[Path] = [root / ".pi/LEDGER.md"]
+    if os.environ.get("PI_SAWTOOTH_MEMORY_DISABLE") == "1":
+        return paths
+    mem_env = os.environ.get("PI_SAWTOOTH_MEMORY_DIR", "").strip()
+    mem_home = Path(mem_env).expanduser() if mem_env else (agent / "memory")
+    slug_dir = _resolve_sawtooth_slug_dir(root, mem_home / "memories")
+    if slug_dir is not None:
+        paths.extend(_active_durable_sawtooth_files(slug_dir, limit=INSTRUCTION_LIMIT))
+    return paths
+
+
+def prepare_dev_sawtooth_env(cwd: Path | None = None) -> dict[str, str]:
+    """Isolate ephemeral Dev worktree session writes/bg-sync while seeding durable project facts."""
+    os.environ.setdefault("PI_SAWTOOTH_DISABLE_BG_SYNC", "1")
+    if os.environ.get("PI_SAWTOOTH_MEMORY_DISABLE") == "1" or os.environ.get("PI_SAWTOOTH_MEMORY_DIR", "").strip():
+        return dict(os.environ)
+    try:
+        work_cwd = (cwd or Path.cwd()).resolve()
+        root = Path(project_root(str(work_cwd)))
+        agent = Path(os.environ.get("PI_CODING_AGENT_DIR") or (Path.home() / ".pi" / "agent")).expanduser()
+        herdr_data = Path(os.environ.get("HERDR_APP_HOME", Path.home() / ".config" / "herdr-app")) / "data" / "director"
+        overlay = herdr_data / "dev-sawtooth" / f"{_fnv1a_8(str(root))}-{_fnv1a_8(str(work_cwd))}"
+        overlay_mem = overlay / "memory"
+        overlay_rec = overlay / "records"
+        dst_memories = overlay_mem / "memories"
+        dst_memories.mkdir(parents=True, exist_ok=True)
+        overlay_rec.mkdir(parents=True, exist_ok=True)
+
+        # Purge any prior files in the overlay memories tree before re-seeding fresh durable facts.
+        for sub in dst_memories.iterdir():
+            if sub.is_dir() and not sub.is_symlink():
+                for old_md in sub.glob("*.md"):
+                    old_md.unlink(missing_ok=True)
+
+        src_mem_root = agent / "memory" / "memories"
+        src_slug = _resolve_sawtooth_slug_dir(root, src_mem_root)
+        for src_dir in (src_slug, src_mem_root / "_global"):
+            if src_dir is None or not src_dir.is_dir() or src_dir.is_symlink():
+                continue
+            target_sub = dst_memories / src_dir.name
+            target_sub.mkdir(parents=True, exist_ok=True)
+            for fact in _active_durable_sawtooth_files(src_dir, limit=None):
+                dst_file = target_sub / fact.name
+                tmp_file = target_sub / f".{fact.name}.{os.getpid()}.tmp"
+                tmp_file.write_bytes(fact.read_bytes())
+                tmp_file.replace(dst_file)
+
+        os.environ["PI_SAWTOOTH_MEMORY_DIR"] = str(overlay_mem)
+        os.environ.setdefault("PI_SAWTOOTH_PROJECT_DIR", str(overlay_rec))
+    except OSError:
+        pass
+    return dict(os.environ)
+
+
 def lead_context(root: Path, settings: DevSettings, engine: str) -> dict:
     meta = ticket_api().Folder.metadata(root, create=False)
     try:
         state = context_file(root / ".director/lead-state.md", meta.fd) if meta else None
-        memory = context_file(root / ".director/memory.md", meta.fd) if meta else None
+        legacy_memory = context_file(root / ".director/memory.md", meta.fd) if meta else None
     finally:
         if meta:
             meta.close()
-    claude = context_account(settings, "claude")
-    encoded = re.sub(r"[^A-Za-z0-9]", "-", str(root))
-    indexes = [d / "projects" / encoded / "memory/MEMORY.md" for d in (claude, Path.home() / ".claude")]
-    paths, truncated = instruction_paths(root, settings, engine, claude)
+    agent = Path(os.environ.get("PI_CODING_AGENT_DIR") or (Path.home() / ".pi" / "agent")).expanduser()
+    indexes = sawtooth_memory_paths(root, agent)
+    paths, truncated = instruction_paths(root, settings)
 
     def existing(files):
         return [part for path in dict.fromkeys(files) if (part := context_file(path))]
 
-    return {"state": state, "memory": memory, "claude_memory": existing(indexes),
+    return {"state": state, "memory": legacy_memory, "pi_memory": existing(indexes),
             "instructions": existing(paths), "instructions_truncated": truncated,
-            "reminder": "Read .director/learned.md with director-ticket learned."}
+            "reminder": ("Use pi-sawtooth read_ref({id:\"ledger\"|\"handoff\"}) and compact_context({ledger:[...]}) "
+                         "for durable memory; read .director/learned.md with director-ticket learned.")}
 
 
 def print_context(data: dict) -> None:
@@ -1793,13 +1199,14 @@ def print_context(data: dict) -> None:
 
     print("## Handoff state")
     show(data["state"])
-    print("## Project memory")
-    show(data["memory"])
-    if data["claude_memory"]:
-        print("## Claude memory index")
-        for part in data["claude_memory"]:
+    if data["pi_memory"]:
+        print("## Pi-Sawtooth memory")
+        for part in data["pi_memory"]:
             show(part)
-    print("## Other engines' instructions")
+    if data["memory"]:
+        print("## Legacy .director/memory.md (read-only)")
+        show(data["memory"])
+    print("## Project instructions")
     for part in data["instructions"]:
         show(part)
     if data["instructions_truncated"]:
@@ -1830,25 +1237,12 @@ def ensure_private(root: Path, meta, name: str) -> None:
         raise ValueError(f"Refusing to write .director/{name}: ensure it is untracked and ignored by Git")
 
 
-def memory_update(old: str, action: str, value: str) -> str:
-    fact = value.strip()
-    if not fact or value.splitlines() != [value]:
-        raise ValueError("Expected one non-empty line per fact")
-    facts = dict.fromkeys(line.strip() for line in old.splitlines() if line.strip())
-    if action == "add":
-        facts[fact] = None
-    else:
-        facts.pop(fact, None)
-    return "".join(line + "\n" for line in facts)
-
-
 def edit_context(root: Path, args, entry: object) -> None:
     api = ticket_api()
-    handoff = args.cmd == "state"
-    name = "lead-state.md" if handoff else "memory.md"
-    show = args.show if handoff else args.action == "show"
+    name = "lead-state.md"
+    show = args.show
     snapshot = None
-    if handoff and not show:
+    if not show:
         # Read the supplied file before taking the shared ticket lock.
         engine = context_engine(args, DevSettings(str(root)), entry)
         body = context_bytes(Path(args.file))
@@ -1863,7 +1257,7 @@ def edit_context(root: Path, args, entry: object) -> None:
         if show:
             print(old, end="")
             return
-        text = snapshot if snapshot is not None else memory_update(old, args.action, args.fact)
+        text = snapshot
         if len(text.encode("utf-8")) > CONTEXT_BYTES:
             raise ValueError(f"{name} exceeds {CONTEXT_BYTES} bytes")
         if text != old:
@@ -2018,8 +1412,6 @@ def mod_lead(action: str, data: str, project: str, engine: str, terminal: str = 
         raise ValueError("invalid lead registration")
     if action in ("start", "resume"):
         ticket_api().gate_project(Path(project), Path(data))
-    if engine == "claude" and action in ("start", "resume"):
-        ensure_claude_skill(Path(data), os.environ.get("CLAUDE_CONFIG_DIR", ""))
     result = sync_lead(Path(data), terminal or os.environ["HC_TERMINAL_ID"], action, project, engine,
                        int(created), notified, int(started), wrapper)
     if terminal:
@@ -2089,97 +1481,6 @@ def choose_number(dev: DevTerminal, peers: list[dict], items: list[dict]) -> int
     return number
 
 
-def plan_used(spec: DevSpec) -> float | None:
-    """The highest percent among the current usage windows of the account the dev would run on, None if unknown."""
-    cli = Path(__file__).resolve().with_name("director-status")
-    try:
-        out = subprocess.run(["python3", str(cli), "--profile", spec.engine, "--account", spec.account or "default"],
-                             capture_output=True, text=True, check=True, timeout=USAGE_TIMEOUT_S).stdout
-        limits = json.loads(out)["limits"]
-        return max((w["percent"] for w in limits if type(w.get("percent")) in (int, float)), default=None)
-    except (OSError, ValueError, LookupError, TypeError, AttributeError, RecursionError, subprocess.SubprocessError):
-        return None
-
-
-@dataclass
-class SpreadOption:
-    """An engine a new dev can spread to, resolved and measured before number_lock."""
-    spec: DevSpec
-    used: float | None
-    warnings: list[logging.LogRecord]  # shown only if this engine is picked
-
-
-def spread_options(root: str, cwd: str, mode: str) -> dict[str, SpreadOption]:
-    """With Spread load on, the engines a new dev can run on; {} when off.
-
-    Looked up before number_lock: auto mode checks and usage lookups can take seconds."""
-    settings = DevSettings(root)
-    if settings.dev.get("spread_load") is not True:
-        return {}
-    # A stable order breaks the last tie: the default first, then the full engines.
-    keys = [settings.default, *(k for k in FULL_ENGINES if k in settings.allowed and k != settings.default)]
-    options = {}
-    for key in keys:
-        held: list[logging.LogRecord] = []
-
-        def hold(record, records=held):
-            records.append(record)
-            return False
-
-        log.addFilter(hold)
-        try:
-            # The default is resolved as without --engine, keeping the checks of that path.
-            spec = resolve_spec(root, "" if key == settings.default else key, mode=mode, cwd=cwd)
-        except (ValueError, OSError):
-            continue
-        finally:
-            log.removeFilter(hold)
-        if key == settings.default or spec.installed:
-            options[key] = SpreadOption(spec, plan_used(spec), held)
-    return options
-
-
-def spread_pick(options: dict[str, SpreadOption], devs: list[dict]) -> tuple[str, str]:
-    """The engine with the most room, and the line that says why. Ties keep the order of options."""
-    running = dict.fromkeys(options, 0)
-    for info in devs:
-        key = canon(info["labels"].get("director.engine"))
-        if key in running:
-            running[key] += 1
-
-    def score(key):
-        used = options[key].used
-        return (SPREAD_UNKNOWN if used is None else used) + SPREAD_PER_DEV * running[key]
-
-    def usage(key):
-        return "usage unknown" if options[key].used is None else f"{options[key].used:g}% used"
-
-    def count(key):
-        return f"{running[key]} dev{'' if running[key] == 1 else 's'} running"
-
-    room = [k for k, o in options.items() if o.used is None or o.used < SPREAD_FULL]
-    picked = min(room or options, key=score)
-    others = "".join(f"; {k} {usage(k)}" + (f", {count(k)}" if running[k] else "") for k in options if k != picked)
-    return picked, f"Spread load: {picked} ({usage(picked)}, {count(picked)}){others}"
-
-
-def spread_spec(name: str, cwd: str, root: str, mode: str, options: dict[str, SpreadOption],
-                devs: list[dict]) -> DevSpec:
-    """Choose with the live devs at hand. A live dev of this name keeps its engine: it is reused, not spread."""
-    term = term_name(name)
-    live = next((d for d in devs if d.get("name") == term and d["labels"].get("director.project") == root), None)
-    if live:
-        picked = canon(live["labels"].get("director.engine"))
-        if picked not in options:
-            return resolve_spec(root, picked if picked in DevSettings(root).allowed else "", mode=mode, cwd=cwd)
-    else:
-        picked, why = spread_pick(options, devs)
-        log.info("%s", why)
-    for record in options[picked].warnings:
-        log.handle(record)
-    return options[picked].spec
-
-
 def launch_dev(name: str, cwd: str, task: str, root: str, spec: DevSpec, mandate: str = "",
                devs: list[dict] | None = None) -> tuple[DevTerminal, dict]:
     """Called under number_lock. Verify the launch before publishing its number on tickets.
@@ -2207,15 +1508,13 @@ def launch_dev(name: str, cwd: str, task: str, root: str, spec: DevSpec, mandate
             dev.number = number
         info = old
     else:
-        if spec.engine not in FULL_ENGINES and not spec.installed:
-            raise EngineMismatch(f"director-dev: engine {spec.engine} is not installed. Check director-dev engines.")
+        if not spec.installed:
+            raise EngineMismatch("director-dev: engine pi-bolt is not installed (pi-bolt not found on PATH).")
         if old:
             hc("rm", dev.address)
             items = check_dispatch(dev, mandate, len(peers))  # removal can outlast the remaining mandate
         # A concurrent creator could acquire the name between lookup and run.
         dev = DevTerminal(name, root, launch=launch, instance=instance, fresh=True)
-        if spec.engine == "claude":
-            ensure_claude_skill(SETTINGS_DIR, spec.account)
         hc(*args)
         info = dev.lookup()
         if info is None:
@@ -2227,36 +1526,21 @@ def launch_dev(name: str, cwd: str, task: str, root: str, spec: DevSpec, mandate
 
 
 def start(name: str, cwd: str, task: str = "", effort: str | None = None, model: str | None = None,
-          engine: str = "", mode: str = "", dry_run: bool = False, account: str | None = None,
-          mandate: str = "") -> DevTerminal | str:
+          engine: str = "", dry_run: bool = False, mandate: str = "") -> DevTerminal | str:
     """Return a verified terminal, or a redacted command preview for --dry-run."""
     cwd = str(Path(cwd).resolve())
     root = project_root(cwd)
-    # A model, effort or account belongs to one engine: they keep the default.
-    options = spread_options(root, cwd, mode) if not engine and (model, effort, account) == (None, None, None) else {}
-    # With no usable option, resolving the default reports why.
-    spec = None if options else resolve_spec(root, engine, model, effort, mode, account, cwd=cwd)
+    spec = resolve_spec(root, engine, model, effort, cwd=cwd)
     if dry_run:
         assigned_tickets(DevTerminal(name, root))
-        if options:
-            try:
-                devs = list_devs()
-            except (RuntimeError, OSError, subprocess.SubprocessError):
-                devs = []  # a preview outside Herdr still works
-            spec = spread_spec(name, cwd, root, mode, options, devs)
         return preview(run_args(name, cwd, spec, task, root))
     with number_lock(root):
-        # Picked under the slot lock, so the next start counts this dev. All projects share a plan.
-        devs = list_devs() if options else None
-        if options:
-            spec = spread_spec(name, cwd, root, mode, options, devs)
-        dev, info = launch_dev(name, cwd, task, root, spec, mandate, devs)
+        dev, info = launch_dev(name, cwd, task, root, spec, mandate)
     label_project(root)
     term = dev.display()
     if not dev.fresh:
         log.info("%s already live: reused", term)
         return dev
-    answered: set[str] = set()
     deadline = time.monotonic() + READY_S
     while time.monotonic() < deadline:
         st = state(info)
@@ -2265,19 +1549,6 @@ def start(name: str, cwd: str, task: str = "", effort: str | None = None, model:
             return dev
         if info is None:
             raise StartupGone(f"{term} exited at startup")
-        if spec.engine in ("claude", "agy") and st in {"starting", "blocked"}:
-            text = screen(dev.address, 40)
-            dialog = claude_dialog(text, cwd, root, info) if spec.engine == "claude" else agy_dialog(text, cwd, info)
-            if dialog:
-                if dialog[0] == "bypass" and spec.mode != "yolo":
-                    raise StartupBlocked(f"{term} shows Claude Code's {dialog[0]} dialog (mode {spec.mode}: answer it with "
-                                       f"`director-dev reply {name} --keys ...`):\n{text}")
-                if dialog[0] not in answered:
-                    hc("keys", dev.address, *dialog[1])
-                    answered.add(dialog[0])
-                    log.info("%s: answered %s's %s dialog (%s)", term, FULL_ENGINES[spec.engine], dialog[0],
-                             " ".join(dialog[1]))
-                st = "starting"
         if st in STUCK:
             raise StartupBlocked(f"{term} is {st} at startup:\n{screen(dev.address)}")
         time.sleep(1)
@@ -2807,11 +2078,8 @@ def parser() -> argparse.ArgumentParser:
             p.add_argument("--cwd", required=cmd == "run")
             p.add_argument("--task", default="")
             p.add_argument("--engine", metavar="KEY", default="", help="see director-dev engines")
-            p.add_argument("--model", help="full engines only")
-            p.add_argument("--effort", help="full engines only")
-            p.add_argument("--mode", choices=MODES, default="")
-            p.add_argument("--account",
-                           help="a config folder for CLAUDE_CONFIG_DIR / CODEX_HOME, or 'default'")
+            p.add_argument("--model", help="model id (see director-status models)")
+            p.add_argument("--effort", help="off, minimal, low, medium, high, xhigh or max")
             p.add_argument("--dry-run", action="store_true", help="preview hc run with redacted environment values, start nothing")
         if cmd in {"ask", "run"}:
             p.add_argument("--file", required=True)
@@ -2851,19 +2119,14 @@ def parser() -> argparse.ArgumentParser:
     sync = sub.add_parser("lead-sync", description="Check this lead's installed playbook.")
     sync.add_argument("--ack", action="store_true", help="acknowledge it after reading in full")
     sync.add_argument("--json", action="store_true")
-    context = sub.add_parser("context", description="Read the handoff, project memory and other engines' instructions.")
+    context = sub.add_parser("context", description="Read the handoff, project memory and project instructions.")
     context.add_argument("--json", action="store_true")
     handoff = sub.add_parser("state", description="Read or replace the shared lead handoff.")
     action = handoff.add_mutually_exclusive_group(required=True)
     action.add_argument("--show", action="store_true")
     action.add_argument("--file", help="UTF-8 handoff file, 8192 bytes maximum including the generated header")
     for p in (context, handoff):
-        p.add_argument("--engine", metavar="KEY", help="override the detected lead engine")
-    memory = sub.add_parser("memory", description="Manage shared project facts and preferences.")
-    actions = memory.add_subparsers(dest="action", required=True)
-    actions.add_parser("show")
-    for action in ("add", "rm"):
-        actions.add_parser(action).add_argument("fact", help="one line, matched exactly after trimming")
+        p.add_argument("--engine", metavar="KEY", help=argparse.SUPPRESS)
     sub.add_parser("integration", description="Print the lead's integration level (ask, merge or push).").add_argument(
         "--json", action="store_true", help="include the source (project or default) as JSON")
     sub.add_parser("decisions", description="Print what the lead decides alone in this project.").add_argument(
@@ -2905,7 +2168,7 @@ def main(argv: list[str] | None = None) -> int:  # pylint: disable=too-many-retu
                         if heading:
                             a.task = re.sub(r"\s+#+$", "", heading[1]).strip()
                             break
-            dev = start(a.name, a.cwd, a.task, a.effort, a.model, a.engine, a.mode, a.dry_run, a.account, a.mandate)
+            dev = start(a.name, a.cwd, a.task, a.effort, a.model, a.engine, a.dry_run, a.mandate)
             if isinstance(dev, str) or a.cmd == "start":
                 print(dev if isinstance(dev, str) else term_name(a.name))
                 return 0
@@ -2933,7 +2196,7 @@ def main(argv: list[str] | None = None) -> int:  # pylint: disable=too-many-retu
             return 0
         if a.cmd == "lead-sync":
             return lead_sync(a.ack, a.json)
-        if a.cmd in ("context", "state", "memory"):
+        if a.cmd in ("context", "state"):
             root = ticket_api().project_root(Path.cwd())
             if a.cmd == "context":
                 settings = DevSettings(str(root))
@@ -2965,11 +2228,10 @@ def main(argv: list[str] | None = None) -> int:  # pylint: disable=too-many-retu
             if a.json:
                 print(json.dumps(rows))
             else:
-                print("key\tname\tinstalled\tallowed\tdefault\tsupport\tcommand\taccount")
+                print("key\tname\tinstalled\tallowed\tdefault\tsupport\tcommand")
                 for row in rows:
                     flags = ["yes" if row[k] else "no" for k in ("installed", "allowed", "default")]
-                    print(row["key"], row["name"], *flags, row["support"], shlex.join(row["command"]),
-                          row["settings"]["account"] or ("default" if row["key"] in ACCOUNT_ENV else "-"), sep="\t")
+                    print(row["key"], row["name"], *flags, row["support"], shlex.join(row["command"]), sep="\t")
             return 0
         if a.cmd == "ls":
             here = project_root(os.getcwd())
@@ -2980,7 +2242,7 @@ def main(argv: list[str] | None = None) -> int:  # pylint: disable=too-many-retu
     except DevSlotsFull as exc:
         log.error("%s", exc)
         return 75
-    except (AccountMismatch, EngineMismatch, AssignmentMismatch) as exc:
+    except (EngineMismatch, AssignmentMismatch) as exc:
         log.error("%s", exc)
         return 2
     except (StartupBlocked, StartupGone, TimeoutError) as exc:
@@ -3010,6 +2272,7 @@ def cli():
     if len(sys.argv) > 3 and sys.argv[1] == "_feed":
         # hc run starts with the core's PATH. Make milestone commands available even with --no-bin.
         os.environ["PATH"] = str(Path(__file__).resolve().parent) + os.pathsep + os.environ.get("PATH", os.defpath)
+        prepare_dev_sawtooth_env()
         feed_exec(sys.argv[2], sys.argv[3:])
     sys.exit(main())
 

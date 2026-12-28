@@ -9,15 +9,14 @@ Make the call yourself or delegate it to the lead.
 
 [Quick start](#quick-start) · [See how decisions work](#to-decide) · [Update](#update) · [Watch the video](https://youtu.be/hQsPNk3Fm7k) · [MIT license](LICENSE)
 
-![Director Overview in the acme-shop demo with a Claude Code lead, four devs and the Inspector showing changed files and plan usage](docs/screenshots/overview.png)
+![Director Overview in the acme-shop demo with a Pi-Bolt lead, four devs and the Inspector showing changed files](docs/screenshots/overview.png)
 
 *In this demo, one request sends three devs to work on sign-in, search and documentation.
 The invoice export is ready for review.*
 
 ## What you get
 
-- **One conversation, parallel work.** Claude Code or Codex acts as tech lead. Mix Claude Code,
-  Codex, Antigravity and other Herdr agents as devs, each in its own Git worktree.
+- **One conversation, parallel work.** Pi-Bolt acts as tech lead and runs every dev, each in its own Git worktree.
 - **A [Board](#tickets-and-the-board) you can steer.** Set priorities and dependencies, pause a ticket
   or send a [note](#leave-a-note-for-a-busy-dev) to a running dev. Ask for an [investigation](#investigations)
   when you want evidence before committing to a change.
@@ -28,38 +27,34 @@ The invoice export is ready for review.*
   Inspector, and open a file in the editor. The lead reviews diffs, reruns checks and can [follow GitHub CI](#follow-github-ci).
 - **Control over merges and pushes.** Choose **Ask** before each merge, **Local** for local merges or
   **Push** to also push reviewed work. With [I’m away](#im-away), choose the tickets, deadline and maximum number of devs.
-- **Continuity across engines.** Switch leads with a [shared handoff](#what-carries-over-when-you-switch-leads)
-  and project memory. Director checks that the lead has read the current playbook and shows
-  [plan usage](#usage-limits) per account.
+- **Continuity.** A [shared handoff](#what-carries-over-when-you-switch-leads) and project memory carry
+  context across lead restarts. Director checks that the lead has read the current playbook.
 
-Director is free and [open source](LICENSE). Agents use your existing plans.
-
+Director is free and [open source](LICENSE). Agents use your Pi-Bolt account and plan.
 
 ## Who it's for
 
 You can start with a customer problem, a feature request or a bug. By default, you make the product
-decisions and the lead answers the devs’ technical questions. If you already use Claude Code or Codex,
-either can fill both roles.
+decisions and the lead answers the devs’ technical questions. Pi-Bolt fills both roles.
 
 ### What you need
 
 - [Herdr](https://herdr.dev), with its `herdr-app` and `hc` commands, and a **local** Herdr space. Remote spaces are not supported.
 - macOS or Linux. Windows only through WSL, untested.
 - Git 2.31 or later, Bash and Python 3.9 or later (`python3`).
-- [Claude Code](https://claude.com/claude-code) (`claude`) or the [Codex CLI](https://github.com/openai/codex)
-  (`codex`), installed and signed in.
-- Optional: Antigravity CLI (`agy`), signed in, to run devs on it (it cannot lead).
+- [Pi-Bolt](https://github.com/opensec-git/Pi-Bolt) (`pi-bolt`), installed and signed in.
 - A Git project to work on. Director can run outside Git, but only after you confirm it.
 
 ### What it costs
 
-The lead and each dev run separate sessions. Running more sessions in parallel can use up your plan limits
-faster. Hover over an agent badge in the Dev team header to check [usage](#usage-limits).
+The lead and each dev run separate Pi-Bolt sessions. Running more sessions in parallel can use your plan
+limits faster.
 
 > [!IMPORTANT]
-> **By default, agents run commands without approval prompts or a sandbox.** Use Director on projects you trust.
-> Agents can edit files and access the network. Director reads local account and session files to show usage.
-> You can switch each role to **Ask first** in [Settings](#settings) before your first request.
+> **Agents run with your Pi-Bolt setup and without a sandbox.** Director starts Pi-Bolt with `--herdr-pi`
+> and inherits your `~/.pi/agent/settings.json` (TUI mode, extensions, packages, skills, and `trust.json`).
+> Use Director on projects you trust. Agents can edit files and access the network.
+> Director reads local Pi-Bolt session files to show status, tokens and cost.
 
 ## Quick start
 
@@ -74,25 +69,22 @@ cd herdr-director
 ```
 
 Before making any changes, the installer checks for Herdr and `hc` and verifies the Git and Python versions.
-It adds the Director tab to Herdr's **New tab** menu, installs the `director` and `director-issues` skills
-for Claude Code and copies the command-line tools to `~/.local/bin`.
-Run `./install.sh --help` for the options.
+It adds the Director tab to Herdr's **New tab** menu and copies the command-line tools to `~/.local/bin`.
+Pass `./install.sh --with-sawtooth` on a new machine to configure `pi-sawtooth` compaction and memory in Pi-Bolt.
+Run `./install.sh --help` for all options.
 
 ### 2. Open the tab
 
 In your project's Herdr space, choose **New tab → Director**. Keep the tab on screen while it sets up.
 
-- Claude Code leads and Codex runs the devs by default. **Only have one?** Open **Settings**, choose it for
-  both roles and click **Save**.
-- On first launch, Claude Code may ask whether you trust the folder. Choose **Yes, I trust this folder** only
-  if you trust the project. If the lead exits or you see a shell prompt on the left, click **Start lead** in the bar.
+- Pi-Bolt leads and runs every dev.
+- If the lead exits or you see a shell prompt on the left, click **Start lead** in the bar.
 - If the space is not a Git project, the bar says so. Open a space in your project folder, or click
   **Start anyway** to run the lead in the folder shown.
 
-Claude Code receives its role and the full lead playbook in its system prompt, even if the
-`director` skill is unavailable. Codex receives the same role and a path to the playbook in
-its first message. Both leads must read it in full, run `director-dev lead-sync --ack`, then run
-`director-dev context` and read the [handoff](#what-carries-over-when-you-switch-leads) before work.
+The lead receives a short role prompt through `--append-system-prompt`. It must read `LEAD.md` in full,
+run `director-dev lead-sync --ack`, then run `director-dev context` and read the
+[handoff](#what-carries-over-when-you-switch-leads) before work.
 
 ### 3. Ask for something
 
@@ -123,30 +115,26 @@ magnifying glass for **Inspector**.
   **Board** counts open tickets. **Decisions** opens questions and unreviewed lead choices.
   Click **Check for updates** (↻ in narrow windows) to check now. It becomes **Update to v…** when a release is available.
   Use **Side panel** to toggle the Inspector or **Settings** to configure the project.
-  Open **⋯** for **Settings**, **⇄ Swap** (click twice within four seconds to exchange roles and restart the lead),
-  **Layout** (rebuild the panes) and **Exit**.
+  Open **⋯** for **Settings**, **Layout** (rebuild the panes) and **Exit**.
 - **Second row** shows the branch, notices, dev count and **Start lead** when needed. Hover over an
   **Integration** level for details and click to apply it immediately.
   The **Decisions** menu beside it sets what the lead may decide. Use **I'm away** to plan a work session
   or **New ticket** to open the Board’s ticket form.
 - **Tech lead** keeps the lead’s terminal ready for your first goal. Its header shows the engine, state,
-  account, model, effort, permissions, context and usage. **Terminal** opens by default.
+  model, effort, context and cost. **Terminal** opens by default.
   Select **Brief** for recent messages, dev activity, checks, decisions and the handoff, each with its
   source. Director remembers the view per project and keeps the terminal running.
   In **Message your lead…**, press Enter or click **↑**. **Queued** waits for an idle lead.
   Keep the tab open until you see **Sent**. Switch back to **Terminal** for prompts and shortcuts.
-- **Dev team** lists the allowed engines, with the default outlined and missing ones dimmed. Click an
-  engine to filter live devs, then click it again to clear the filter. Hover over a badge to see the devs running
-  on that agent, its account, model and effort, plan usage per window (5h, day, week) with reset times, and a
-  plain verdict judged by your pace in the window (**Plenty left**, **On track**, **Getting high**,
-  **Burning fast**, **Nearly out**). Each live card shows the dev’s symbol, engine, state, task and usage.
+- **Dev team** shows the live Pi-Bolt devs. Hover over a badge to see the devs running on it,
+  model and effort. Each live card shows the dev’s symbol, engine, state, task and context.
   Ticket IDs and progress appear when available. Click a live card to show its terminal and **← Devs**
   to return. **Needs lead** means the dev is waiting for an answer. **Waiting external** marks a dependency.
   Click a finished dev’s **In review** card to inspect its branch in Files.
+
 - **Inspector** on the right has **Files** and **Tickets** tabs. Pick a worktree to see the files
   it changed with `+`/`−` counts. Compare the whole branch or just **Uncommitted** changes. Click a file to open it in
-  the built-in editor (**Ctrl+S** saves, **Ctrl+F** finds, **Ctrl+G** goes to a line). A small **Plan usage**
-  card at the bottom shows each account's 5h, day and weekly usage (click **Plan usage** to hide or show it).
+  the built-in editor (**Ctrl+S** saves, **Ctrl+F** finds, **Ctrl+G** goes to a line).
   In **Files**, click **+** and enter a path to create and open a file in the selected worktree.
   **Files → All** dims files and folders that Git ignores in the selected worktree.
 
@@ -388,7 +376,7 @@ Worktrees, branches, tickets, decisions, runs, `learned.md` and settings stay in
 Active dev tickets normally move to **review** with a **Dev stopped** comment.
 Pending notifications wait for the next lead so requests are not lost.
 Reopen Director in the same space and folder. When a session was saved, click **Start lead**
-to resume it with the same engine and account. A failed resume starts a new conversation.
+to resume it in the same folder. A failed resume starts a new conversation.
 
 ### Settings
 
@@ -397,7 +385,7 @@ Open **Settings** directly in the bar, from **⋯** or the ⚙ in the lead heade
 
 **Project tag** adds a **Work** or **Personal** label to the project bar. Choose **None** (the default)
 to hide it. Save stores the label locally for this project and its Git worktrees. It has no effect on
-accounts or Auto issue.
+model, effort or Auto issue.
 
 **Accent color** applies to all projects, even if you cancel other edits. Open **Pick color** and
 click or drag along the rainbow to choose a hue. In the box, move right for more saturation or up
@@ -425,21 +413,19 @@ confirm to pick up changes to the original or enable accent colors on an older c
 builders may keep the orange mark. Turning off or uninstalling Director removes only unchanged
 copies. If you edited the copy, Director keeps it. Switch back in Herdr’s layout picker and review your edits.
 
-![Director Settings in light mode with lead and dev engines, permissions and integration controls](docs/screenshots/settings.png)
+![Director Settings in light mode with lead and dev models and integration controls](docs/screenshots/settings.png)
 
-- Under **Tech lead**, choose Claude Code or Codex and set the account, model, effort and permissions.
-- For the lead and fully supported devs, **Model** opens a list for the selected account.
-  Director refreshes it in the background when Settings opens and when you switch engines or accounts.
-  **Default** shows the engine’s choice when known. Click or drag the **Effort** slider (**Reasoning** in
-  Codex), or focus it and use the arrow keys. Home selects **Default** and End selects the highest level.
-  Switching models keeps a supported level and resets an incompatible one. A saved model stays selected
-  if it disappears. Hover over the **Model · effort** tag in a lead or dev header to see each value’s source.
-- Claude Code and Codex use their local catalogs. Antigravity runs `agy models` again, which contacts Google.
-  Antigravity lists each model once. Choosing a level selects its matching variant. When the CLI offers
-  only variants, **Default** on the slider restores both the engine’s model and its effort.
+- Under **Tech lead**, set the model and effort. **Model** opens Pi-Bolt's catalog.
+  **Default** shows Pi-Bolt's choice when known. Click or drag the **Effort** slider, or focus it and use the
+  arrow keys. Home selects **Default** and End selects the highest level (`off`, `minimal`, `low`, `medium`,
+  `high`, `xhigh`, `max`). Switching models keeps a supported level and resets an incompatible one.
+  A saved model stays selected if it disappears. Hover over the **Model · effort** tag in a lead or dev header
+  to see each value’s source.
+- Pi-Bolt's catalog comes from `pi-bolt --list-models` and its local settings, cached in the background.
   The note below **Model** tells you when Director is using fallback choices. To pin IDs after **Default**,
-  add them to `models` in `config.json`. Director keeps the rest of the catalog visible.
-- **Tech lead → Wake on events** is on by default for each project. Each wake can use your agent plan.
+  add them to `models` in `config.json` or use `enabledModels` in Pi-Bolt's settings. Director keeps the rest
+  of the catalog visible.
+- **Tech lead → Wake on events** is on by default for each project. Each wake can use your Pi-Bolt plan.
   Untick it and click **Save** to suspend automatic reminders without restarting the lead.
 - **Tech lead → Integration** controls what happens after review. **Ask** (default) waits for your approval before
   each merge. **Local** merges reviewed work when checks pass and reports what remains unpushed.
@@ -447,39 +433,28 @@ copies. If you edited the copy, Director keeps it. Switch back in Herdr’s layo
   pushes the branch. Any level works with any [Decisions](#decisions) preset.
   Click **Save** to apply the choice. The **Integration** menu in the bar changes the same setting immediately.
   The lead reads it before each integration without restarting.
-- Under **Dev team**, tick the agents the lead may start for this project and pick a default. Claude Code, Codex and
-  Antigravity (`agy`) have **full support** (model, effort, permissions, account; Antigravity has one signed-in
-  account and shows its weekly limit). Other agents Herdr knows have **basic support** (mode and an optional
-  command). Gemini CLI is hidden: Antigravity replaces it (add `"engines": {"gemini": {}}` to `config.json` to keep it).
-- **Dev team → Spread load across providers** (off by default) starts each new dev on the allowed agent with the
-  most plan left, unless the lead names an engine. It switches providers, never accounts.
-- **Dev team → Max concurrent devs** sets one limit across all agents and worktrees of this project.
-  Enter a positive whole number or leave it empty for no limit (default). Each live dev holds a slot
-  until it exits, even while idle or paused. Lowering the limit keeps current devs running.
-- **Auto-approve** lets an agent act without asking. **Ask first** keeps the tool's own approval prompts.
-  The lead answers the devs' prompts within the scope of their task.
-- **Engine review** is a third choice under **Dev team**. Select Claude Code or Codex, choose **Engine review**
-  and click **Save**. Claude Code reviews tool requests in auto mode. Codex reviews approval requests
-  for the initial conversation in its workspace-write sandbox. Paths outside the project, including
-  a report in another folder, may still need approval. The lead handles remaining prompts.
-  Integration stays separate. Swap is disabled while the default dev uses Engine review.
+- Under **Dev team**, set the default model and effort for devs (the tech lead can also override `--model`
+  and `--effort` per task from Pi-Bolt's `enabledModels`, weighing each model's cost and capabilities),
+  and **Max concurrent devs**: one limit across all
+  worktrees of this project. Enter a positive whole number or leave it empty for no limit (default). Each live
+  dev holds a slot until it exits, even while idle or paused. Lowering the limit keeps current devs running.
 - **Save** keeps the lead running. **Save and restart lead** restarts it once it is idle and resumes the conversation
-  when the engine and account are unchanged. Devs pick up new settings at their next start.
+  when the working folder is unchanged. Devs pick up new settings at their next start.
 - **Changelog** lists the releases and has the same **Update** button as the bar.
 
 If a launcher drops Director's arguments, look for a warning in the **Tech lead** header or on the
 dev card, and in **Settings** beside **Save and restart lead**. A shell script or mise file task
-must forward the arguments to the engine, for example `exec codex "$@"` or `exec claude "$@"`.
-Otherwise the engine can miss the selected model, effort, settings, resume request or lead prompt.
+must forward the arguments to the engine, for example `exec pi-bolt "$@"`.
+Otherwise Pi-Bolt can miss the selected model, effort, resume request or lead prompt.
 After fixing the launcher, restart the lead or start a new dev. Changing the model or effort inside
 a session does not trigger this warning.
 
 After a reboot or a Herdr core restart, reopen the Director tab. Director reuses the lead and feed panes and
-tries to resume the lead's last conversation with the same engine and account. If the engine or account changed,
-the session ID is unavailable, or the resume command fails, the lead starts a new conversation in the same pane.
+tries to resume the lead's last conversation in the same folder. If the session ID is unavailable or the resume
+command fails, the lead starts a new conversation in the same pane.
 Outside Git, click **Start anyway** to allow recovery.
 
-[CONTRACT.md](CONTRACT.md) covers account discovery, custom commands, model lists and `config.json` defaults.
+[CONTRACT.md](CONTRACT.md) covers custom commands, model lists and `config.json` defaults.
 
 ### Auto issue
 
@@ -496,7 +471,7 @@ delivery for projects you haven't enabled or that it can't identify.
 - Unexpected command failures can include the Director, OS and Herdr versions, engine kind,
   command and subcommand, exception type and up to ten Director frames (relative file, function,
   line). Mod failures identify the affected feature and error type. No exception messages,
-  arguments, environment, terminal output, local paths, account labels or project content are copied.
+  arguments, environment, terminal output, local paths, user labels or project content are copied.
 - The lead can also describe a Director malfunction in three public lines of up to 240 characters
   each (summary, expected and actual behavior). Director refuses paths, mentions, email addresses,
   external links, likely secrets and recognized project names, branches, ticket titles and dev names.
@@ -516,32 +491,23 @@ reports. Published issues remain public.
 
 ### What carries over when you switch leads
 
-At startup and after **⇄ Swap**, the lead runs `director-dev context`. It reads the same local files
+At startup and after a lead restart, the lead runs `director-dev context`. It reads the same local files
 from the main checkout across all worktrees. Keep `.director/` out of Git and keep secrets out of these files.
 
 | File in `.director/` | What it holds |
 |---|---|
-| `lead-state.md` | Active tickets and devs, waits, recent requests and next steps, with a timestamp and the engine name |
-| `memory.md` | Project facts and preferences shared across engines, one per line |
-| `learned.md` | Lessons from reassignments, read separately with `director-ticket learned` |
+| `lead-state.md` | Active tickets and devs, waits, recent requests and next steps, with a timestamp and engine name |
+| `learned.md` | Lessons from Board reassignments, read separately with `director-ticket learned` |
 | `tickets.json` | Tickets and decisions on the Board |
 
-Use `director-dev state --show` to check the handoff or `director-dev state --file F` to replace it.
-Run `director-dev memory add "Reply in French"`, `director-dev memory show` or
-`director-dev memory rm "Reply in French"` to manage shared preferences.
+Use `director-dev state --show` to check the orchestration handoff or `director-dev state --file F` to replace it.
+Durable project facts, user preferences, architectural decisions and dead ends live in `pi-sawtooth`
+(`~/.pi/agent/memory`, shared across the main checkout and all dev worktrees, plus optional team `.pi/LEDGER.md`).
 
-The read-only context also shows Claude's project memory index and the other engines' global and
-repository instructions, with paths. To choose the instruction files yourself, set
+The read-only context also shows `pi-sawtooth` project memory entries (plus any legacy `.director/memory.md`) and global and repository instructions,
+with paths. To choose the instruction files yourself, set
 `"shared_instructions": ["~/rules.md", "docs/preferences.md"]` in Herdr's `data/director/config.json`.
 This list replaces the defaults. Use `[]` to omit instructions. See the [limits and file selection](CONTRACT.md#shared-lead-context).
-
-### Usage limits
-
-The lead header and each dev card show how much of the reported plan limits is **used**.
-Up to two windows fit in a banner, with five-hour, daily and weekly windows shown first.
-In narrow panes they shrink to `5h 41%` and `wk 63%`. Hover for exact figures, reset times and a
-verdict on your pace. In the Dev team header, usage appears only when you hover over an agent badge.
-The **Plan usage** card at the bottom of the Inspector lists every account in use.
 
 ## Safety and control
 
@@ -555,22 +521,13 @@ The **Plan usage** card at the bottom of the Inspector lists every account in us
 - **Escalation.** The lead groups blocking questions on the Board. Production deployments require
   explicit approval or the **Public actions** permission within your request.
 - **Stopping work.** Pause, resume, force or close any ticket from the editor. Closing a ticket stops its dev.
-- **Permissions.** Agents start with auto-approval by default. Switch a role to **Ask first** in Settings to keep
-  the tool's own prompts. With **Ask first**, each prompt a dev raises goes to the lead, which answers it.
-  Codex's sandbox checks a symlink's real target and may ask again when a command retries outside the sandbox,
-  so a dev that works through symlinked shared folders can get more prompts than you expect.
-- **One account per engine.** Devs on the lead’s engine follow the lead’s account, including a folder set by
-  the launch command. **Settings → Devs** shows **Same as lead**. Changing the lead’s account applies to the
-  next dev launch. If the lead folder is missing, Director warns and uses the engine default for both roles.
-  **Multiple account devs** is off by default. If enabled, a saved or explicit dev account
-  takes precedence. An empty choice still follows the lead. Running devs on several accounts can breach
-  your providers’ terms. Read the warning before you turn it on.
+- **Approvals & setup.** Director has no separate permission modes; Pi-Bolt inherits your
+  `~/.pi/agent/settings.json` and `trust.json`. Use projects and tasks you trust.
 - **Privacy.** With **Follow GitHub CI** enabled, Director uses `gh` to read check runs for the saved
   commit and verify the optional PR head on GitHub. [Auto issue](#auto-issue) can publish public reports
-  with `gh` if enabled. Other network calls are update checks against your Director
-  clone's Git remote and, for Antigravity, `agy usage` and `agy models`, which ask the provider’s servers. It reads
-  account emails and usage from your local Claude Code and Codex folders and Antigravity's logs, and never reads
-  out tokens.
+  with `gh` if enabled. Other network calls are update checks against your Director clone's Git remote.
+  It reads local Pi-Bolt session files, settings and model catalog to show status, tokens and cost, and never
+  reads out tokens.
 
 ## Update
 
@@ -595,7 +552,7 @@ Director keeps the update staged while any Director session is running or its st
 Retry after sessions have ended. To put the previous copy back, run `./install.sh --rollback`
 from the clone with the same `HERDR_APP_HOME`. It checks for later edits and leaves your
 settings, messages, projects and Git checkout alone. Rolling back to a release that predates
-a Claude skill removes its unchanged files and account links. Updating again reinstalls the skill.
+the legacy skills removes its unchanged files and account links. Updating again does not reinstall them.
 
 **Linked installs** run directly from the checkout. The button and `director-update apply`
 defer the pull if a lead or dev is busy, a notification is pending or Director cannot verify
@@ -621,14 +578,9 @@ git pull --ff-only && ./install.sh
 <summary>Install locations, backups and automatic updates</summary>
 
 The installer adds the Herdr extension, the **New tab** entry, editor shortcuts and the lead's instructions.
-It installs the `director` and `director-issues` skills for Claude Code and copies the tools to `~/.local/bin`.
-Use `--no-bin` to skip those copies. Director runs its own copies from the extension folder.
-
-The installer links both skills into extra Claude accounts it detects or finds in `accounts.claude`
-in `config.json`. Launching a Claude lead or dev on another account also adds a missing link there.
-Director only retargets links it owns. It skips occupied Director command and skill names even with
-`--backup`. Resolve the conflict before using that command or skill.
-If a foreign command is inside the mod itself, installation stops to keep that directory intact.
+It copies the tools to `~/.local/bin`. Use `--no-bin` to skip those copies. Director runs its own copies
+from the extension folder. Legacy skill files and account links from older installs are retired with the
+same ownership checks.
 
 Director keeps its data in `~/.config/herdr-app/data/director/` (Herdr's default). The installer records
 its files in `install.json` there and backs up files you edited under `backup/` before replacing them.
@@ -656,24 +608,15 @@ Your settings, tickets, backups and edited files stay.
 
 **Director is missing from New tab.**
 Search for **Director** in Herdr's command palette. If you installed Director from the Herdr gallery, also run
-`./install.sh` from a clone of this repository. It adds the menu entry, the editor shortcuts and the Claude Code skills.
+`./install.sh` from a clone of this repository. It adds the menu entry and the editor shortcuts.
 
-**The installer says Claude Code or Codex is missing.**
-One tool is enough. Select it for both roles in **Settings** and click **Save**. With Codex alone, the first
-Claude launch may leave a shell prompt in the lead pane: click **Start lead** after saving.
-
-**Engine review is missing or unavailable.**
-Director checks the local CLI's help when you open Settings and again before launch. Claude Code must
-list `auto` under `--permission-mode` and Codex must offer `--approve-for-me`. Check that the configured
-command runs the CLI directly, without a wrapper or custom permission flags. If support disappears,
-Director keeps the saved choice and refuses to launch. Update the CLI or choose another mode in Settings.
+**The installer warns that pi-bolt is missing.**
+Install Pi-Bolt and make sure `pi-bolt` is on `PATH`, or set `DIRECTOR_PI_BOLT` or `"pi-bolt"` in
+`config.json` to the command that starts it. Then start or restart the lead.
 
 **A dev card says Needs lead.**
-The dev is waiting for an answer or an approval. Click its card to see the prompt. The lead answers technical
+The dev is waiting for an answer. Click its card to see the prompt. The lead answers technical
 questions and brings decisions to you. If a ticket shows **dev stopped**, ask the lead to check the run.
-
-**The lead header shows `limits: n/a`.**
-The Claude lead was started outside Director. Restart it from Director with **Start lead** or **Save and restart lead**.
 
 **Panes are missing or sized oddly.**
 Choose **⋯ → Layout** in the bar to recreate missing panes and reset their sizes.
@@ -685,7 +628,7 @@ The bar, `director-dev lead-sync` and update checks follow the checkout's `VERSI
 If Director can't read a valid version there, it uses the one recorded at install time.
 
 `--link` also installs a Git `commit-msg` hook for all worktrees unless you set `core.hooksPath`. When you
-change `mods/director/`, `install.sh`, `hooks/`, `migration/` or `skill/`, stage `README.md` too or explain the omission in a
+change `mods/director/`, `install.sh`, `hooks/` or `migration/`, stage `README.md` too or explain the omission in a
 commit trailer such as `Docs: internal refactor, no visible change`. Merges and `release: v…` commits are exempt.
 Use `git commit --no-verify` only as a last resort.
 
@@ -709,15 +652,15 @@ command-line tools and file formats. See [the brand guide](docs/BRAND.md) for as
 `scripts/ui-sandbox start` opens a separate Herdr window so you can review the tab without touching your own.
 It installs this checkout into a private Herdr home under `/tmp/director-ui-sandbox` with its own herdr-core,
 creates a sample "acme-shop" Git project with worktrees and about 25 tickets in every status, and starts a
-stand-in lead and four stand-in devs on Claude Code, Codex and Antigravity that call no model. Every command runs
-with the sandbox's own `HOME` and fake `claude`, `codex` and `agy`, so your accounts, keyring and Herdr window are
+stand-in lead and four stand-in devs on Pi-Bolt that call no model. Every command runs
+with the sandbox's own `HOME` and fake `pi-bolt`, so your Pi-Bolt folders, keyring and Herdr window are
 never read or touched.
 
 ```bash
 scripts/ui-sandbox start
 scripts/ui-sandbox view list          # or: view board, view files
 scripts/ui-sandbox open settings      # views that need a click: settings, form, tickets, board
-scripts/ui-sandbox open settings --agent codex --models dev  # show the dev model menu
+scripts/ui-sandbox open settings --models dev  # show the dev model menu
 scripts/ui-sandbox size narrow        # or: size wide, size demo
 scripts/ui-sandbox shot board.png
 scripts/ui-sandbox stop               # close the window, end its core, delete the sandbox
@@ -735,9 +678,9 @@ starting the sandbox with `scripts/ui-sandbox start --demo --up-to-date`. Captur
 `scripts/ui-sandbox open board --board` and `scripts/ui-sandbox open board --list --form T-11`.
 Use `scripts/ui-sandbox open board --decision T-11` for the seeded invoice question.
 Set `"appearance": "light"` in the sandbox's `home/settings.json` before
-`scripts/ui-sandbox open settings --agent codex`. Use `scripts/ui-sandbox shot` with a PNG path for each view.
+`scripts/ui-sandbox open settings`. Use `scripts/ui-sandbox shot` with a PNG path for each view.
 Crop to the relevant panel and scale large captures to 1600 px wide (`sips -Z 1600`).
-Check every picture for account details, paths and names before you commit it.
+Check every picture for private details, paths and names before you commit it.
 
 ## Versioning
 

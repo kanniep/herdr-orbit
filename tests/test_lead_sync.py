@@ -31,7 +31,7 @@ def app(tmp_path):
         return result
 
     def mod(action, *args, **kwargs):
-        return invoke("_lead", action, data, tmp_path, "codex", *args, **kwargs)
+        return invoke("_lead", action, data, tmp_path, "pi-bolt", *args, **kwargs)
 
     return invoke, mod, path, data
 
@@ -57,7 +57,7 @@ def test_registration_ack_and_installed_bytes(app):
     registry = data / "leads.json"
     assert not mod("start").stdout
     entry = json.loads(registry.read_text())["t1"]
-    assert entry["engine"] == "codex" and entry["project"] == str(path.parents[4])
+    assert entry["engine"] == "pi-bolt" and entry["project"] == str(path.parents[4])
     assert entry["playbook"] == hashlib.sha256(path.read_bytes()).hexdigest()
     assert entry["started_at"] > 10**12 and entry["acked_at"] is entry["notified"] is None
     assert json.loads(mod("observe", "t1", "1").stdout)["acked_at"] is None
@@ -184,15 +184,14 @@ def test_resume_does_not_acknowledge_a_new_playbook(app):
     assert "resumed_from" not in json.loads((data / "leads.json").read_text())["t1"]
 
 
-@pytest.mark.parametrize("changed", ["engine", "project"])
+@pytest.mark.parametrize("changed", ["project"])
 def test_resume_cannot_inherit_another_leads_read_stamp(app, changed, monkeypatch):
-    monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
+    monkeypatch.delenv("PI_CODING_AGENT_DIR", raising=False)
     cli, mod, _, data = app
     mod("start")
     cli("lead-sync", "--ack")
     project = data.parents[2]
-    cli("_lead", "resume", data, project / "other" if changed == "project" else project,
-        "claude" if changed == "engine" else "codex")
+    cli("_lead", "resume", data, project / "other" if changed == "project" else project, "pi-bolt")
     state = json.loads(cli("lead-sync", "--json", code=1).stdout)
     assert state["known"] and not state["current"]
     assert state["acked_at"] is state["playbook"] is state["version"] is None

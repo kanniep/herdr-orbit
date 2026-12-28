@@ -532,20 +532,20 @@ test("worktree chips show a branch with state dots, keeping dev and ticket detai
   const { part, icons, labels, tooltips, loops, clicks, imports } = files();
   const path = "/repo/.director/worktrees/auth", task = "Refactor session handling into an auth service";
   part.worktrees = [{ path: "/repo", branch: "main" }, { path, branch: "director/auth" }];
-  part.view.engineName = () => "Claude Code";
+  part.view.engineName = () => "Pi-Bolt";
   part.devs = () => [
     { address: "t1", name: "dr-auth", state: "live", cwd: path + "/src", status: { state: "working" },
-      labels: { "director.role": "dev", "director.project": "/repo", "director.slug": "auth", "director.task": task, "director.engine": "claude" } },
+      labels: { "director.role": "dev", "director.project": "/repo", "director.slug": "auth", "director.task": task, "director.engine": "pi-bolt" } },
     { address: "t2", name: "dr-docs", foreground: { cwd: path }, status: "blocked" },
   ];
   part.tickets.open = [{ id: "T-6", dev: "auth", title: "Rotate refresh tokens" }];
   part.selector(imports.directorTheme());
   assert.deepEqual(labels, ["main", "auth"]);
-  assert.deepEqual(icons, ["mods/director/brand/asterisk.svg", "mods/director/brand/grid.svg"]);
+  assert.deepEqual(icons, ["mods/director/brand/sparkle.svg", "mods/director/brand/grid.svg"]);
   assert.deepEqual(loops, ["opacity"]);
   assert.ok(tooltips.some(tip => tip.includes("Main checkout") && tip.includes("/repo")));
   const tip = tooltips.find(tip => tip.includes(path));
-  for (const text of ["director/auth", "dr-auth", "Claude Code", "working", task, "T-6", "Rotate refresh tokens", "dr-docs", "blocked"])
+  for (const text of ["director/auth", "dr-auth", "Pi-Bolt", "working", task, "T-6", "Rotate refresh tokens", "dr-docs", "blocked"])
     assert.ok(tip.includes(text), text);
   let selected;
   part.select = value => { selected = value; };
@@ -791,41 +791,6 @@ test("All checks one batch per folder in the selected worktree without delaying 
   assert.equal(checks.length, before);
 });
 
-test("the Plan usage card shows each account's 5h and week bars, and collapses to a heading remembered per project", () => {
-  const store = new Map();
-  const { part, labels, tooltips, clicks } = files(undefined, store);
-  const draw = () => { labels.length = 0; tooltips.length = 0; clicks.clear(); part.render(); };
-  draw();
-  assert.ok(labels.includes("Plan usage") && labels.includes("Waiting for the first usage report…"));
-  part.view.planUsage = () => [];
-  draw();
-  assert.ok(labels.includes("No usage reported yet: it shows after each agent's first session"));
-  const five = { label: "5h", percent: 31.4, resets_at: null }, week = { label: "week", percent: 92, resets_at: null };
-  part.view.planUsage = () => [
-    { engine: "codex", name: "Codex", roles: ["devs"], account: { label: "c@example.org", default: false }, limits: [five, week] },
-    { engine: "claude", name: "Claude Code", roles: ["devs", "lead"], account: null, limits: [{ ...five, percent: 10 }] }];
-  draw();
-  for (const label of ["Codex", "c@example.org", "Nearly out", "5h", "31%", "wk", "92%", "Claude Code", "default", "Plenty left", "10%"])
-    assert.ok(labels.includes(label), label);
-  assert.ok(tooltips.includes("5h ▓▓▓░░░░░░░ 31% used"));
-  assert.ok(tooltips.includes("Codex · Devs\nAccount: c@example.org\n5h ▓▓▓░░░░░░░ 31% used\nWeek ▓▓▓▓▓▓▓▓▓░ 92% used\nWeek: Nearly out"));
-  assert.ok(tooltips.some(tip => tip.startsWith("Claude Code · Lead and devs\nAccount: Default account\n")));
-  clicks.get("director-files-usage-hide")({}, { notify() {} });
-  assert.deepEqual(JSON.parse(store.get("director.files.view"))["/repo"], { sel: "/repo", filter: "changed", base: "branch", usage: false });
-  draw();
-  assert.ok(labels.includes("Plan usage") && !labels.includes("Codex") && clicks.has("director-files-usage-show"));
-  const again = files(undefined, store).part;
-  again.loadView();
-  assert.equal(again.usageHidden, true);
-  clicks.get("director-files-usage-show")({}, { notify() {} });
-  assert.equal(JSON.parse(store.get("director.files.view"))["/repo"].usage, undefined);
-  draw();
-  assert.ok(labels.includes("Plan usage"));
-  // A ticket being edited in the panel takes the whole height.
-  Object.assign(part, { showTickets: true, tickets: { form: {}, render: () => ui().imports.div() } });
-  draw();
-  assert.ok(!labels.includes("Plan usage") && !labels.includes("Usage ▴"));
-});
 
 test("Inspector keeps its magnifier in the pane and overlay while loading or editing", () => {
   for (const overlay of [false, true]) {
@@ -930,18 +895,6 @@ test("Hide Inspector only closes a unique Files pane on screen and protects tick
   assert.deepEqual(calls, [["pane.close", { pane: "inspector" }]]);
 });
 
-test("Plan bars follow engine colors until an individual window needs a warning", () => {
-  const { part, imports, fills } = files();
-  for (const appearance of ["dark", "light"]) {
-    const theme = imports.directorTheme({ theme: () => ({ appearance }) });
-    for (const [engine, percent, color] of [["claude", 12, theme.action], ["codex", 25, theme.doing], ["agy", 43, theme.attention], ["other", 43, theme.review],
-      ["claude", 78, theme.attention], ["agy", 98, theme.danger]]) {
-      fills.length = 0;
-      part.usageRow(theme, { engine, name: engine, roles: ["lead"], limits: [{ label: "5h", percent }] }, 0);
-      assert.equal(fills.at(-1), color);
-    }
-  }
-});
 
 test("Editor shows the full relative path and save state through editing, a failed write and retry", async t => {
   const { open, file, view, cx, controls, flush } = fixture(t);

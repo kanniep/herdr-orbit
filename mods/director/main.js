@@ -5,16 +5,13 @@
 //   [ branch · Integration · lead decisions · I'm away · status · Start lead · devs · New ticket ]
 //   [ lead header  | Dev Team header               ]
 //   [ LEAD session | dev list or dev header + feed ]
-// · The LEAD (Claude Code or Codex, your choice) is the only one you talk to. It splits the work, briefs devs,
+// · The LEAD (Pi-Bolt) is the only one you talk to. It splits the work, briefs devs,
 //   answers their questions, reviews and integrates; it brings you only what is yours to decide.
-// · The DEVS (Codex, Claude, Antigravity or another Herdr agent) run in herdr-core terminals without a pane, driven by the lead with `director-dev`.
+// · The DEVS (Pi-Bolt) run in herdr-core terminals without a pane, driven by the lead with `director-dev`.
 //   Pick one in Devs to watch its feed until you go back or it exits. You never need to talk to a dev.
-// · Each header shows its session (from `director-status`) in its engine's own words: Claude Code → effort,
-//   permission mode, context, cost, usage limits, skill; Codex → reasoning, access preset (approvals + sandbox),
-//   context, usage limits with reset times, tokens; Antigravity (agy, devs only) → effort, permission mode, weekly
-//   limit; plus the account and working folder. Settings (gear)
-//   changes engines, models, effort and mode; the lead is restarted on its session (resume) to apply them; devs take
-//   them at their next start.
+// · Each header shows its session (from `director-status`): model, thinking effort, context, cost and the
+//   working folder. Settings (gear) changes models and effort; the lead is restarted on its session
+//   (resume) to apply them; devs take them at their next start.
 //
 // Contracts (labels, settings files, status JSON): CONTRACT.md in the Director repository.
 //
@@ -24,7 +21,7 @@
 //   {space, folder, part: "head", slot}  header of the lead ("lead") or of the feed ("feed")
 //   {space, folder, part: "settings"}    settings popup
 //   {space, folder, part: "files"}       the side panel (pane "Inspector", right): changed files and +/− lines of
-//                                        the main checkout or a dev's worktree, tickets, and a Plan usage card
+//                                        the main checkout or a dev's worktree and tickets
 //                                        (files.js, git parsers in gitstat.js)
 //   {space, folder, part: "board"}       full-tab ticket board (tickets.js)
 //   {space, folder, part: "editor", file, root}  the editor window, one for all tabs (editor.js)
@@ -36,8 +33,8 @@
 // missing panes are split off their neighbour and swapped into place; nothing is done to a tab that is not on screen.
 import { View, div, image, svg } from "gpui-kit";
 import { h_flex, v_flex, Checkbox, Input, InputState, Popover, Popup, ScrollHandle, Select, Textarea, TextareaState } from "gpui-base";
-import { ago, claudePermission, codexAccess, engineReview, engineTint, fmtReset, limitTip, modelPicker, tok, usageLevel, usageLimits, usageLine, usagePaceText, usageStatus, usageVerdict } from "./terms.js";
-import { exec, hc, home, appHome, knownAgents, readTextFile, writeTextFile, checking, focused, panes, spaces, terminals, run, props, window, settings, shared, setShared, openOverlay, closeOverlay, notify } from "herdr";
+import { ago, engineTint, modelPicker, tok } from "./terms.js";
+import { exec, hc, home, appHome, readTextFile, writeTextFile, checking, focused, panes, spaces, terminals, run, props, window, settings, shared, setShared, openOverlay, closeOverlay, notify } from "herdr";
 import { agentTile, badge, button, card, chip, countPill, data, directorIcon, directorMark, directorMarkPath, effortSlider, emptyState, engineIcon, hover, iconButton, initControls, menuList, navTab, paneBanner, paneIcon, panelHeader, popoverTrigger, progressBar, releaseControls, sectionLabel, smallButton, statusPill, statusPillColor, toggle } from "./components.js";
 import { buttonSize, devEngine, devTerminalName, paneHeader, radius, validDevSlug } from "./director.js";
 import { accentHex, accentHSV, accentKey, defaultAccent, parseAccent, presets } from "./accent.js";
@@ -47,6 +44,7 @@ import { layoutAction, registerBar } from "./layout.js";
 import { renderBrief } from "./brief.js";
 import { FilesPart } from "./files.js";
 import { TicketsPart, ticketCommand } from "./tickets.js";
+import { RsiPart } from "./rsi.js";
 import { READ, parseWorktrees } from "./gitstat.js";
 import { EditorPart } from "./editor.js";
 
@@ -68,6 +66,7 @@ const isHead = (p) => p?.mod === MOD && Object.values(HEAD).includes(p?.name);
 const FILES_NAME = "Inspector";              // the Files column pane (recognised by its name, like the headers)
 const isFiles = (p) => p?.mod === MOD && [FILES_NAME, "Director files"].includes(p.name);
 const BOARD_TITLE = "Director Board";
+const RSI_TITLE = "Director RSI";
 const decisionCount = tickets => tickets?.error ? 0
   : TicketsPart.decisionCount((tickets?.items || []).flatMap(t => t.decisions || []));
 const openCount = tickets => tickets?.error ? "!" : tickets?.open?.length ?? "…";
@@ -77,6 +76,13 @@ const isBoard = (p, tab) => p?.mod === MOD && (p.name === BOARD_TITLE
 function boardIn(space) {
   const tabs = new Map(space.tabs.map(tab => [tab.id, tab]));
   const candidates = panes().filter(p => tabs.has(p.tab) && isBoard(p, tabs.get(p.tab)));
+  return candidates.find(p => p.name) || candidates[0];
+}
+const isRsi = (p, tab) => p?.mod === MOD && (p.name === RSI_TITLE
+  || (!p.name && (tab?.name === RSI_TITLE || tab?.name === "RSI") && (tab.panes ?? 1) === 1));
+function rsiIn(space) {
+  const tabs = new Map(space.tabs.map(tab => [tab.id, tab]));
+  const candidates = panes().filter(p => tabs.has(p.tab) && isRsi(p, tabs.get(p.tab)));
   return candidates.find(p => p.name) || candidates[0];
 }
 
@@ -103,7 +109,7 @@ const RESTART_WAIT = 60000;
 const restartQueued = "Restart queued. Waiting for the lead to be idle.";
 const outsideGit = "This folder is not a Git repository. Open a project folder or choose Start anyway.";
 const LOADER_MAX = 25000, LOADER_STALE = 6000;  // ms: the loader never covers the window longer / without a heartbeat
-const LEAD_ENGINES = ["claude", "codex"];           // can lead; their accounts are folders
+const LEAD_ENGINES = ["pi-bolt"];                  // the only engine
 const INTEGRATIONS = [
   { value: "ask", label: "Ask", icon: "shield", color: "working", tip: "The lead merges a dev's work only on your go." },
   { value: "merge", label: "Local", icon: "merge", color: "action", tip: "The lead merges reviewed work locally when checks pass and reports what remains unpushed. It never prompts for a push and pushes only on request." },
@@ -134,14 +140,10 @@ const LEAD_DECISIONS = [
 ];
 const decisionEnabled = (lead, key) => object(lead.decisions) && lead.decisions[key] === true;
 
-const FULL_ENGINES = [...LEAD_ENGINES, "agy"];       // full dev support (agy: Antigravity CLI, one account)
-const ENGINE_ALIASES = { antigravity: "agy" };       // Herdr's catalog key → Director's engine key
-// Herdr catalog agents another engine replaces (Gemini CLI → Antigravity): hidden unless config.json's engines names them.
-const SUPERSEDED = { gemini: "agy" };
-const superseded = (key, config) => Object.hasOwn(SUPERSEDED, key) && !Object.hasOwn(object(config?.engines) ? config.engines : {}, key);
+const FULL_ENGINES = ["pi-bolt"];                    // full dev support
 const validText = (value) => typeof value === "string" && Boolean(value.trim()) && !value.includes("\0");
 const validKey = (key) => validText(key) && key !== MOD;
-const engineKey = (key) => (typeof key === "string" && Object.hasOwn(ENGINE_ALIASES, key) ? ENGINE_ALIASES[key] : key);
+const engineKey = (key) => key;
 const fullEngine = (key) => FULL_ENGINES.includes(key);
 const leadEngine = (key) => LEAD_ENGINES.includes(key);
 const changedPlaybookCopy = s => !s.current && s.version === s.current_version && /^\d+\.\d+\.\d+$/.test(s.version)
@@ -167,7 +169,7 @@ async function modFault(root, site, error, engine) {
   try {
     if (!["TypeError", "RangeError", "ReferenceError", "SyntaxError", "URIError"].includes(error?.name)
         || !root || !(await issuePrefs(root)).enabled) return;
-    await issueTool("_mod", "--root", root, site, error.name, ...(["claude", "codex", "agy"].includes(engine) ? [engine] : []));
+    await issueTool("_mod", "--root", root, site, error.name, ...(engine === "pi-bolt" ? [engine] : []));
   } catch {} // Reporting is always best effort, and never reports itself.
 }
 
@@ -322,7 +324,6 @@ function applyUpdate(cx, space, version) {
 }
 
 const object = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
-const ACCOUNT_ENV = { claude: "CLAUDE_CONFIG_DIR", codex: "CODEX_HOME" }; // how a role's account (a config folder) is applied
 
 // The overview lives in the header. Keep the feed's own terminal blank at minimum height (exiting closes its pane).
 const FEED_SETUP = "trap : INT TERM HUP QUIT TSTP; stty -echo 2>/dev/null";
@@ -381,31 +382,21 @@ const devShort = (t, cards) => {
 
 const concrete = value => validText(value) && !/^default( model)?$/i.test(value.trim()) ? value : "";
 const defaultChoice = value => value ? `Default (${value})` : "Default";
-const variantLevel = (engine, model) => engine === "agy" && model?.match(/-(low|medium|high|xhigh)$/)?.[1];
 function modelTag(engine, model, effort, compact = false) {
-  if (engine === "agy" && effort) {
-    // A session label already includes the level. Before the first report we may have only the ID.
-    if (model.toLowerCase().endsWith(` (${effort})`)) model = model.slice(0, -effort.length - 3);
-    else if (variantLevel(engine, model) === effort) model = model.slice(0, -effort.length - 1);
-  }
   return effort && !compact ? `${model} · ${effort}` : model;
 }
-// Account defaults are shared by the dialog, bar and headers. Publish only a redraw, never account data.
+// Pi-Bolt defaults are shared by the dialog, bar and headers. Publish only a redraw.
 const defaultsCache = new Map();
-function accountDefaults(cx, engine, account, refresh = false) {
-  const dir = tilde(account) || "default", key = JSON.stringify([engine, dir]), now = Date.now();
+function modelDefaults(cx, refresh = false) {
+  const key = "pi-bolt", now = Date.now();
   const cached = defaultsCache.get(key);
   if (!refresh && cached?.expires > now) return cached;
-  if (!cx || !fullEngine(engine)) return {};
-  for (const [k, entry] of defaultsCache) if (entry.expires <= now) defaultsCache.delete(k);
+  if (!cx) return {};
   const entry = { ...cached, expires: now + 180000 };
   defaultsCache.set(key, entry);
   cx.spawn(async () => {
     try {
-      // Match the launch fallback for a saved folder that has disappeared.
-      const missing = dir !== "default" && (await exec("test", ["-d", dir], { timeout: 1000 })).code !== 0;
-      const args = ["defaults", "--engine", engine, "--account", missing ? "default" : dir, "--json", "--no-identity"];
-      const r = await tool("director-status", args, 5000);
+      const r = await tool("director-status", ["defaults", "--engine", "pi-bolt", "--json"], 5000);
       if (r.code !== 0) throw new Error();
       const result = JSON.parse(r.stdout);
       entry.modelId = concrete(result.model);
@@ -413,29 +404,18 @@ function accountDefaults(cx, engine, account, refresh = false) {
       entry.modelSource = result.source?.model;
       entry.effortSource = result.source?.effort;
       entry.effort = concrete(result.effort);
-      // Antigravity: one account and how it signed in (director-status shows only verified methods).
-      entry.auth = validText(result.auth) ? result.auth : "";
-      entry.accountLabel = validText(result.account?.label) ? result.account.label : "";
-      entry.accountDir = result.account?.dir;
     } catch { entry.expires = Date.now() + 30000; }
     redraw();
   }, { owner: null });
   return entry;
 }
-const catalogKey = (engine, account) => JSON.stringify([engine, tilde(account) || "default"]);
 function modelNote(engine, catalog, selected) {
-  const agy = engine === "agy";
-  if (catalog.loading) return agy ? "Loading agy models…" : "Loading models…";
-  if (catalog.source === "cached") return "Could not refresh agy models. Showing the cached list.";
-  if (catalog.source === "fallback" || !catalog.models.length) {
-    if (agy) return catalog.failed ? "Could not load agy models." : "No models returned by agy models.";
-    return engine === "claude" && catalog.models.length
-      ? "Claude catalog unavailable. Showing aliases and saved choices."
-      : "Model catalog unavailable. Showing Default and saved choices.";
-  }
+  if (catalog.loading) return "Loading models…";
+  if (catalog.source === "fallback" || !catalog.models.length)
+    return "Model catalog unavailable. Showing Default and saved choices.";
   if (catalog.effortFallback && !Array.isArray(selected?.efforts))
-    return "Effort levels unavailable. Showing fallback choices.";
-  return agy ? "Models from agy models." : "Models from this account’s local catalog.";
+    return "Thinking levels unavailable. Showing fallback choices.";
+  return "Models from pi-bolt --list-models.";
 }
 
 async function noteCommand(root, cmd, ...args) {
@@ -479,7 +459,6 @@ function paneStatus(reported, st, ticket, terminal) {
   if (terminal === "disconnected" || reported === "disconnected") return "disconnected";
   if (terminal === "exited" || reported === "exited" || reported === "stopped") return "stopped";
   if (reported === "working") return "working";
-  if (reported === "quota" || usageLimits(st?.limits).some(l => l.percent >= 100 && (!l.resets_at || l.resets_at * 1000 > Date.now()))) return "quota";
   if (["error", "starting", "queued"].includes(reported)) return reported;
   if (ticket?.waiting) return "external";
   if (reported === "blocked") return "blocked";
@@ -508,6 +487,21 @@ const devAge = (d) => {
   return m < 1 ? "<1m" : m < 60 ? `${m}m` : m < 1440 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${Math.floor(m / 1440)}d`;
 };
 const quote = (s) => `'${String(s).replace(/'/g, "'\\''")}'`;
+const uuid = () => globalThis.crypto?.randomUUID?.() || "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g,
+  c => { const r = Math.random() * 16 | 0; return (c === "x" ? r : (r & 3 | 8)).toString(16); });
+// Drop --name value and --name=value pairs from an argv.
+function dropOption(argv, names) {
+  const out = [];
+  for (let i = 0; i < argv.length; i++) {
+    const tok = argv[i], [name] = tok.split("=");
+    if (names.includes(name)) {
+      if (!tok.includes("=") && i + 1 < argv.length) i++;
+      continue;
+    }
+    out.push(tok);
+  }
+  return out;
+}
 const bannerLine = () => h_flex().w_full().min_w(0).gap(6).items_center();
 const metricsLine = () => bannerLine().h(paneHeader.metrics).flex_none();
 const launcherWarning = name => `⚠ ${name} drops arguments. Forward "$@".`;
@@ -584,12 +578,11 @@ function ticketMessage(event, status) {
   }[kind];
 }
 
-// An agent runs in the pane (not its shell): Claude Code or Codex.
+// An agent runs in the pane (not its shell): Pi-Bolt.
 const engineIn = (p) => {
   const k = p?.program?.key, a = p?.app;
   if (p?.program?.shell) return null;
-  if (k === "claude" || a === "claude-code") return "claude";
-  if (k === "codex" || a === "codex") return "codex";
+  if (k === "pi-bolt" || k === "pi" || a === "pi-bolt" || a === "pi") return "pi-bolt";
   return null;
 };
 const money = (n) => (n == null ? null : `$${Number(n).toFixed(2)}`);
@@ -635,7 +628,7 @@ export default class Director extends View {
       const ids = {
         main: [...tabs, ...["check", "update", "update-restart", "start", "outdated", "reread", "lead-restart",
           "integration", "lead-decisions", ...DECISION_PRESETS.map(presetId), "away", "dev-slots",
-          "new-ticket", "files", "more", "settings", "swap", "layout", "exit",
+          "new-ticket", "files", "more", "settings", "layout", "exit",
           ...INTEGRATIONS.map(i => "integration-" + i.value)].map(key => "director-" + key)],
         head: P.slot === "lead" ? ["lead-brief", "lead-terminal", "lead-open", "lead-send", "lead-restore"] : null,
         board: tabs,
@@ -655,7 +648,7 @@ export default class Director extends View {
     if (this.part === "launcher") {
       if (checking()) { this.lost = true; return; }
       this.launcherFocus = focused();
-      // Open where the tab we came from is (like a new Claude or zsh tab): director-open passes its cwd as `from`,
+      // Open where the tab we came from is (like a new app or zsh tab): director-open passes its cwd as `from`,
       // the palette leaves focus on the previous terminal for a moment.
       this.launcherFrom = { cwd: norm(P.from || this.launcherFocus?.cwd), space: P.from ? null : this.launcherFocus?.space };
       this.excludedTabs = new Set();
@@ -702,6 +695,11 @@ export default class Director extends View {
       if (this.part === "board") {
         this.syncBoard(cx, true);
         cx.timer.every(500, cx => this.syncBoard(cx));
+        return;
+      }
+      if (this.part === "rsi") {
+        this.syncRsi(cx, true);
+        cx.timer.every(500, cx => this.syncRsi(cx));
         return;
       }
       if (this.part === "main" || this.part === "settings") {
@@ -799,7 +797,7 @@ export default class Director extends View {
       });
       layoutAction(this, cx, "status");
       this.draft = null;
-      this.loadAccounts(cx);
+      this.initMenus(cx);
       return;
     }
     if (this.part === "head") {
@@ -950,6 +948,7 @@ export default class Director extends View {
     }
     if (this.launcherPane) launchers.delete(this.launcherPane);
     this.board?.close();
+    this.rsi?.close();
     for (const field of Object.values(this.awayFields || {})) field.release();
     this.accentInput?.release();
     this.devLimitInput?.release();
@@ -959,49 +958,12 @@ export default class Director extends View {
   }
 
   // ── Settings: config.json (hand-written defaults) + state.json (this popup's choices, per project) ──
-  // The local catalog is shared across spaces. Only its launch data goes to disk, never into shared().
   refreshAgents() {
-    if (!refreshingAgents) {
-      nextAgentCheck = Date.now() + 300000;
-      refreshingAgents = this.syncAgents().catch(() => {}).finally(() => { refreshingAgents = null; });
-    }
-    return refreshingAgents;
+    programs = new Map([["pi-bolt", { name: "Pi-Bolt" }]]);
+    return Promise.resolve();
   }
   async syncAgents() {
-    const dir = settingsDir(), path = `${dir}/agents.json`;
-    const text = await readTextFile(path).catch(() => undefined);
-    let old;
-    try { old = JSON.parse(text); } catch {} // Repair a malformed cache on the next successful check.
-    let entries;
-    try { entries = await knownAgents(); } catch {
-      if (programs.size || !Array.isArray(old?.agents)) return;
-      entries = old.agents;
-    }
-    const next = new Map(), agents = [];
-    for (const entry of entries) {
-      const { name, run, installed, icon, tint, tile } = entry || {}, key = engineKey(entry?.key);
-      if (!validKey(key) || next.has(key) || !Array.isArray(run) || !validText(run[0])
-          || !run.every((arg) => typeof arg === "string" && !arg.includes("\0"))) continue;
-      if (!fullEngine(key) && FULL_ENGINES.some((e) => this.engineOffset(e, run, true))) continue;
-      const label = validText(name) ? name : key;
-      next.set(key, { name: label, icon, tint, tile, installed: typeof installed === "boolean" ? installed : undefined });
-      agents.push({ key, name: label, run: fullEngine(key) ? [key] : run, installed: installed === true });
-    }
-    programs = next;
-    redraw();
-    if (text === undefined || entries === old?.agents || (Number.isFinite(Date.parse(old?.updated_at))
-        && JSON.stringify(old.agents) === JSON.stringify(agents))) return;
-    const updated = JSON.stringify({ updated_at: new Date().toISOString(), agents }, null, 2) + "\n";
-    if (text !== null) return writeTextFile(path, updated, text);
-    // writeTextFile guarantees atomic replacement for existing files. Publish a first file only once complete.
-    await exec("mkdir", ["-p", dir]);
-    const tmp = await exec("mktemp", [`${dir}/.agents.XXXXXXXXXX`]);
-    if (tmp.code !== 0) return;
-    const stage = tmp.stdout.replace(/\n$/, "");
-    try {
-      await writeTextFile(stage, updated, "");
-      await exec("ln", [stage, path]);
-    } finally { await exec("rm", ["-f", stage]); }
+    programs = new Map([["pi-bolt", { name: "Pi-Bolt" }]]);
   }
 
   async loadEngines() {
@@ -1021,26 +983,12 @@ export default class Director extends View {
         if (this.error) { this.error = null; cx.notify(); }
       });
       this.selectedAgent = dev.engine = rows.find(e => e.default).key;
-      // The CLI resolves legacy lead_as_dev and multi_account permissions until the first explicit save.
-      dev.engines ??= rows.filter(e => e.allowed).map(e => e.key);
-      if (!dev.engines.includes(dev.engine)) dev.engines.push(dev.engine);
+      dev.engines = [dev.engine];
       this.commandInputs = new Map();
-      for (const { key, command, settings } of rows) {
-        if (fullEngine(key)) continue;
-        const agent = dev.agents[key], preview = command || settings?.command || key;
-        const placeholder = Array.isArray(preview)
-          ? preview.map(arg => /^[\w./:@=+-]+$/.test(arg) ? arg : quote(arg)).join(" ") : preview;
-        const input = InputState.new({ placeholder, value: agent.command });
-        input.on("change", () => { agent.command = input.value().trim(); });
-        this.commandInputs.set(key, input);
-      }
     } catch { this.settingsError = "Cannot list dev engines. Check director-dev engines --json and reopen Settings."; }
   }
   engineName(key, reported) {
-    const configured = this.config?.engines ?? live.get(this.spaceId)?.engines;
-    const name = Object.hasOwn(configured || {}, key) && configured[key]?.name;
-    return name || programs.get(key)?.name || reported
-      || ({ __proto__: null, claude: "Claude", codex: "Codex", agy: "Antigravity" }[key] ?? key);
+    return programs.get(key)?.name || reported || (key === "pi-bolt" ? "Pi-Bolt" : key);
   }
   engineTint(t, key) { return engineTint(key, t); }
 
@@ -1122,9 +1070,6 @@ print(json.dumps([os.path.realpath(os.path.expanduser(p)) for p in sys.argv[1:]]
     const limit = project?.dev?.max_concurrent;
     if (limit != null && limit !== "" && !validDevLimit(limit))
       throw new Error("Invalid dev.max_concurrent in state.json. Use a positive integer or leave it empty.");
-    if ("engines" in config && (!object(config.engines) || Object.entries(config.engines).some(([key, item]) =>
-      !validKey(key) || !object(item) || ["name", "command"].some((k) => k in item && !validText(item[k])))))
-      throw new Error("Invalid engines in config.json");
     if ("models" in config && (!object(config.models) || FULL_ENGINES.some((e) => e in config.models
         && (!Array.isArray(config.models[e]) || config.models[e].some((m) => typeof m !== "string")))))
       throw new Error("Invalid model list in config.json");
@@ -1134,15 +1079,13 @@ print(json.dumps([os.path.realpath(os.path.expanduser(p)) for p in sys.argv[1:]]
       throw new Error("Invalid commands or roles in config.json");
     for (const role of ["lead", "dev"]) {
       const r = project?.[role];
-      const valid = role === "lead" ? leadEngine : validKey;
-      if (config.roles && role in config.roles && !valid(config.roles[role])) throw new Error(`Invalid roles.${role} in config.json`);
-      if (r !== undefined && (!object(r) || ("engine" in r && !valid(r.engine))
+      // Accept legacy engine keys (claude, codex, etc.) from earlier releases; roles() coerces to pi-bolt.
+      if (config.roles && role in config.roles && !validKey(config.roles[role])) throw new Error(`Invalid roles.${role} in config.json`);
+      if (r !== undefined && (!object(r) || ("engine" in r && !validKey(r.engine))
           || (role === "dev" && "engines" in r && (!Array.isArray(r.engines) || r.engines.some((key) => !validKey(key))))
           || (role === "dev" && "agents" in r && (!object(r.agents) || Object.entries(r.agents).some(([key, a]) =>
-            !validKey(key) || !object(a) || ("mode" in a && !["safe", "yolo", "auto"].includes(a.mode))
-            || (fullEngine(key) ? ["account", "model", "effort"] : ["command"]).some((k) => k in a && typeof a[k] !== "string"))))
-          || ("mode" in r && !["safe", "yolo"].includes(r.mode) && !(role === "dev" && r.mode === "auto"))
-          || ["account", "model", "effort"].some((k) => k in r && typeof r[k] !== "string")))
+            !validKey(key) || !object(a) || ["model", "effort"].some((k) => k in a && typeof a[k] !== "string"))))
+          || ["model", "effort"].some((k) => k in r && typeof r[k] !== "string")))
         throw new Error(`Invalid ${role} settings in state.json`);
     }
     // Convert this project's legacy level before merging edits so a save preserves implicit permissions.
@@ -1163,8 +1106,6 @@ print(json.dumps([os.path.realpath(os.path.expanduser(p)) for p in sys.argv[1:]]
       if (request !== this.loadingSettings) return false;
       Object.assign(this, snapshot);
       if (this.live) {
-        this.live.engines = snapshot.config.engines;
-        this.live.leadAccount = snapshot.leadAccount;
         this.live.reducedMotion = snapshot.config.reduced_motion === true;
       }
       this.settingsError = null;
@@ -1177,52 +1118,25 @@ print(json.dumps([os.path.realpath(os.path.expanduser(p)) for p in sys.argv[1:]]
       return false;
     } finally { if (request === this.loadingSettings) this.loadingSettings = null; }
   }
-  agentSettings(key, dev, resolved) {
+  agentSettings(key, dev, resolved, savedEngine = dev.engine) {
     const saved = Object.hasOwn(dev.agents || {}, key) ? dev.agents[key] : null;
-    const legacy = dev.engine === key ? dev : null;
-    const mode = saved?.mode ?? legacy?.mode ?? resolved?.mode ?? dev.mode ?? "yolo";
-    // Resolved commands are redacted launch previews, never project overrides.
-    if (!fullEngine(key)) return { mode, command: saved?.command ?? "" };
+    const legacy = !savedEngine || savedEngine === key ? dev : null;
     const values = saved ?? { ...resolved, ...legacy };
-    return { model: values.model ?? "", effort: values.effort ?? "", mode,
-      // Never seed a saved account from a resolved launch preview.
-      account: (saved ?? legacy)?.account ?? "" };
+    return { model: values.model ?? "", effort: values.effort ?? "" };
   }
   roles(snapshot = this) {
     const saved = snapshot.stateFile.projects?.[snapshot.stateKey] || {};
-    const def = snapshot.config.roles || {};
-    const lead = { engine: def.lead || "claude", model: "", effort: "", mode: "yolo", account: "", ...saved.lead };
+    const legacyLead = saved.lead?.engine && saved.lead.engine !== "pi-bolt";
+    const lead = { model: "", effort: "", ...saved.lead, engine: "pi-bolt",
+      ...(legacyLead ? { model: "", effort: "" } : null) };
     if (!INTEGRATIONS.some(i => i.value === lead.integration)) lead.integration = "ask";
-    const dev = { engine: def.dev || "codex", lead_as_dev: true, ...saved.dev };
+    const savedDevEngine = saved.dev?.engine;
+    const dev = { ...saved.dev, engine: "pi-bolt" };
     if (!dev.max_concurrent) delete dev.max_concurrent;
-    if (dev.spread_load !== true) delete dev.spread_load;
-    // Herdr's `antigravity` key is the `agy` engine (director-dev reads it the same way); the canonical entry wins.
-    dev.engine = engineKey(dev.engine);
-    if (Array.isArray(dev.engines)) dev.engines = [...new Set(dev.engines.map(engineKey))];
-    // A superseded agent (Gemini CLI) saved as default or allowed is ignored, as director-dev ignores it.
-    const hidden = (key) => superseded(key, snapshot.config);
-    if (hidden(dev.engine)) dev.engine = validKey(def.dev) && !hidden(engineKey(def.dev)) ? engineKey(def.dev) : "codex";
-    if (Array.isArray(dev.engines)) dev.engines = dev.engines.filter((key) => !hidden(key));
-    if (object(dev.agents)) {
-      const agents = { ...dev.agents };
-      for (const [alias, key] of Object.entries(ENGINE_ALIASES)) {
-        if (Object.hasOwn(agents, alias) && !Object.hasOwn(agents, key)) agents[key] = agents[alias];
-        delete agents[alias];
-      }
-      dev.agents = agents;
-    }
-    if (dev.multi_account != null) {
-      const { enabled, ack_at } = dev.multi_account;
-      dev.multi_account = typeof ack_at === "string" && ack_at.trim()
-        ? { enabled: enabled === true, ack_at } : { enabled: false };
-    }
-    // The banner and Swap consume the effective default. Keep the legacy fields on disk untouched.
-    const agents = new Map([[dev.engine, null], [lead.engine, null]]);
-    // A live card may belong to another allowed engine, even when both roles use the same one.
-    if (this.part === "head") for (const key of FULL_ENGINES) agents.set(key, null);
+    const agents = new Map([["pi-bolt", null]]);
     for (const row of this.engines || []) agents.set(row.key, row.settings);
-    dev.agents = Object.fromEntries([...agents].map(([key, resolved]) => [key, this.agentSettings(key, dev, resolved)]));
-    Object.assign(dev, { model: "", effort: "", account: "" }, dev.agents[dev.engine]);
+    dev.agents = Object.fromEntries([...agents].map(([key, resolved]) => [key, this.agentSettings(key, dev, resolved, savedDevEngine)]));
+    Object.assign(dev, { model: "", effort: "" }, dev.agents[dev.engine]);
     return { lead, dev };
   }
   mergeAgents(next, before, now, edit) {
@@ -1264,12 +1178,17 @@ print(json.dumps([os.path.realpath(os.path.expanduser(p)) for p in sys.argv[1:]]
     for (const name of Object.keys(roles)) {
       const before = original[name], now = current[name], edit = roles[name];
       const next = { ...project[name] };
+      if (next.engine && next.engine !== "pi-bolt") {
+        next.engine = "pi-bolt";
+        delete next.model;
+        delete next.effort;
+        if (name === "dev") next.engines = ["pi-bolt"];
+      }
       const fields = barEdit ? Object.keys(edit)
-        : name === "dev" ? ["engine"] : ["engine", "model", "effort", "account", "mode"];
-      // Integration stays with the project's lead when Swap exchanges the engines.
+        : name === "dev" ? ["engine"] : ["engine", "model", "effort"];
       if (name === "lead" && this.part === "settings") fields.push("integration", "watch", "follow_ci");
       const devSettings = name === "dev" && this.part === "settings";
-      if (devSettings) fields.push("engines", "multi_account", "max_concurrent", "spread_load");
+      if (devSettings) fields.push("engines", "max_concurrent");
       for (const k of fields) {
         if (k === "decisions") {
           // A checkbox edits one key. Presets set every known key.
@@ -1286,8 +1205,8 @@ print(json.dumps([os.path.realpath(os.path.expanduser(p)) for p in sys.argv[1:]]
         // The default grants permission too. Save it with the first list, even when inherited from config.
         const saveDefault = devSettings && k === "engine" && edit.engines && !same(edit.engines, before.engines);
         const changed = saveDefault || !same(edit[k], before[k]);
-        // A model or account selected for one engine must never migrate to another on merge.
-        const paired = ["account", "model", "effort"].includes(k);
+        // A model or effort selected for one engine must never migrate to another on merge.
+        const paired = ["model", "effort"].includes(k);
         if (!changed && !(paired && edit.engine !== before.engine)) continue;
         if ((paired && now.engine !== before.engine && now.engine !== edit.engine)
             || (!same(now[k], before[k]) && !same(now[k], edit[k])))
@@ -1316,95 +1235,51 @@ print(json.dumps([os.path.realpath(os.path.expanduser(p)) for p in sys.argv[1:]]
       if (barEdit) Object.assign(this, { stateKey, stateFile: next, stateText: text });
       else {
         Object.assign(this, latest, { stateFile: next, stateText: text, leadBase: null });
-        // Swap reloads before restarting. Avoid a second reload from our own revision during Ctrl-C.
+        // Avoid a second reload from our own revision during Ctrl-C.
         if (this.part === "main" && this.leadOf(this.inTab()) && !this.restarting) this.settingsRev = rev;
       }
     }
     setShared("director.settings.rev", rev);
   }
-  // The environment takes precedence over this configured fallback (see prepareLead).
-  engineBase(engine, { config: c, commands }) {
-    const f = this.project;
-    if (commands?.[engine]?.trim()) return commands[engine];
-    const rule = (c.rules || [])
-      .filter((r) => r.prefix && r[engine]?.trim() && (f === r.prefix || f.startsWith(`${norm(r.prefix)}/`)))
-      .sort((a, b) => b.prefix.length - a.prefix.length)[0];
-    return rule?.[engine] || (c[engine]?.trim() ? c[engine] : engine);
-  }
   async prepareLead(snapshot) {
-    const { lead } = this.roles(snapshot);
-    // Use the bundled dev resolver for both launches. Only the selected command enters the view.
-    const result = await exec("python3", ["-I", "-c", `import json, os, runpy, shlex, sys
-engine, fallback, selected, root, *tools = sys.argv[1:]
+    // Use the bundled dev resolver for both launches. Only the resolved command enters the view.
+    const result = await exec("python3", ["-I", "-c", `import json, os, runpy, sys
+root, *tools = sys.argv[1:]
 missing = [os.path.basename(t) for t in tools if not os.path.isfile(t) or not os.access(t, os.R_OK)]
 dev = runpy.run_path(tools[0])
-words = dev["_envify"](shlex.split(os.environ.get("DIRECTOR_" + engine.upper()) or fallback))
-directory, absent = dev["lead_account"](engine, selected, words, root)
-print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", absent]))
-`, lead.engine, this.engineBase(lead.engine, snapshot), lead.account, this.project,
-      ...[...leadTools, "director-status", "director-accounts", "director-statusline"].map(toolPath)])
+words = dev["base_command"]("pi-bolt", root)
+print(json.dumps([words, missing, os.environ.get("SHELL") or "bash"]))
+`, this.project, ...[...leadTools, "director-status"].map(toolPath)])
       .catch(() => { throw new Error("Cannot run python3 to prepare the lead"); });
-    if (result.code !== 0) throw new Error(`Cannot parse the ${lead.engine} command. Check config.json and DIRECTOR_${lead.engine.toUpperCase()}.`);
-    const [words, dir, missing, shell, absent] = JSON.parse(result.stdout);
+    if (result.code !== 0) throw new Error("Cannot parse the pi-bolt command. Check config.json and DIRECTOR_PI_BOLT.");
+    const [words, missing, shell] = JSON.parse(result.stdout);
     snapshot.leadShellName = base(shell || "bash");
     snapshot.toolError = missing.length ? `Missing ${missing.join(", ")} in ${modDir()}/bin` : null;
-    if (absent) snapshot.notice = `Lead account folder not found: ${absent} (the default is used).`;
-    snapshot.leadAccount = { engine: lead.engine, selected: lead.account, dir };
-    snapshot.leadDir = dir;
-    snapshot.leadLabel = dir ? base(dir).replace(/^\./, "") : "default";
-    if (dir && !missing.includes("director-accounts")) {
-      try {
-        const accounts = JSON.parse((await tool("director-accounts", [], 5000)).stdout);
-        snapshot.leadLabel = accounts[lead.engine]?.find((a) => a.dir === dir)?.label || snapshot.leadLabel;
-      } catch { snapshot.toolError ||= "Cannot read accounts with director-accounts"; }
-    }
-    snapshot.leadBase = this.withAccount(words, lead.engine, dir);
-    snapshot.leadBase.argv = this.leadEngineFlags(lead, snapshot.leadBase.argv);
+    const prefix = ["env"];
+    if (appHome() !== `${home()}/.config/herdr-app`) prefix.push(`HERDR_APP_HOME=${appHome()}`);
+    snapshot.leadBase = { prefix, argv: words, path: null };
   }
-  // Keep requests in this dialog only. Replacing a map entry detaches a late reply, even for A → B → A.
+  // Keep requests in this dialog only. One Pi-Bolt catalog serves both roles.
   syncModelChoices(cx, draft) {
-    if (!cx) return;
-    const { lead } = draft;
-    const active = new Map(), requested = new Map();
-    const add = (role, engine, account) => {
-      if (!fullEngine(engine)) return;
-      const key = catalogKey(engine, account);
-      active.set(role, key);
-      if (this.activeModels?.get(role) !== key) requested.set(key, [engine, account]);
-    };
-    add("lead", lead.engine, this.leadAccountDir(lead));
-    add("dev", this.selectedAgent, this.teamAccount(this.selectedAgent, draft));
-    if (!this.activeModels) {
-      for (const { key, installed } of this.engines) {
-        if (installed && fullEngine(key)) {
-          const account = this.teamAccount(key, draft);
-          requested.set(catalogKey(key, account), [key, account]);
-        }
-      }
-    }
-    this.activeModels = active;
-    for (const [key, [engine, account]] of requested) {
-      const agy = engine === "agy";
-      if (agy && this.catalogs.get(key)?.loading) continue;
-      const entry = { loading: true, models: [], efforts: [] };
-      this.catalogs.set(key, entry);
-      if ([...active.values()].includes(key)) accountDefaults(cx, engine, account, true);
-      cx.spawn(async cx => {
-        try {
-          const args = ["models", "--engine", engine, "--account", tilde(account) || "default", "--json", "--details", "--refresh"];
-          const r = await tool("director-status", args, agy ? 45000 : 5000);
-          const data = r.code === 0 && JSON.parse(r.stdout);
-          if (!Array.isArray(data?.models)) throw new Error();
-          entry.models = data.models.filter(m => validText(m?.id));
-          for (const m of entry.models) if (Array.isArray(m.efforts)) m.efforts = [...new Set(m.efforts.filter(validText))];
-          entry.source = data.source;
-          entry.effortFallback = data.effort_fallback === true;
-          entry.efforts = Array.isArray(data.efforts) ? [...new Set(data.efforts.filter(validText))] : [];
-        } catch { entry.failed = true; }
-        entry.loading = false;
-        cx.notify();
-      });
-    }
+    if (!cx || this.catalogs?.get("pi-bolt")) return;
+    modelDefaults(cx, true);
+    const entry = { loading: true, models: [], efforts: [] };
+    this.catalogs.set("pi-bolt", entry);
+    cx.spawn(async cx => {
+      try {
+        const args = ["models", "--engine", "pi-bolt", "--json", "--details", "--refresh"];
+        const r = await tool("director-status", args, 5000);
+        const data = r.code === 0 && JSON.parse(r.stdout);
+        if (!Array.isArray(data?.models)) throw new Error();
+        entry.models = data.models.filter(m => validText(m?.id));
+        for (const m of entry.models) if (Array.isArray(m.efforts)) m.efforts = [...new Set(m.efforts.filter(validText))];
+        entry.source = data.source;
+        entry.effortFallback = data.effort_fallback === true;
+        entry.efforts = Array.isArray(data.efforts) ? [...new Set(data.efforts.filter(validText))] : [];
+      } catch { entry.failed = true; }
+      entry.loading = false;
+      cx.notify();
+    });
   }
   modelSelect(t, role, picker, defaults, pinned) {
     const choices = [{ value: "", label: defaultChoice(defaults.model), tip: "Use the engine default" }];
@@ -1417,134 +1292,59 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     }
     return this.settingsSelect(t, role, "model", { model: picker.current }, choices, picker.chooseModel);
   }
-  // withAccount has removed the env prefix. Follow known launchers only in command position:
-  // an opaque script can take "claude" or "codex" as data and owns its own permission flags.
-  engineOffset(engine, argv, catalog = false) {
-    let i = 0;
-    while (i < argv.length) {
-      if (catalog) {
-        // Herdr entries may have env prefixes even inside launchers. Mirror director-dev's command positions.
-        if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(argv[i])) { i++; continue; }
-        if (base(argv[i]) === "env") {
-          i++;
-          while (argv[i]?.startsWith("-") || /^[A-Za-z_][A-Za-z0-9_]*=/.test(argv[i]))
-            i += ["-u", "--unset", "-C", "--chdir", "-S", "--split-string", "-P"].includes(argv[i]) ? 2 : 1;
-          continue;
-        }
-      }
-      if (argv[i].startsWith("-")) return 0;
-      const program = base(argv[i++]);
-      if (program === engine) return i;
-      if (program === "mise") {
-        if (["exec", "x"].includes(argv[i])) {
-          const separator = argv.indexOf("--", i + 1);
-          if (separator < 0) return 0;
-          i = separator + 1;
-        } else if (argv[i] === "--") i++;
-      } else if (program === "npx" || program === "bunx") {
-        while (["-y", "--yes", "--bun"].includes(argv[i])) i++;
-        if (argv[i] === "--") i++;
-        const pkg = { claude: "@anthropic-ai/claude-code", codex: "@openai/codex" }[engine];
-        if (argv[i]?.startsWith("@")) return pkg && (argv[i] === pkg || argv[i].startsWith(pkg + "@")) ? i + 1 : 0;
-        if (argv[i]?.startsWith(engine + "@")) return i + 1;
-      } else return 0;
-    }
-    return 0;
-  }
-  // Normalize only the engine's options, leaving launcher arguments and opaque wrappers alone.
-  leadEngineFlags({ engine, mode, model, effort }, argv) {
-    const offset = this.engineOffset(engine, argv), claude = engine === "claude";
-    const out = argv.slice(0, offset || 1), safe = mode !== "yolo";
-    let settings, screen = false, bypass = false;
-    for (let i = out.length; i < argv.length; i++) {
-      const arg = argv[i];
-      const option = arg.match(/^(--[\w-]+|-[acms])(?:=(.*))?$/s) || arg.match(/^(-[acms])(.+)$/s);
-      if (!option) { out.push(arg); continue; }
-      const [, name, inline] = option;
-      const value = inline ?? argv[i + 1];
-      const dropValue = () => { if (inline === undefined && value !== undefined) i++; };
-      if ((model && ["-m", "--model"].includes(name)) || (effort && name === "--effort")) { dropValue(); continue; }
-      if (!claude && ["-c", "--config"].includes(name)) {
-        const key = value?.split("=")[0].trim().replace(/['"]/g, "");
-        const setting = value?.slice(value.indexOf("=") + 1).trim().replace(/['"]/g, "");
-        const unsafe = (key === "approval_policy" && setting === "never") || (key === "sandbox_mode" && setting === "danger-full-access");
-        if ((effort && key === "model_reasoning_effort") || (model && key === "model")
-            || (offset && safe && unsafe)) {
-          dropValue(); continue;
-        }
-        if (key === "tui.alternate_screen") screen = true;
-      }
-      if (offset) {
-        if (name === "--yolo" || name === "--dangerously-skip-permissions" || name === "--dangerously-bypass-approvals-and-sandbox") continue;
-        if (safe && (name.startsWith("--dangerously-") || name === "--allow-dangerously-skip-permissions" || name === "--full-auto")) continue;
-        if (safe && !claude && ((["-a", "--ask-for-approval"].includes(name) && value === "never")
-            || (["-s", "--sandbox"].includes(name) && value === "danger-full-access"))) { dropValue(); continue; }
-        if (claude && name === "--permission-mode" && value === "bypassPermissions") {
-          if (safe) { dropValue(); continue; }
-          bypass = true;
-        }
-        if (claude && name === "--settings") {
-          if (!value) throw new Error("Missing Claude --settings value");
-          settings = value;
-          dropValue(); continue;
-        }
-      }
-      out.push(arg);
-    }
-    if (offset && !safe && !bypass) out.push(claude ? "--dangerously-skip-permissions" : "--dangerously-bypass-approvals-and-sandbox");
-    if (offset && !claude) {
-      if (!out.includes("--no-daemon")) out.push("--no-daemon");
-      if (!out.includes("--no-alt-screen") && !screen) out.push("-c", 'tui.alternate_screen="never"');
-    }
-    if (offset && claude) {
-      // A settings file belongs to the user. For inline JSON, merge our status line into their object.
-      if (!settings || settings.trimStart().startsWith("{")) {
-        let data;
-        try { data = JSON.parse(settings || "{}"); } catch { throw new Error("Invalid Claude --settings JSON"); }
-        if (safe && data.permissions?.defaultMode === "bypassPermissions") delete data.permissions.defaultMode;
-        data.statusLine = { type: "command", command: `python3 ${quote(toolPath("director-statusline"))}`, padding: 0, refreshInterval: 10 };
-        settings = JSON.stringify(data);
-      }
-      out.push("--settings", settings);
-    }
-    if (model) out.push(claude ? "--model" : "-m", model);
-    if (effort) out.push(...(claude ? ["--effort", effort] : ["-c", `model_reasoning_effort=${JSON.stringify(effort)}`]));
-    return out;
-  }
   leadCommand({ lead }, resume, stamp = true) {
     const { prefix, argv } = this.leadBase;
-    const build = (extra) => [...prefix.map(quote), 'PATH="$lead_path"', ...[...argv, ...extra].map(quote)].join(" ");
     const prompt = this.prompts?.[lead.engine];
-    const claude = lead.engine === "claude";
-    const system = claude && prompt ? ["--append-system-prompt", prompt] : [];
-    const fresh = build(!claude && prompt ? [prompt] : system);
-    if (!stamp) return fresh; // Compare an older guarded launcher during pane adoption.
-    // The split knows its terminal address only once Bash runs. Stamp before the agent can call either CLI.
-    const account = claude ? `CLAUDE_CONFIG_DIR=${quote(this.leadDir || "")} ` : "";
-    // Record one argument we actually send on this path. Never copy env, option values or prompts into the stamp.
-    const program = base(argv[0]);
+    const freshId = uuid();
+    const flags = (sessionFlag, sessionValue) => {
+      let out = [...argv];
+      out = dropOption(out, ["--session", "--session-id", "--append-system-prompt"]);
+      if (lead.model) out = dropOption(out, ["--model"]);
+      if (lead.effort) out = dropOption(out, ["--thinking"]);
+      if (!out.includes("--herdr-pi")) out.push("--herdr-pi");
+      if (lead.model) out.push("--model", lead.model);
+      if (lead.effort) out.push("--thinking", lead.effort);
+      out.push(sessionFlag, sessionValue);
+      if (prompt) out.push("--append-system-prompt", prompt);
+      return out;
+    };
+    const build = (args) => [...prefix.map(quote), 'PATH="$lead_path"', ...args.map(quote)].join(" ");
+    const fresh = build(flags("--session-id", freshId));
+    if (!stamp) return fresh;
+    let pi = 0;
+    if (base(argv[0]) === "env") {
+      pi = 1;
+      while (pi < argv.length) {
+        const w = argv[pi];
+        if (w === "--") { pi++; break; }
+        if (["-u", "--unset", "-C", "--chdir", "-S", "--split-string", "-P"].includes(w)) { pi += 2; continue; }
+        if (w.startsWith("-") || /^[A-Za-z_]\w*=/.test(w)) { pi++; continue; }
+        break;
+      }
+    } else {
+      while (pi < argv.length && /^[A-Za-z_]\w*=/.test(argv[pi])) pi++;
+    }
+    const program = base(argv[pi] ?? argv[0]);
     let launcher = program;
     if (program === "mise") {
-      const task = argv[1] === "run" ? argv[2] : argv[1];
-      if (/^[\w][\w.:-]*$/.test(task || "")) launcher += (argv[1] === "run" ? " run " : " ") + task;
-    } else if (["bash", "sh", "zsh"].includes(program) && argv[1] && !argv[1].startsWith("-")) {
-      launcher += " " + base(argv[1]);
+      const task = argv[pi + 1] === "run" ? argv[pi + 2] : argv[pi + 1];
+      if (/^[\w][\w.:-]*$/.test(task || "")) launcher += (argv[pi + 1] === "run" ? " run " : " ") + task;
+    } else if (["bash", "sh", "zsh"].includes(program) && argv[pi + 1] && !argv[pi + 1].startsWith("-")) {
+      launcher += " " + base(argv[pi + 1]);
     }
     const register = action => {
-      const command = `${account}python3 ${quote(toolPath("director-dev"))} _lead ${action} ${quote(settingsDir())} ${quote(this.project)} ${lead.engine}`;
+      const command = `python3 ${quote(toolPath("director-dev"))} _lead ${action} ${quote(settingsDir())} ${quote(this.project)} ${lead.engine}`;
       if (action === "end" || program === lead.engine) return command;
       let check;
       if (action === "resume") check = "resume";
-      else if (claude && prompt) check = "system";
       else if (prompt?.includes("director-dev")) check = "playbook";
       else if (lead.model) check = "model";
       else if (lead.effort) check = "effort";
-      else if (claude && this.engineOffset(lead.engine, argv) && argv.includes("--settings")) check = "settings";
       else if (prompt) check = "argument";
       return check ? `${command} --wrapper ${quote(check + ":" + launcher)}` : command;
     };
     const start = `${register("start")}; ${fresh}`;
-    const run = resume ? `${register("resume")}; ${build([...system, claude ? "--resume" : "resume", resume])} || { ${start}; }` : start;
+    const run = resume ? `${register("resume")}; ${build(flags("--session", resume))} || { ${start}; }` : start;
     return `${run}\n${register("end")}`;
   }
   async loadPrompts() {
@@ -1555,17 +1355,10 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
       + "Run `director-dev context` and read the handoff before acting.";
     try {
       const current = await readTextFile(`${dir}/LEAD.md`);
-      const book = current ?? await readTextFile(`${legacy}/LEAD.md`);
       const path = `${current == null ? legacy : dir}/LEAD.md`;
-      if (!book) this.notice = `Missing lead playbook in ${dir}`;
-      const read = async (engine) => {
-        const name = `${engine}-lead-prompt.md`;
-        const text = await readTextFile(`${dir}/${name}`) ?? await readTextFile(`${legacy}/${name}`) ?? fallback;
-        return text.replace(/{{(PROJECT|LEAD_MD)}}/g, (_, key) => key === "PROJECT" ? this.folder() : path).trim();
-      };
-      const core = await read("claude");
-      this.prompts = { codex: (await read("codex")).replace("{{CORE}}", () => core),
-        claude: book ? core + "\n\n" + book : core };
+      if (!current) this.notice = `Missing lead playbook in ${dir}`;
+      const text = await readTextFile(`${dir}/lead-prompt.md`) ?? await readTextFile(`${legacy}/lead-prompt.md`) ?? fallback;
+      this.prompts = { "pi-bolt": text.replace(/{{(PROJECT|LEAD_MD)}}/g, (_, key) => key === "PROJECT" ? this.folder() : path).trim() };
     } catch { this.notice = `Cannot read lead prompts in ${dir}`; }
   }
   // Both entry points run Bash. Only the first one needs to leave a shell behind.
@@ -1592,70 +1385,12 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     return ["bash", "-c", `${cd}\n${first ? `(\n${script}\n)\n${shell}` : script}`];
   }
 
-  // Account selection wins over both inherited values and quoted env assignments.
-  withAccount(w, engine, dir, legacy = false) {
-    const v = ACCOUNT_ENV[engine], opts = [], sets = [];
-    let i = 0, head, path;
-    const assignment = (s) => /^[A-Za-z_][A-Za-z0-9_]*=/.test(s);
-    while (i < w.length) {
-      const s = w[i++];
-      if (assignment(s)) {
-        if (s.startsWith("PATH=")) path = s.slice(5);
-        else if (!s.startsWith(v + "=")) sets.push(s);
-      } else if (/(^|\/)env$/.test(s)) {
-        head = s;
-        while (w[i]?.startsWith("-")) {
-          const opt = w[i++];
-          if (opt === "--") break;
-          if (["-u", "--unset", "-P"].includes(opt)) {
-            if (i >= w.length) throw new Error("Missing env option value");
-            if (opt === "-P" || w[i] !== v) opts.push(opt, w[i]);
-            i++;
-          } else if (/^(?:-S|-C|--split-string|--chdir)/.test(opt)) {
-            throw new Error("Lead commands cannot use env --chdir or --split-string");
-          } else if (opt !== "-u" + v && opt !== "--unset=" + v) opts.push(opt);
-        }
-      } else { i--; break; }
-    }
-    if (!w[i]) throw new Error("Missing lead command");
-    if (dir) sets.push(`${v}=${dir}`);
-    else opts.push("-u", v);
-    if (!legacy && appHome() !== `${home()}/.config/herdr-app`) sets.push(`HERDR_APP_HOME=${appHome()}`);
-    return { prefix: [head || "env", ...opts, ...sets], argv: w.slice(i), path };
-  }
-  loadAccounts(cx) {
+  initMenus(cx) {
     this.catalogs = new Map();
     this.menus = {};
-    for (const id of ["s-lead-account", "s-dev-account", "s-lead-model", "s-dev-model"]) {
+    for (const id of ["s-lead-model", "s-dev-model"]) {
       this.menus[id] = { trigger: cx.focus_handle(), list: cx.focus_handle(), scroll: ScrollHandle.new() };
     }
-    cx.spawn(async (cx) => {
-      try { const r = await tool("director-accounts", [], 5000); this.accounts = JSON.parse(r.stdout || "{}"); } catch { this.accounts = null; }
-      cx.notify();
-    });
-  }
-  // Keep following the lead or command ("") distinct from forcing the engine's own folder ("default").
-  // A saved folder that is not listed shows as "(missing)" once the list is known (director-dev ignores it for devs).
-  accountChoices(role, R) {
-    const list = Array.isArray(this.accounts?.[R.engine]) ? this.accounts[R.engine] : null;
-    const out = (list || []).map((a) => ({ value: a.default ? "" : a.dir, label: a.default ? `${a.label} (default)` : a.label, tip: a.dir }));
-    if (!out.length) out.push({ value: "", label: "Default", tip: `${home()}/.${R.engine}` });
-    const cur = R.account || "";
-    const command = this.engines?.find(e => e.key === R.engine)?.command_account;
-    const follow = role === "dev" && R.engine === this.draft.lead.engine;
-    if (follow || (role === "lead" && command)) {
-      const folder = follow ? this.leadAccountDir(this.draft.lead) : command;
-      const label = (list || []).find(a => a.dir === tilde(folder))?.label || (folder ? base(folder) : "default");
-      out[0].value = "default";
-      out.unshift({ value: "", label: follow ? `Same as lead · ${label}` : `From command · ${label}`,
-        tip: folder || out[0].tip });
-    } else if (cur === "default") out[0].value = "default";
-    if (cur && !out.some((c) => c.value === cur)) {
-      out.push(list?.length
-        ? { value: cur, label: `${base(cur)} (missing)`, tip: `${cur}: not found, the default is used` }
-        : { value: cur, label: base(cur), tip: cur });
-    }
-    return out;
   }
 
   // ── Launcher copy: open (or show) the real tab of the shown space, then close itself ──
@@ -1762,7 +1497,6 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     this.leadViewRoot = null;
     this.live.brief = this.live.message = this.live.viewRequest = this.live.recheck = null;
     this.openBarMenu = null;
-    this.swapArmed = 0;
     this.live.batch = null;
     this.live.review = {};
     this.project = this.leadBase = this.prompts = null;
@@ -1821,37 +1555,8 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     return Boolean(me) && spaces().find((x) => x.active)?.tabs?.find((x) => x.active)?.id === me.tab;
   }
   legacyLead(argv) {
-    if (argv?.length !== 3 || argv[0] !== "bash" || argv[1] !== "-c" || typeof argv[2] !== "string") return false;
-    // Guarded launches also existed before split markers. Never match the bare shell used on settings errors.
-    const prepared = this.ready && this.leadBase && !this.settingsError && !this.loadingSettings;
-    if (prepared && argv[2].startsWith("cd -- ") && (argv[2] === this.leadArgv()[2]
-        || argv[2] === this.leadArgv(null, true, false)[2])) return true;
-    const script = argv[2], end = '; exec "${SHELL:-bash}" -i';
-    const prefix = script.match(/^cd '(?:[^']|'\\'')*' \|\| exit 1; /);
-    if (!prefix || !script.endsWith(end)) return false;
-    // Check the command position, since even an unrelated prompt or path can mention an engine.
-    const command = script.slice(prefix[0].length, -end.length);
-    const words = (s) => s.match(/(?:[^\s'"\\]+|'[^']*'|"(?:[^"\\]|\\.)*"|\\.)+/g) || [];
-    try {
-      const { argv: args } = this.withAccount(words(command), "claude", "");
-      const unquoted = args.map((w) => w.replace(/^(['"])(.*)\1$/, "$2"));
-      if (LEAD_ENGINES.some((engine) => this.engineOffset(engine, unquoted))) return true;
-      if (!prepared) return false;
-      // Reconstruct the old opaque wrapper invocation for comparison only. Never run these shell words.
-      const { lead } = this.roles(), claude = lead.engine === "claude";
-      const old = this.withAccount(words(this.engineBase(lead.engine, this)), lead.engine,
-        this.leadDir ? quote(lead.account) : "", true);
-      const parts = [...old.prefix, ...old.argv];
-      if (claude) parts.push("--settings", quote(JSON.stringify({
-        statusLine: { type: "command", command: "director-statusline", padding: 0, refreshInterval: 10 }
-      })));
-      if (lead.model) parts.push(claude ? "--model" : "-m", quote(lead.model));
-      if (lead.effort) parts.push(claude ? "--effort" : "-c", quote(claude ? lead.effort : `model_reasoning_effort="${lead.effort}"`));
-      const prompt = this.prompts?.[lead.engine];
-      if (prompt) parts.push(...(claude ? ["--append-system-prompt"] : []),
-        quote(prompt.replaceAll(modDir() + "/lead/", () => settingsDir() + "/lead/")));
-      return command === parts.join(" ");
-    } catch { return false; }
+    // Pi-Bolt leads are only adopted through their own split marker.
+    return false;
   }
   adoptLegacy(tab, all) {
     const candidates = { lead: [], feed: [] };
@@ -2391,30 +2096,21 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     const lead = this.leadOf(this.inTab()), folder = this.folder(), target = this.owned.lead;
     const addrs = [lead?.terminal, ...devs.map((d) => d.address)].filter(Boolean);
     const roles = this.ready && !this.settingsError ? this.roles() : null;
-    // The Dev Team header shows each allowed full engine's account usage, except with multiple account devs.
-    const team = roles && !this.teamMulti(roles) ? this.teamEngines(roles).filter((a) => a.allowed && fullEngine(a.key))
-      .map((a) => [a.key, this.teamAccount(a.key, roles)]) : [];
     const root = this.project;
     this.polling = true;
     cx.spawn(async (cx) => {
       try {
-        // The team header shows even with no dev running: each engine's account and its last known usage.
         const ask = async (args) => {
           const r = await tool("director-status", args, 5000);
           if (r.code !== 0 || !r.stdout) throw new Error();
           return JSON.parse(r.stdout);
         };
-        const profile = async ([engine, account]) => {
-          let dir = tilde(account);
-          if (dir && dir !== "default" && (await exec("test", ["-d", dir], { timeout: 1000 })).code !== 0) dir = "";
-          return [engine, { account, profile: await ask(["--profile", engine, ...(dir && dir !== "default" ? ["--account", dir] : [])]) }];
-        };
-        const [got, ...profiles] = await Promise.all([addrs.length ? ask(addrs) : {}, ...team.map(profile)]);
+        const got = addrs.length ? await ask(addrs) : {};
         if (got === null) throw new Error("director-status failed");
         if (this.exiting || live.get(this.spaceId) !== this.live || this.folder() !== folder) return;
         const current = this.leadOf(this.inTab());
         if (current?.terminal !== lead?.terminal) return;
-        this.live.batch = { lead: lead?.terminal, status: got, profiles: Object.fromEntries(profiles) };
+        this.live.batch = { lead: lead?.terminal, status: got };
         redraw();
         this.statusMissing = false;
         const st = got[lead?.terminal];
@@ -2425,32 +2121,12 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
       cx.notify();
     });
   }
-  // Plan usage for the side panel's card, from the last poll: the accounts the Dev Team header reads, then the
-  // lead's own when it runs on another one. Only rows with usage data: [{engine, name, account, limits, roles}].
-  planUsage() {
-    const batch = live.get(this.space()?.id)?.batch;
-    if (!batch) return null;
-    const rows = new Map();
-    const add = (engine, account, limits, role) => {
-      if (!engine || !usageLimits(limits).length) return;
-      const key = `${engine}\0${account?.dir ?? ""}`;
-      const row = rows.get(key);
-      if (row) { if (!row.roles.includes(role)) row.roles.push(role); return; }
-      rows.set(key, { engine, name: this.engineName(engine), roles: [role], limits: usageLimits(limits),
-        account: account?.label ? { label: account.label, default: account.default === true } : null });
-    };
-    for (const [engine, entry] of Object.entries(batch.profiles || {}))
-      if (entry?.profile?.engine === engine) add(engine, entry.profile.account, entry.profile.limits, "devs");
-    const lead = batch.status?.[batch.lead];
-    add(lead?.engine, lead?.account, lead?.limits, "lead");
-    return [...rows.values()];
-  }
   statusOf(addr) {
     const s = live.get(this.space()?.id)?.batch;
     return addr ? s?.status?.[addr] || null : null;
   }
 
-  // ── Lead control: start, restart on its session with the saved settings, swap roles ──
+  // ── Lead control: start and restart on its session with the saved settings ──
   // Observe the same lead session continuously, including while a scan or an hc lookup is in flight.
   eventLead(playbook = false) {
     const pane = this.leadOf(this.inTab()), engine = engineIn(pane);
@@ -2771,9 +2447,8 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
   }
 
   leadSummary(lead, cx) {
-    const mode = this.modeChoices(lead.engine).find((m) => m.value === lead.mode);
-    const model = concrete(lead.model) || accountDefaults(cx, lead.engine, this.leadDir ?? lead.account).model || "Default";
-    return `${this.engineName(lead.engine)} · account ${this.leadLabel} · ${mode.label} · model ${model}`;
+    const model = concrete(lead.model) || modelDefaults(cx).model || "Default";
+    return `${this.engineName(lead.engine)} · model ${model}`;
   }
   paneShell(pane) {
     if (pane?.program?.shell !== true) return false;
@@ -2883,9 +2558,9 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
   // One private record per space, independent of Herdr's props-based localStorage key.
   sessionPath() { return `${settingsDir()}/lead-sessions/${encodeURIComponent(this.spaceId)}.json`; }
   async saveLeadSession({ terminal, marker, created }, st, reopen = false) {
-    if (!leadEngine(st?.engine) || !validText(st.session_id) || !validText(st.account?.dir)) return;
+    if (!leadEngine(st?.engine) || !validText(st.session_id)) return;
     const text = JSON.stringify({ folder: this.folder(), terminal, marker, created,
-      engine: st.engine, account: { dir: st.account.dir }, session_id: st.session_id, reopen: reopen || undefined }) + "\n";
+      engine: st.engine, session_id: st.session_id, reopen: reopen || undefined }) + "\n";
     if (text === this.lastSessionText) return;
     try {
       const path = this.sessionPath(), old = await readTextFile(path);
@@ -2906,11 +2581,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     } catch { return null; }
   }
   async matchingSession(st, engine) {
-    if (st?.engine !== engine || !validText(st.session_id) || !validText(st.account?.dir)) return null;
-    const dir = this.leadDir || `${home()}/.${engine}`;
-    // test -ef follows symlinks, including a symlinked default folder.
-    const same = await exec("test", [dir, "-ef", st.account.dir], { timeout: 500 });
-    return same.code === 0 ? st.session_id : null;
+    return st?.engine === engine && leadEngine(engine) && validText(st.session_id) ? st.session_id : null;
   }
   async leadStatus(terminal) {
     // The header can still describe a previous process in this same pane. Sample before quitting.
@@ -3033,29 +2704,6 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
         this.notice = "The lead did not return to its shell. Quit it, then use Start lead.";
       } catch (e) { modFault(root, "lead", e); this.notice = "Could not restart the lead. Check its terminal."; }
       finally { this.restarting = null; cx.notify(); }
-    });
-  }
-  swapRoles(cx) {
-    const { dev } = this.roles();
-    if (!leadEngine(dev.engine) || dev.mode === "auto") return;
-    if (!this.swapArmed || Date.now() - this.swapArmed >= 4000) {
-      const armed = this.swapArmed = Date.now();
-      cx.timer.after(4000, cx => { if (this.swapArmed === armed) { this.swapArmed = 0; cx.notify(); } });
-      cx.notify();
-      return;
-    }
-    this.swapArmed = 0;
-    this.openBarMenu = null;
-    cx.notify();
-    if (this.settingsError || this.restarting || this.loadingSettings) return;
-    const original = this.roles();
-    cx.spawn(async (cx) => {
-      const { lead, dev } = original;
-      const shared = lead.engine === dev.engine && !dev.multi_account?.enabled;
-      try { await this.saveRoles({ lead: shared ? { ...dev, account: lead.account } : dev,
-        dev: shared ? { ...lead, account: dev.account } : lead }, original); }
-      catch (e) { this.notice = e.message; cx.notify(); return; }
-      this.restartLead(cx, "Roles swapped");
     });
   }
   openSettings() {
@@ -3610,8 +3258,8 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
         const agent = engineIn(this.leadOf(this.inTab()));
         const session = saved && saved.folder === folder && saved.terminal === target.terminal
           && saved.marker === target.marker && saved.created === target.created && (!agent || agent === saved.engine)
-          && leadEngine(saved.engine) && validText(saved.account?.dir) && validText(saved.session_id)
-          ? { engine: saved.engine, session_id: saved.session_id, account: { dir: saved.account.dir } } : null;
+          && leadEngine(saved.engine) && validText(saved.session_id)
+          ? { engine: saved.engine, session_id: saved.session_id } : null;
         const r = await exec("python3", ["-I", modDir() + "/brief.py", brief.root, folder, JSON.stringify(session)], { timeout: 3500 });
         if (r.code !== 0 || this.live.brief !== brief || target !== this.owned.lead) return;
         brief.files = JSON.parse(r.stdout);
@@ -3796,6 +3444,58 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     const sig = TicketsPart.devSig(this.devs(terminals()));
     if (sig !== this.boardSig) { this.boardSig = sig; cx.notify(); }
   }
+  openRsi() {
+    const space = this.space();
+    if (!space || this.closed) return;
+    const data = live.get(this.spaceId);
+    if (!data) return;
+    const pane = rsiIn(space);
+    if (pane) {
+      data.openingRsi = null;
+      return run("tab.select", { id: pane.tab });
+    }
+    if (Date.now() < data.openingRsi) return;
+    data.openingRsi = Date.now() + 3000;
+    run("tab.new", { space: space.id, mod: MOD, name: RSI_TITLE,
+      props: { space: space.id, folder: this.folder(), part: "rsi" } });
+  }
+  visibleRsi(space = this.space()) {
+    if (window()?.visible === false) return;
+    if (!space?.active) return;
+    const tab = space.tabs.find(t => t.active);
+    return tab && panes().find(p => p.tab === tab.id && isRsi(p, tab) && (!tab.zoomed || p.zoomed));
+  }
+  syncRsi(cx, mount = false) {
+    if (this.closed) return;
+    const space = this.space();
+    const pane = mount ? rsiIn(space) : this.visibleRsi(space);
+    if (!mount && !pane) return;
+    const data = live.get(this.spaceId);
+    if (data?.openingRsi && pane) data.openingRsi = null;
+    if (pane && pane.name !== RSI_TITLE) run("pane.rename", { pane: pane.id, name: RSI_TITLE });
+    const folder = this.panelFolder();
+    if (!this.rsi || this.rsiFolder !== folder) {
+      this.rsi?.close();
+      this.rsiFolder = folder;
+      this.rsi = new RsiPart(folder);
+      this.rsi.poll(cx, true);
+      cx.notify();
+      return;
+    }
+    this.rsi.poll(cx);
+  }
+  renderRsi(t) {
+    if (!this.rsi) return div().p(10).text_size(12).text_color(t.dim).child("Loading RSI workbench…");
+    return v_flex().size_full().min_h(0).on_size_change((size, cx) => this.measureBar(size, cx))
+      .child(this.navigation(t)).child(div().flex_1().min_h(0).child(this.rsi.render(t, this)));
+  }
+  rsiButton(t, compact) {
+    const active = Boolean(this.rsi);
+    const open = () => { if (!this.rsi) this.openRsi(); };
+    return navTab(t, this, "director-rsi", "RSI", active, open, null,
+      { icon: directorIcon(t, "sparkle", active ? t.text : t.secondary), compact })
+      .tooltip("Open Director RSI workbench · overnight self-improvement loops");
+  }
   renderBoard(t) {
     // On return to a hidden tab, don't offer edits on the old project before the next timer tick.
     if (this.boardNeedsProject()) return div().p(10).text_size(12).text_color(this.boardError ? t.ansi1 : t.dim)
@@ -3844,13 +3544,15 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
 
   navigation(t, roles) {
     const width = this.barSpace(), compact = width < 960, small = width < 720;
-    const folder = this.boardFolder || this.folder(), version = this.versionInfo();
+    const tabTitle = this.board ? BOARD_TITLE : this.rsi ? RSI_TITLE : TAB_NAME;
+    const isSubTab = Boolean(this.board || this.rsi);
+    const folder = this.boardFolder || this.rsiFolder || this.folder(), version = this.versionInfo();
     const tag = this.board ? this.board.tag : roles && this.projectFolder === folder && projectTag(this);
     const label = tag && tag !== "none" && projectTags[tag];
     const title = h_flex().id("director-title").gap(8).items_center().flex_none()
-      .tooltip((version?.tip || (this.board ? BOARD_TITLE : TAB_NAME)) + (label && width < 560 ? " · " + label : ""))
+      .tooltip((version?.tip || tabTitle) + (label && width < 560 ? " · " + label : ""))
       .child(directorMark(t, { size: small ? 24 : 32 }))
-      .when(!small, el => el.child(div().text_size(24).font_bold().child(this.board ? BOARD_TITLE : TAB_NAME)));
+      .when(!small, el => el.child(div().text_size(24).font_bold().child(tabTitle)));
     const left = h_flex().flex_1().min_w(0).gap(12).items_center().overflow_hidden().child(title)
       .when(width >= 560, el => el.child(h_flex().id("director-project").min_w(0).gap(8).items_center()
         .border_l_1().border_color(t.stroke).pl(12).tooltip(folder)
@@ -3863,22 +3565,22 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     }
     const space = this.space(), overview = space && this.barIn(space);
     const tabs = h_flex().role("tab_list").flex_none().items_center()
-      .child(navTab(t, this, "director-overview", "Overview", !this.board,
+      .child(navTab(t, this, "director-overview", "Overview", !isSubTab,
         overview ? () => run("tab.select", { id: overview.tab }) : null, null,
-        { icon: directorIcon(t, "overview", this.board ? t.secondary : t.text), compact }).tooltip("Overview · Lead terminal"))
-      .child(this.boardButton(t, compact)).child(this.decisionButton(t, compact));
+        { icon: directorIcon(t, "overview", isSubTab ? t.secondary : t.text), compact }).tooltip("Overview · Lead terminal"))
+      .child(this.boardButton(t, compact)).child(this.decisionButton(t, compact)).child(this.rsiButton(t, compact));
     const actions = h_flex().flex_1().min_w(0).gap(4).items_center().justify_end();
     if (version) actions.child(data(t, version.short, 11).id("director-version").min_w(0).truncate()
       .max_w(Math.min(96, width * 0.12)).text_color(t.muted).tooltip(version.tip));
-    if (!this.board) {
+    if (!isSubTab) {
       actions.child(this.updateButton(t))
         .child(iconButton(t, this, "director-files", directorIcon(t, "panel", this.filesWanted() ? t.action : t.secondary),
-          "Side panel · Show or hide files, tickets and usage", (_event, cx) => this.toggleFiles(cx))
+          "Side panel · Show or hide files and tickets", (_event, cx) => this.toggleFiles(cx))
           .when(this.filesWanted(), el => el.bg(t.selected).border_color(t.action)));
     }
     actions.child(iconButton(t, this, "director-preferences", directorIcon(t, "settings", t.text),
       "Settings", () => this.openSettings()));
-    if (!this.board) actions.child(this.barMenu(t, roles));
+    if (!isSubTab) actions.child(this.barMenu(t, roles));
     return h_flex().id("director-navigation").flex_none().h(52).items_center().px(small ? 8 : 20)
       .gap(8).bg(t.panel).text_color(t.text).border_b_1().border_color(t.stroke)
       .child(left).child(tabs).child(actions.when(width < 1100, el => el.flex_none()))
@@ -3909,71 +3611,8 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     const p = Math.max(0, Math.min(100, pct || 0)), color = p > 85 ? t.ansi1 : p > 60 ? t.ansi3 : t.ansi2;
     return div().flex_none().w(46).h(6).rounded(3).bg(t.selected).child(div().h_full().rounded(3).w(Math.max(2, Math.round(46 * p / 100))).bg(color));
   }
-  badgeTip(engine, acc, reported) {
-    const name = this.engineName(engine, reported);
-    return `${name}${acc ? ` · account ${acc.label} (${acc.dir})` : ""}`;
-  }
-  // ── Per-engine terms (also used by Settings) ──
-  modeChoices(engine) {
-    if (!fullEngine(engine)) return [
-      { value: "yolo", label: "yolo", tip: "Adds known auto-approval flags when available" },
-      { value: "safe", label: "safe", tip: "Adds no flags. The command may still allow automatic approval." },
-    ];
-    if (engine === "agy") return [
-      { value: "yolo", label: "Skip permissions", tip: "--dangerously-skip-permissions: Antigravity approves every tool request" },
-      { value: "safe", label: "Agent mode", tip: "Antigravity's own agent mode (Auto by default: edits and safe commands run without asking)" },
-    ];
-    return engine === "codex"
-      ? [{ value: "yolo", label: "Full access", tip: "--dangerously-bypass-approvals-and-sandbox: no approvals, no sandbox" },
-        { value: "safe", label: "Default approvals", tip: "Codex's approvals and sandbox from its own config" }]
-      : [{ value: "yolo", label: "Bypass permissions", tip: "--dangerously-skip-permissions: Claude Code acts without asking" },
-        { value: "safe", label: "Default permissions", tip: "Claude Code asks before edits and commands" }];
-  }
-  termsFor(engine) {
-    return engine === "codex" ? { effort: "Reasoning", mode: "Approvals" } : { effort: "Effort", mode: "Permissions" };
-  }
-  // How the session asks before acting: Claude's permission mode, Codex's access preset; else the mode Director set.
-  accessOf(st) {
-    if (!fullEngine(st.engine)) return null;
-    if (st.mode === "auto" && leadEngine(st.engine)) return engineReview(st.engine);
-    if (st.engine === "codex") {
-      if (st.approval || st.sandbox) return codexAccess(st.approval, st.sandbox);
-      const m = this.modeChoices("codex").find((c) => c.value === st.mode);
-      return m ? { label: m.label, tip: m.tip, danger: st.mode === "yolo" } : null;
-    }
-    if (st.permission_mode) return claudePermission(st.permission_mode);
-    const m = this.modeChoices(st.engine).find((c) => c.value === st.mode);
-    return m ? { label: m.label, tip: m.tip, danger: st.mode === "yolo" } : null;
-  }
-  limitText(l) {
-    const reset = fmtReset(l.resets_at), pace = usagePaceText(l), status = usageStatus([l]);
-    return `${limitTip(l.label)} · ${l.percent}% used${pace ? ` · ${pace}` : ""}${reset ? ` · resets ${reset}` : ""}`
-      + (status && status.level !== "ok" ? `\n${status.text}` : "");
-  }
-  limitChip(t, l, compact) {
-    // Coloured by the verdict too (terms.js): on course to run out reads like 75 % used, nearly out like 90 %.
-    const used = Math.max(0, Math.min(1, l.percent / 100));
-    const heat = Math.max(used, { ok: 0, high: 0.75, out: 0.9 }[usageLevel(l)]);
-    const color = heat < 0.7 ? t.dim : heat < 0.9 ? t.ansi3 : t.ansi1;
-    const chip = h_flex().flex_none().items_center().tooltip(this.limitText(l));
-    if (compact) return chip.whitespace_nowrap().text_color(color)
-      .child(`${l.label === "week" ? "wk" : l.label} ${Math.round(l.percent)}%`);
-    const track = div().flex_none().w(38).h(7).rounded(3).bg(heat < 0.7 ? t.selected : color + "32");
-    if (used < 1) track.child(div().h_full().rounded(3).w(Math.max(2, 38 * (1 - used))).bg(color));
-    return chip.gap(4).text_color(t.dim).child(l.label).child(track);
-  }
-  skillPill(t, skill, working) {
-    // Highlighted: the skill in use is what tells you how the session is working right now; a gear turns while it does.
-    const c = t.ansi5 || t.accent;
-    const pill = h_flex().min_w(40).px(6).gap(4).h(18).items_center().rounded(5).text_size(11).font_semibold()
-      .border_1().border_color(c).text_color(c).tooltip(working ? "Skill in use (the last one loaded) · working" : "Skill in use (the last one loaded)")
-      .when(working, (el) => el.child(svg("mods/director/gear.svg").size(11).flex_none().text_color(c).when(!t.reducedMotion, gear => gear.spin(1800))))
-      .child(div().min_w(0).truncate().child(`skill: ${cut(skill, 24)}`));
-    return /^#[0-9a-fA-F]{6}$/.test(c || "") ? pill.bg(c + "26") : pill;
-  }
-  accountPill(t, acc) {
-    const tip = `${acc.dir}${acc.default ? " (default)" : ""}`;
-    return this.pill(t, acc.label, t.accent, tip).min_w(52).max_w(210);
+  badgeTip(engine, reported) {
+    return this.engineName(engine, reported);
   }
   placeLabel(t, place) {
     const { cwd, root, repo_name, branch, worktree } = place;
@@ -4003,6 +3642,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     if (this.part === "exit") return this.renderExit(t);
     if (this.part === "away") return this.renderAway(t);
     if (this.part === "board") return this.renderBoard(t);
+    if (this.part === "rsi") return this.renderRsi(t);
     if (this.filesFolder && this.filesFolder !== this.panelFolder() && this.sub.tickets?.form) {
       return v_flex().size_full().child(div().p(8).text_size(12).text_color(t.ansi3)
         .child(`Save or cancel the ticket in ${this.filesFolder} to switch projects.`))
@@ -4047,24 +3687,10 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     return { short: `v${version}`, label, tip: [`Director ${label}`, date, mode && `${mode} install`].filter(Boolean).join(" · ") };
   }
 
-  swapButton(t, roles) {
-    const review = roles?.dev.mode === "auto";
-    const canSwap = leadEngine(roles?.dev.engine) && !review;
-    const armed = canSwap && this.swapArmed && Date.now() - this.swapArmed < 4000;
-    const roleText = roles ? `${this.engineName(roles.lead.engine)} leads · ${this.engineName(roles.dev.engine)} devs\n` : "";
-    const tip = canSwap ? "Swap the lead and dev settings and restart the lead."
-      : review ? "Engine review is for devs only. Change the default dev's permissions in Settings → Devs to swap."
-      : "Only Claude Code or Codex can lead. Choose one as the default in Settings → Devs to swap.";
-    return this.actionButton(t, "director-swap", armed ? "Click again: swap" : "⇄ Swap", roleText + tip,
-      canSwap ? cx => this.swapRoles(cx) : null, "ghost")
-      .when(armed, el => el.border_color(t.attention).text_color(t.attention));
-  }
-
   barPopover(t, id, makeTrigger, content) {
     const setOpen = (open, cx) => {
       if (!open && this.openBarMenu !== id) return;
       this.openBarMenu = open ? id : null;
-      if (this.openBarMenu !== "director-actions") this.swapArmed = 0;
       cx.notify();
     };
     const open = this.openBarMenu === id;
@@ -4287,7 +3913,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
   async rememberExit(req, engine) {
     const { target } = req;
     let st = engine && await this.leadStatus(target.terminal);
-    if (!st?.session_id || st.engine !== engine || !st.account?.dir) {
+    if (!st?.session_id || st.engine !== engine) {
       // The agent may already be back at the shell. Only transfer its own last pinned record.
       st = JSON.parse(await readTextFile(this.sessionPath()));
       if (st?.terminal !== target.terminal || st.created !== target.created || st.marker !== target.marker
@@ -4383,14 +4009,13 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
   }
 
   barMenu(t, roles) {
-    const trigger = toggle => popoverTrigger(t, this, "director-more", "Settings, Swap, Layout and Exit",
+    const trigger = toggle => popoverTrigger(t, this, "director-more", "Settings, Layout and Exit",
       toggle, div().text_size(20).child("⋯"));
     return this.barPopover(t, "director-actions", trigger, (panel, close) => panel
-      .child(this.actionButton(t, "director-settings", "Settings", "Engines, models, effort, mode and changelog.", cx => {
+      .child(this.actionButton(t, "director-settings", "Settings", "Models, effort and changelog.", cx => {
         close(cx);
         this.openSettings();
       }, "ghost"))
-      .child(this.swapButton(t, roles))
       .child(this.actionButton(t, "director-layout", "Layout", "Recreate missing panes and set the sizes again.", cx => {
         close(cx);
         this.ensure(true, cx);
@@ -4555,88 +4180,37 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
   }
 
   paneEngine(engine, reported) {
-    const name = this.engineName(engine, reported);
-    return engine === "claude" && name === "Claude" ? "Claude Code" : name;
+    return this.engineName(engine, reported);
   }
 
-  // ── Dev Team header: every agent the lead may start devs on ──
-  teamMulti(roles) { return fullEngine(roles.dev.engine) && roles.dev.multi_account?.enabled === true; } // roles() requires a non-blank ack_at
-  // The default first, then the other allowed agents in Settings order (installed first, then the catalog's
-  // order), like director-dev resolves them. Agents that still run a dev after leaving the list come last.
+  // ── Dev Team header: the single Pi-Bolt engine ──
   teamEngines(roles, devs = [], status = {}) {
-    const { lead, dev } = roles, custom = this.config?.engines || {};
-    const keys = Array.isArray(dev.engines) ? dev.engines
-      : dev.multi_account?.enabled === true ? LEAD_ENGINES : dev.lead_as_dev !== false ? [lead.engine] : [];
-    // Before Herdr's catalog loads, trust the saved list.
-    const known = (key) => fullEngine(key) || !programs.size || programs.has(key) || Object.hasOwn(custom, key);
-    const catalog = [...FULL_ENGINES, ...programs.keys(), ...Object.keys(custom)];
-    const rank = (key) => (programs.get(key)?.installed === false ? 1e4 : 0) + (catalog.indexOf(key) + 1 || 1e3);
-    const others = [...new Set(keys)].filter((key) => key !== dev.engine && validKey(key) && known(key))
-      .sort((a, b) => rank(a) - rank(b));
-    const counts = new Map(), members = new Map();
-    for (const d of devs) {
-      const key = devEngine(d, status?.[d.address]);
-      if (!key) continue;
-      counts.set(key, (counts.get(key) || 0) + 1);
-      members.set(key, [...(members.get(key) || []), d]);
-    }
-    const rows = [dev.engine, ...others].map((key) => ({ key, allowed: true, default: key === dev.engine }));
-    for (const key of counts.keys()) if (!rows.some((r) => r.key === key)) rows.push({ key, allowed: false, default: false });
-    return rows.map((r) => ({ ...r, count: counts.get(r.key) || 0, members: members.get(r.key) || [],
-      installed: programs.get(r.key)?.installed !== false }));
+    const members = devs.filter((d) => devEngine(d, status?.[d.address]) === "pi-bolt");
+    return [{ key: "pi-bolt", allowed: true, default: true, count: members.length, members,
+      installed: this.engines?.find(e => e.key === "pi-bolt")?.installed !== false }];
   }
-  leadAccountDir(lead) {
-    const prepared = this.leadAccount ?? live.get(this.spaceId)?.leadAccount;
-    if (this.part !== "settings" && prepared?.engine === lead.engine && prepared.selected === lead.account)
-      return prepared.dir;
-    const selected = validText(lead.account) ? lead.account : this.engines?.find(e => e.key === lead.engine)?.command_account;
-    if (!selected || selected === "default") return "";
-    return selected.startsWith("/") || selected.startsWith("~") ? selected : `${this.project}/${selected}`;
-  }
-  teamAccount(key, roles) {
-    const { lead, dev } = roles;
-    const saved = this.stateFile?.projects?.[this.stateKey]?.dev;
-    const account = dev.agents?.[key]?.account ?? (key === dev.engine ? dev.account : saved?.agents?.[key]?.account) ?? "";
-    if (key === lead.engine && (!dev.multi_account?.enabled || !validText(account))) return this.leadAccountDir(lead);
-    if (this.devAccountBlocked(key, account, roles)) return "";
-    if (account && account !== "default" && !account.startsWith("/") && !account.startsWith("~") && this.project)
-      return `${this.project}/${account}`;
-    return account;
-  }
-  // Preview the settings a new dev on this engine starts with.
-  teamModel(key, roles, account, cx) {
+  // Preview the settings a new dev starts with.
+  teamModel(key, roles, cx) {
     const agent = roles.dev.agents?.[key] || {};
-    const model = concrete(agent.model), effort = variantLevel(key, model) || concrete(agent.effort);
-    const defaults = !model || !effort ? accountDefaults(cx, key, account) : {};
+    const model = concrete(agent.model), effort = concrete(agent.effort);
+    const defaults = !model || !effort ? modelDefaults(cx) : {};
     const tag = modelTag(key, model || defaultChoice(defaults.model), effort || defaultChoice(defaults.effort));
-    return `Model and ${this.termsFor(key).effort.toLowerCase()}: ${tag}`;
+    return `Model and thinking: ${tag}`;
   }
-  // Everything about one agent on hover, from what the header already polls: no process is started for it.
   teamTip(a) {
-    const name = this.engineName(a.key);
-    const lines = [`${name} · ${a.default ? "Default for new devs" : a.allowed ? "Allowed for new devs" : "No longer allowed for new devs"}`];
+    const lines = [`${this.engineName(a.key)} · ${a.default ? "Default for new devs" : "Allowed for new devs"}`];
     if (!a.installed) lines.push("Not installed");
     const cards = this.reviewState()?.cards;
     lines.push(a.count ? `Running now: ${a.count} dev${a.count === 1 ? "" : "s"} (${(a.members || []).map((d) => devShort(d, cards)).join(", ")})`
       : "No dev running on it");
-    if (a.account) lines.push(`Account: ${a.account.label}${a.account.default ? " (default account)" : ` (${a.account.dir})`}`);
-    else if (a.allowed && !a.multi && (fullEngine(a.key) || a.accountSetting)) lines.push(`Account: ${a.accountSetting ? a.accountSetting : "default account"}`);
     if (a.model) lines.push(a.model);
-    if (a.access) lines.push(a.access);
-    const limits = usageLimits(a.limits);
-    lines.push("", "Plan usage");
-    if (limits.length) lines.push(...limits.map((l) => usageLine(l)), usageVerdict(limits));
-    else lines.push(a.why || "No usage report yet");
     return lines.join("\n");
   }
   teamBadge(t, a) {
     const active = this.teamFilter === a.key;
-    const id = "director-filter-" + a.key;
-    return chip(t, this.engineName(a.key), active).id(id).h(20).py(0).px(6).flex().items_center()
+    return chip(t, this.engineName(a.key), active).id("director-filter-" + a.key).h(20).py(0).px(6).flex().items_center()
       .text_size(11).max_w(160).cursor_pointer().hover(s => s.bg(t.hover))
       .child(engineIcon(t, a.key, 14))
-      .when(!active && a.default, el => el.border_color(t.muted))
-      .when(!a.installed, el => el.opacity(0.45))
       .when(a.count > 0, el => el.child(data(t, a.count, 11).pl(4)))
       .tooltip(this.teamTip(a) + (active ? "\nShow all devs" : ""))
       .on_click((_event, cx) => { this.teamFilter = active ? null : a.key; cx.notify(); });
@@ -4646,50 +4220,15 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     const row = panelHeader(t, HEAD.feed, { compact: true, icon: paneIcon(t, "team") })
       .w_full().child(countPill(t, counts.label).py(1).whitespace_nowrap().tooltip(counts.tip));
     if (!roles) return root.child(row.child(this.pill(t, "—")));
-    const multi = this.teamMulti(roles);
-    if (multi) this.addMultiAccount(t, row);
-    const agents = this.teamEngines(roles, devs, pub.status).map((a) => {
-      // Any engine the poll reports a profile for, so a new engine with usage data shows without changes here.
-      const setting = a.allowed ? this.teamAccount(a.key, roles) : "";
-      const entry = !multi && a.allowed ? pub.profiles?.[a.key] : null;
-      const prof = entry && entry.account === setting && entry.profile?.engine === a.key ? entry.profile : null;
-      // Basic agents outside roles() read their saved mode, as the dev cards do.
-      const saved = this.stateFile?.projects?.[this.stateKey]?.dev;
-      const mode = roles.dev.agents?.[a.key]?.mode ?? saved?.agents?.[a.key]?.mode ?? saved?.mode ?? "yolo";
-      const access = fullEngine(a.key) ? this.accessOf({ engine: a.key, mode })?.label : mode;
-      const why = multi ? "Multiple account devs: each dev's header shows its own usage"
-        : !fullEngine(a.key) && !prof?.limits ? "Basic agent: no usage data"
-        : !a.allowed ? "No usage report: not allowed for new devs"
-        : prof ? "No usage report yet for this account: it shows after its first session" : "No usage report yet";
-      return { ...a, account: prof?.account, limits: prof?.limits || [], why, multi,
-        accountSetting: setting && setting !== "default" ? setting : "",
-        model: fullEngine(a.key) ? this.teamModel(a.key, roles, setting, cx) : "",
-        access: access && `${fullEngine(a.key) ? "Mode" : "Configured mode"}: ${access}` };
-    });
-    if (!agents.some(a => a.key === this.teamFilter)) this.teamFilter = null;
-    const width = this.headW ?? Infinity, stacked = this.stacked !== false, gap = 6;
-    const chars = (text) => Math.ceil(String(text).length * 6.5);
-    const badgeW = (a) => Math.min(160, 28 + chars(this.engineName(a.key)) + (a.count ? 4 + chars(a.count) : 0));
-    const accountW = (a) => a.account ? Math.min(210, Math.max(52, 14 + chars(a.account.label))) + gap : 0;
-    // Padding, then on one line also Devs, the counts, the MULTI badge and pill, and the Settings control.
-    const used = stacked ? 16 : 16 + 108 + chars(counts.label) + 24 + 3 * gap + (multi ? 140 : 0);
-    const showAccounts = width >= 320 && agents.reduce((sum, a) => sum + badgeW(a) + accountW(a) + 10, -10) <= width - used;
+    const agents = this.teamEngines(roles, devs, pub.status).map((a) => ({
+      ...a, model: this.teamModel(a.key, roles, cx),
+    }));
     const groups = h_flex().id("director-engine-filters").min_w(0).overflow_x_scroll().gap(8).items_center()
-      .children(agents.map((a) => h_flex().flex_none().gap(4).items_center()
-        .child(this.teamBadge(t, a))
-        .when(Boolean(showAccounts && a.account), (el) => el.child(this.accountPill(t, a.account)))));
-    if (stacked) return root.child(row.child(div().flex_1()).child(this.gear(t, "feed")))
+      .children(agents.map((a) => this.teamBadge(t, a)));
+    if (this.stacked !== false) return root.child(row.child(div().flex_1()).child(this.gear(t, "feed")))
       .child(metricsLine().child(groups));
     return root.child(row.child(groups.flex_1()).child(this.gear(t, "feed")));
   }
-
-  addMultiAccount(t, row) {
-    const tip = "Multiple account devs are on: devs on allowed full engines may use other accounts. Not recommended: see Settings > Devs.";
-    row.child(div().flex_none().px(6).h(18).flex().items_center().rounded(5).text_size(11).font_semibold()
-      .bg(t.ansi1).text_color(t.background).tooltip(tip).child("⚠ MULTI"))
-      .child(this.pill(t, "multi user", t.ansi1, tip).flex_none());
-  }
-
   devProgress(t, { pct, at }, state) {
     const age = ago(at), color = statusPillColor(t, state);
     return h_flex().flex_1().min_w(68).items_center().gap(8)
@@ -4698,22 +4237,20 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
       .child(data(t, pct + "%").flex_none().text_color(color));
   }
 
-  // Live fields win. Before the first report, preview this role's settings for the terminal's engine.
+  // Live fields win. Before the first report, preview this role's settings.
   sessionLabels(cx, engine, st, settings) {
-    const preview = st?.account ? null : settings;
+    const preview = settings;
     const reported = concrete(st?.model_label) || concrete(st?.model);
     const model = reported || concrete(st?.model_default) || concrete(preview?.model);
-    const variant = variantLevel(engine, model);
-    const effort = concrete(st?.effort) || variant || concrete(preview?.effort);
-    const account = st?.account?.default ? "" : st?.account?.dir ?? preview?.account;
-    const defaults = (!model || !effort) && account != null ? accountDefaults(cx, engine, account) : {};
-    const origin = source => ({ config: "Account config", settings: "Account settings",
+    const effort = concrete(st?.effort) || concrete(preview?.effort);
+    const defaults = (!model || !effort) ? modelDefaults(cx) : {};
+    const origin = source => ({ config: "Pi-Bolt config", settings: "Pi-Bolt config",
       last_session: "Last session" })[source] || "Engine default";
     const modelSource = concrete(st?.model) || (reported && reported !== st?.model_default) ? "Session status"
-      : concrete(st?.model_default) ? "Account default" : model ? "Director settings" : origin(defaults.modelSource);
-    const effortSource = concrete(st?.effort) ? "Session status" : variant ? "Model variant"
+      : concrete(st?.model_default) ? "Engine default" : model ? "Director settings" : origin(defaults.modelSource);
+    const effortSource = concrete(st?.effort) ? "Session status"
       : effort ? "Director settings" : origin(defaults.effortSource);
-    return { ...(st ?? { limits: [] }), engine, model_label: model || defaults.model || "Default",
+    return { ...(st ?? {}), engine: engine || "pi-bolt", model_label: model || defaults.model || "Default",
       effort: effort || defaults.effort || "Default", modelSource, effortSource };
   }
 
@@ -4732,13 +4269,8 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     const tip = [title, age && `Time since start: ${age}`, taken ? "Already open in its own pane" : "Show terminal"];
     if (!opened && !taken) hover(t, root.cursor_pointer(), this, key, t.hover, 12).on_click(() => this.pickDev(dev.address));
     if (!opened) root.tooltip(tip.filter(Boolean).join("\n"));
-    let caption = engine ? this.paneEngine(engine, st?.engine_name) : "Dev";
-    let engineTip = engine && this.badgeTip(engine, st?.account, st?.engine_name);
-    if (engine && !fullEngine(engine)) {
-      const saved = this.stateFile?.projects?.[this.stateKey]?.dev;
-      caption += " · " + (st?.mode || saved?.agents?.[engine]?.mode || saved?.mode || "yolo");
-      engineTip += "\n" + (st?.mode ? "Reported mode" : "Configured mode. A launch override may differ.");
-    }
+    const caption = engine ? this.paneEngine(engine, st?.engine_name) : "Dev";
+    const engineTip = engine && this.badgeTip(engine, st?.engine_name);
     const identity = agentTile(t, number, dense ? 32 : 36, { engine, caption }).when(engineTip, el => el.tooltip(engineTip));
     root.child(bannerLine().child(identity).child(div().flex_1())
       .child(statusPill(t, state).bg(t.panel).when(ticket?.waiting, el => el.tooltip(ticket.waiting))));
@@ -4751,11 +4283,8 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     if (slug) row.child(data(t, slug, 11).min_w(0).truncate().text_color(t.muted).tooltip(st?.place?.cwd || dev.cwd || slug));
     if (progress) row.child(this.devProgress(t, progress, state));
     if (age) row.child(data(t, age, 11).flex_none().text_color(t.muted).tooltip("Time since start"));
-    if (fullEngine(engine)) {
-      const agent = roles?.dev.agents?.[engine];
-      const settings = agent && { ...agent, account: this.teamAccount(engine, roles) };
-      this.finishBanner(t, root, row, "dev", this.sessionLabels(cx, engine, st && { ...st, state }, settings), width);
-    } else root.child(row);
+    const settings = roles?.dev.agents?.[engine];
+    this.finishBanner(t, root, row, "dev", this.sessionLabels(cx, engine, st && { ...st, state }, settings), width);
     return root;
   }
 
@@ -4778,19 +4307,17 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     const engine = st?.engine || roles?.lead.engine;
     const name = engine && this.paneEngine(engine, st?.engine_name);
     const row = panelHeader(t, HEAD.lead, { compact: true, icon: paneIcon(t, "lead"), subtitle: name && "· " + name }).w_full()
-      .when(engine, el => el.tooltip(this.badgeTip(engine, st?.account, st?.engine_name)));
+      .when(engine, el => el.tooltip(this.badgeTip(engine, st?.engine_name)));
     if (st) {
       const session = terminals().find(term => term.address === pub.lead);
       const state = paneStatus(stateOf(session) || st.state, st, null, session?.state);
       st = { ...st, state };
       row.child(statusPill(t, state, state === "blocked" ? "Needs you" : null).py(1).gap(4));
     } else if (this.ready) row.child(div().text_color(t.muted).truncate().child("Waiting for the lead's first status…"));
-    if (st?.account && this.headW >= 700) row.child(this.accountPill(t, st.account));
     const place = this.project && st?.place?.repo !== this.project && live.get(this.spaceId)?.folder
       ? { cwd: this.project } : st?.place;
     if (place?.cwd && (this.headW ?? Infinity) >= 240) row.child(this.placeLabel(t, place).flex_1());
-    if (fullEngine(engine)) st = this.sessionLabels(cx, engine, st, roles?.lead.engine === engine
-      ? { ...roles.lead, account: this.leadAccountDir(roles.lead) } : null);
+    if (fullEngine(engine)) st = this.sessionLabels(cx, engine, st, roles?.lead.engine === engine ? roles.lead : null);
     const header = this.finishBanner(t, root, row, slot, st);
     const data = live.get(this.spaceId), brief = data?.brief;
     if (!brief) return header;
@@ -4827,43 +4354,25 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
     }
     const line = stacked ? row : bannerLine().child(row.overflow_hidden());
     const figures = slot === "dev" ? bannerLine() : stacked ? metricsLine() : line;
-    const engine = st.engine;
-    const codex = engine === "codex";
     const ctx = st.context || {};
     const pct = ctx.percent ?? (ctx.used && ctx.window ? (100 * ctx.used) / ctx.window : null);
-    const access = this.accessOf(st);
-    // Reserve only padding and the Settings control before fitting
-    // compact limits. Each needs up to 48px for "wk 100%" plus the row gap.
-    const gap = 6, compactWidth = 48 + gap;
-    const room = width - 16 - (stacked ? 0 : 36);
-    const limits = usageLimits(st.limits).filter((l, i, all) => all.findIndex(x => x.label === l.label) === i)
-      .slice(0, Math.max(0, Math.min(2, Math.floor((room + gap) / compactWidth))));
     // Leave room for a readable identity before adding optional details.
     const budget = stacked ? width : width - 310;
-    const compact = budget < 540;
-    const limitWidth = limits.length * (compact ? compactWidth : 70 + gap);
-    const w = budget - limitWidth;
-    const tk = st.tokens;
+    const w = budget;
     const model = st.model_label || st.model;
     if (model && w >= 80) {
-      const effort = fullEngine(engine) && st.effort;
-      const label = modelTag(engine, model, effort, w < 150);
+      const effort = st.effort;
+      const label = modelTag("pi-bolt", model, effort, w < 150);
       const tip = [`Model: ${model} · ${st.modelSource}`];
-      if (effort) tip.push(`${this.termsFor(engine).effort}: ${effort} · ${st.effortSource}`);
+      if (effort) tip.push(`Thinking: ${effort} · ${st.effortSource}`);
       figures.child(this.pill(t, label, t.secondary, tip.join("\n")));
     }
-    figures.when(Boolean(access) && w >= 240, (el) => el.child(this.pill(t, cut(access.label, 34), access.danger ? t.ansi1 : null, access.tip)))
-      .when(pct != null && w >= 150, (el) => el.child(h_flex().flex_none().gap(4).items_center().tooltip(`Context: ${tok(ctx.used)} / ${tok(ctx.window)} tokens`)
+    figures.when(pct != null && w >= 150, (el) => el.child(h_flex().flex_none().gap(4).items_center().tooltip(`Context: ${tok(ctx.used)} / ${tok(ctx.window)} tokens`)
         .child(this.meter(t, pct)).child(div().text_color(t.dim).child(`${Math.round(pct)}%`))))
-      .when(engine === "claude" && st.cost_usd != null && budget >= 440, (el) => el.child(div().flex_none().text_color(t.dim)
-        .tooltip("Session cost, as Claude Code reports it").child(money(st.cost_usd))))
-      .children(limits.map((l) => this.limitChip(t, l, compact)))
-      .when(st.limits == null && w >= 440 && engine === "claude", (el) => el.child(div().flex_none().text_color(t.dim)
-        .tooltip(slot === "dev" ? "No usage limits reported for this dev yet"
-          : "Restart the lead from Director to see its usage limits").child("limits: n/a")))
-      .when(codex && Boolean(tk?.total) && budget >= 640, (el) => el.child(div().flex_none().text_color(t.dim)
-        .tooltip(`Session tokens: input ${tok(tk.input)} (cached ${tok(tk.cached)}), output ${tok(tk.output)}`).child(`${tok(tk.total)} tok`)))
-      .when(engine === "claude" && Boolean(st.skill) && budget >= 640, (el) => el.child(this.skillPill(t, st.skill, st.state === "working")));
+      .when(st.cost_usd != null && budget >= 440, (el) => el.child(div().flex_none().text_color(t.dim)
+        .tooltip("Session cost, as Pi-Bolt reports it").child(money(st.cost_usd))))
+      .when(Boolean(st.tokens?.total) && budget >= 640, (el) => el.child(div().flex_none().text_color(t.dim)
+        .tooltip(`Session tokens: input ${tok(st.tokens.input)} (cached ${tok(st.tokens.cached)}), output ${tok(st.tokens.output)}`).child(`${tok(st.tokens.total)} tok`)));
     if (slot !== "dev") controls(line.when(stacked && !st.place?.cwd, el => el.child(div().flex_1())));
     return root.child(line).when(stacked, (el) => el.child(figures));
   }
@@ -4872,31 +4381,6 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
       .hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip("Settings")
       .on_click(() => this.openSettings())
       .child("⚙");
-  }
-
-  devAccountBlocked(engine, account, { lead, dev }) {
-    if (dev.multi_account?.enabled) return false;
-    if (engine === lead.engine) return true;
-    if (!account || account === "default") return false;
-    return engine !== dev.engine || (this.draftBase && engine !== this.draftBase.dev.engine)
-      || account !== this.stateFile?.projects?.[this.stateKey]?.dev?.account;
-  }
-  accountSelect(t, role, R, engine, defaults) {
-    const { lead, dev } = this.draft, shared = role === "dev" && engine === lead.engine;
-    if (shared && !dev.multi_account?.enabled) {
-      const folder = defaults.accountDir || this.leadAccountDir(lead);
-      const match = this.accounts?.[engine]?.find(a => !folder || folder === "default" ? a.default : a.dir === tilde(folder));
-      const label = match?.label || defaults.accountLabel || (folder && folder !== "default" ? base(folder) : "default");
-      return div().id("s-dev-account-field").min_w(0).max_w(360).truncate()
-        .tooltip(`Same as lead · ${match?.dir || folder || "default account"}. Turn on Allow multiple account devs to change it.`)
-        .child(`Same as lead · ${label}`);
-    }
-    const choices = this.accountChoices(role, { engine, account: R.account });
-    const blocked = a => role === "dev" && this.devAccountBlocked(engine, a.value, this.draft);
-    const tip = "Turn on Allow multiple account devs in Settings > Devs to choose another account.";
-    const disabled = role === "dev" && !this.draft.dev.multi_account?.enabled && !R.account
-      && !choices.some(a => a.value && !blocked(a));
-    return this.settingsSelect(t, role, "account", R, choices, value => { R.account = value; }, disabled, blocked, tip);
   }
 
   settingsSelect(t, role, field, R, choices, change, disabled = false, blocked = () => false, tip = "") {
@@ -4961,7 +4445,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
       .on_open_change(toggle).on_confirm((_e, cx) => choose(choices[active], cx)).child(popup);
     return v_flex().id(`${id}-field`).w_full().min_w(0).max_w(360).gap(4).child(select)
       .when(restricted, el => el.child(div().text_size(11.5).text_color(t.dim).tooltip(`${current.tip} · ${tip}`)
-        .child(`Saved account ${current.label} needs Multiple account devs. Using the default.`)));
+        .child(`Saved choice ${current.label} is unavailable. Using the default.`)));
   }
 
   refreshIssues(cx, check, periodic = false) {
@@ -5015,121 +4499,9 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
       .on_click((_e, cx) => { toggle(!open); cx.notify(); }).child(`${label} ${open ? "▾" : "▸"}`);
   }
 
-  multiAccountSettings(t, dev) {
-    const acknowledged = Boolean(dev.multi_account?.ack_at), enabled = acknowledged && dev.multi_account.enabled === true;
-    const label = `Multiple account devs${enabled ? " · On" : ""} (not recommended)`;
-    const section = v_flex().gap(8).child(this.disclosure(t, "s-dev-multi", label, this.showMulti,
-      value => { this.showMulti = value; }).when(enabled, el => el.text_color(t.ansi1)));
-    if (!this.showMulti) return section;
-    const ackLabel = "I have read and understood", allowLabel = "Allow multiple account devs";
-    const warning = [
-      "Running devs on several accounts can breach Anthropic's and OpenAI's terms. Both forbid getting around usage",
-      "limits or restrictions, and a personal Claude plan is for non-commercial use. Accounts can be limited or closed.",
-      "Only use this for a one-off task that needs another account's own setup, such as its browser. You use it at your",
-      "own risk: Director and its authors are not responsible.",
-    ].join(" ");
-    const check = this.devCheckbox(t, "s-dev-multi-ack", ackLabel, acknowledged, (checked) => {
-      dev.multi_account = checked ? { enabled: false, ack_at: new Date().toISOString() } : { enabled: false };
-    });
-    const allow = toggle(t, "s-dev-multi-allow", allowLabel, enabled, checked => {
-      if (dev.multi_account?.ack_at) dev.multi_account.enabled = checked;
-    }, !acknowledged);
-    return section
-      .child(card(t).gap(8).p(12).border_color(t.danger)
-        .when(/^#[0-9a-f]{6}$/i.test(t.ansi1), (el) => el.bg(t.ansi1 + "14"))
-        .child(div().text_size(12).child(warning)))
-      .child(check)
-      .child(div().id("s-dev-multi-row")
-        .when(!acknowledged, (el) => el.tooltip("Tick 'I have read and understood' first"))
-        .child(allow));
-  }
-
-  // The settings popup for the lead and the devs of this project.
-  // Header and footer stay put; the body scrolls, with the two role blocks side by side when the dialog is wide enough.
-  chooseEngine(role, engine) {
-    if (role.engine === engine) return;
-    role.engine = engine;
-    this.openSelect = null;
-    role.model = role.account = role.effort = "";
-  }
   agentIcon(t, { key, name }, size) {
-    const agent = programs.get(key);
-    if (agent?.icon) return (agent.tint ? svg(agent.icon).text_color(t.foreground) : image(agent.icon)).size(size).flex_none();
     return h_flex().flex_none().size(size).items_center().justify_center().rounded(4).bg(t.selected)
       .text_color(this.engineTint(t, key)).font_semibold().child(name.slice(0, 1).toUpperCase());
-  }
-  allowAgent(t, dev, { key, name, installed }, compact) {
-    const allowed = dev.engines.includes(key), locked = dev.engine === key || (!installed && !allowed);
-    return this.devCheckbox(t, compact ? `s-dev-allow-${key}` : "s-dev-allowed", compact ? `Allow ${name}` : "Allowed",
-      allowed, value => {
-        if (value) dev.engines = [...new Set([...dev.engines, key])];
-        else if (dev.engine !== key) dev.engines = dev.engines.filter(k => k !== key);
-      }, locked, compact);
-  }
-  supportPill(t, key) {
-    return fullEngine(key)
-      ? this.pill(t, "Full support", t.dim, key === "agy" ? "Model, effort, permissions, session status and usage (one account)"
-        : "Model, effort, account, session status and usage")
-      : this.pill(t, "Basic support", t.dim, "Activity only. No model, effort, detailed session status or usage.");
-  }
-  agentList(t, dev, stacked) {
-    const height = (this.sh || 600) / (settings().zoom || 1);
-    const missing = this.engines.filter(row => !row.installed).length;
-    const list = v_flex().id("s-dev-list").gap(4).overflow_y_scroll()
-      .max_h(stacked ? Math.max(112, height * 0.3) : Math.max(160, height - 220));
-    // loadEngines sorts installed agents first.
-    for (const [i, row] of this.engines.entries()) {
-      if (i === this.engines.length - missing) {
-        list.child(this.disclosure(t, "s-dev-missing", `Not installed (${missing})`, this.showMissing,
-          value => { this.showMissing = value; }).px(6));
-        if (!this.showMissing) break;
-      }
-      const { key, name, installed } = row, selected = key === this.selectedAgent;
-      list.child(h_flex().flex_none().items_center().gap(8).px(8).rounded(radius.action)
-        .when(selected, el => el.bg(t.selected)).when(!installed, el => el.opacity(0.6).text_color(t.dim))
-        .child(this.allowAgent(t, dev, row, true))
-        .child(h_flex().id(`s-dev-agent-${key}`).min_w(0).flex_1().gap(6).items_center().min_h(buttonSize.height)
-          .cursor_pointer().hover(s => s.bg(t.hover)).tooltip(`${name} (${key})`)
-          .on_click((_e, cx) => { this.openSelect = null; this.selectedAgent = key; cx.notify(); })
-          .child(this.agentIcon(t, row, 16))
-          .child(v_flex().flex_1().min_w(0).py(3).gap(2)
-            .child(div().truncate().when(selected, el => el.font_semibold().text_color(t.accent)).child(name))
-            .when(!fullEngine(key), el => el.child(this.supportPill(t, key))))
-          .when(dev.engine === key, el => el.child(badge(t, "Default", t.action)))));
-    }
-    return v_flex().p(4).rounded(radius.card).bg(t.panel).border_1().border_color(t.stroke)
-      .on_scroll_wheel((_e, cx) => cx.stop_propagation())
-      .when(!stacked, el => el.w(216).flex_none()).child(list);
-  }
-  agentDetail(t, dev, row, stacked, modeLine, line, fullSettings) {
-    const { key, name, installed, yolo_flags } = row, agent = dev.agents[key];
-    const makeDefault = installed && dev.engine !== key ? cx => {
-      if (!dev.engines.includes(key)) dev.engines.push(key);
-      dev.engine = key;
-      cx.notify();
-    } : null;
-    const detail = v_flex().id("s-dev-detail").min_w(0).gap(8).when(!stacked, el => el.flex_1())
-      .child(h_flex().gap(6).items_center()
-        .child(this.agentIcon(t, row, 20))
-        .child(div().flex_1().min_w(0).truncate().font_semibold().tooltip(name).child(name))
-        .child(this.supportPill(t, key).flex_none())
-        .child(div().text_size(11.5).text_color(t.dim).child(installed ? "installed" : "not installed")))
-      .child(h_flex().gap(12).items_center().flex_wrap()
-        .child(this.allowAgent(t, dev, row, false))
-        .child(dev.engine === key ? badge(t, "Default", t.action).tooltip("The default is always allowed.")
-          : this.actionButton(t, `s-dev-default-${key}`, "Use by default",
-            installed ? `Allow ${name} and use it by default` : "Not installed", makeDefault)));
-    if (key === "agy") return fullSettings(detail, "dev", agent, key);
-    if (fullEngine(key)) return fullSettings(detail, "dev", agent, key).child(this.multiAccountSettings(t, dev));
-    const hint = yolo_flags?.length ? `yolo adds ${yolo_flags.join(" ")}` : "no known auto-approve flag: set one in Command";
-    return detail
-      .child(modeLine("dev", agent, key, "Mode"))
-      .child(div().text_size(11.5).text_color(t.dim).child(hint))
-      .child(line("Command", [div().id("s-dev-command").w_full().min_w(0).h(32).px(8).flex().items_center()
-        .rounded(radius.action).border_1().border_color(t.input).bg(t.background).cursor_text()
-        .tooltip("Leave empty to use the configured or catalog command.")
-        .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-        .child(Input.new(this.commandInputs.get(key)).h_full().w_full().text_size(12.5).text_color(t.foreground))]));
   }
   renderChangelog(t, root) {
     const list = v_flex().p(16).gap(8);
@@ -5257,57 +4629,25 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
       .child(h_flex().w(84).h(buttonSize.height).flex_none().items_center().text_color(t.secondary).child(label))
       .child(h_flex().flex_1().min_w(0).flex_wrap().gap(4).children(items));
     const note = text => div().text_size(13).text_color(t.muted).whitespace_normal().child(text);
-    const modeLine = (role, R, engine, label, model) => {
-      const items = this.modeChoices(engine).map(m =>
-        choice(`s-${role}-o-${m.value}`, m.value === "yolo" ? "Auto-approve" : "Ask first", R.mode === m.value,
-          () => { R.mode = m.value; }, `${m.label} · ${m.tip}`, m.value === "yolo"));
-      if (role !== "dev") return line(label, items);
-      if (model?.auto_unavailable) {
-        const warning = "Engine review unavailable for this model.";
-        return v_flex().gap(4).child(line(label, items)).child(note(warning).when(R.mode === "auto", el => el.text_color(t.ansi3)));
-      }
-      if (leadEngine(engine) && row.installed && row.auto_flags?.length) {
-        const review = engineReview(engine);
-        items.push(choice("s-dev-o-auto", review.label, R.mode === "auto", () => { R.mode = "auto"; },
-          `${engine} ${row.auto_flags.join(" ")} · ${review.tip}`));
-        return v_flex().gap(4).child(line(label, items)).when(R.mode === "auto", el => el.child(note(review.tip)));
-      }
-      if (R.mode !== "auto") return line(label, items);
-      return v_flex().gap(4).child(line(label, items)).child(note(
-        `Engine review unavailable. ${row.auto_error || "Choose another mode before launching."}`).text_color(t.ansi3));
-    };
-    const fullSettings = (panel, role, R, engine) => {
-      const terms = this.termsFor(engine), agy = engine === "agy";
-      const account = role === "dev" ? this.teamAccount(engine, D) : this.leadAccountDir(R);
-      const defaults = accountDefaults(cx, engine, account);
-      const catalog = this.catalogs.get(catalogKey(engine, account)) || { loading: true, models: [], efforts: [] };
+    const fullSettings = (panel, role, R) => {
+      const engine = "pi-bolt";
+      const defaults = modelDefaults(cx);
+      const catalog = this.catalogs.get(engine) || { loading: true, models: [], efforts: [] };
       const pinned = (this.config.models?.[engine] || []).filter(validText);
       const picker = modelPicker(engine, R, catalog, defaults, pinned);
       const { selected, levels, level, fallback, chooseEffort } = picker;
-      const reset = selected?.variants && !selected.bare ? "Use the default Antigravity model and effort" : "Use the engine default";
-      panel
+      const reset = "Use the engine default";
+      return panel
         .child(line("Model", [this.modelSelect(t, role, picker, defaults, pinned)]))
         .child(note(modelNote(engine, catalog, selected)))
-        .child(line(terms.effort, [effortSlider(t, this, role, terms.effort, levels, level,
-          selected && !levels.length ? "Not adjustable" : defaultChoice(fallback), chooseEffort, reset)]))
-        .child(modeLine(role, R, engine, terms.mode, selected));
-      // Antigravity signs in through the OS keyring, not a config folder: one account, nothing to choose.
-      if (!agy) return panel.child(line("Account", [this.accountSelect(t, role, R, engine, defaults)]));
-      return panel
-        .child(line("Account", [h_flex().h(24).min_w(0).items_center().gap(6)
-          .tooltip("Antigravity keeps its sign-in in the system keychain: devs use the account agy is signed in with.")
-          .child(div().min_w(0).truncate().child(defaults.accountLabel || "Signed-in account"))
-          .child(div().flex_none().text_color(t.dim).child("· one account"))]))
-        .when(Boolean(defaults.auth), (el) => el.child(line("Sign-in", [h_flex().h(24).items_center()
-          .child(div().min_w(0).truncate().child(defaults.auth))])));
+        .child(line("Thinking", [effortSlider(t, this, role, "Thinking", levels, level,
+          selected && !levels.length ? "Not adjustable" : defaultChoice(fallback), chooseEffort, reset)]));
     };
     const panel = title => card(t).gap(8)
       .child(div().text_size(19).font_semibold().child(title));
     const leadPanel = fullSettings(panel("Tech lead").when(wide, el => el.w(426).flex_none())
-      .child(line("Engine", LEAD_ENGINES.map(e => choice(`s-lead-e-${e}`, this.engineName(e),
-        lead.engine === e, () => this.chooseEngine(lead, e))))), "lead", lead, lead.engine)
+      .child(note("Engine: Pi-Bolt")), "lead", lead)
       .child(sectionLabel(t, "Integration").pt(8).border_t_1().border_color(t.stroke))
-      .child(note("Command permissions and merge approval are independent."))
       .child(h_flex().flex_wrap().gap(4).children(INTEGRATIONS.map(({ value, label, tip }) =>
         choice(`s-lead-integration-${value}`, label, lead.integration === value, () => { lead.integration = value; }, tip, value === "push"))))
       .child(note(INTEGRATIONS.find(i => i.value === lead.integration).tip))
@@ -5315,7 +4655,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
       .child(sectionLabel(t, "Automation").pt(8).border_t_1().border_color(t.stroke))
       .child(toggle(t, "s-lead-watch", "Wake on events", lead.watch !== false,
         value => { lead.watch = value; }))
-      .child(note("When idle, the lead checks dev updates and ready tickets even if this tab is hidden. Each wake uses your plan."))
+      .child(note("When idle, the lead checks dev updates and ready tickets even if this tab is hidden. Each wake starts a Pi-Bolt turn."))
       .child(toggle(t, "s-lead-ci", "Follow GitHub CI", lead.follow_ci === true,
         value => { lead.follow_ci = value; }, lead.watch === false))
       .child(note(lead.watch === false ? "Enable Wake on events to follow GitHub CI."
@@ -5331,13 +4671,12 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
           .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
           .child(Input.new(this.devLimitInput).h_full().w_full().text_size(12.5).text_color(t.foreground)))
         .child(note("Across all agents. Leave empty for no limit.")))
-      .child(h_flex().items_center().gap(8).flex_wrap()
-        .child(this.devCheckbox(t, "s-dev-spread-load", "Spread load across providers", dev.spread_load === true,
-          value => { dev.spread_load = value || undefined; }))
-        .child(note("Each new dev goes to the allowed agent with the most plan left. Switches providers, never accounts.")))
-      .child((stacked ? v_flex() : h_flex().items_start()).gap(12)
-        .child(this.agentList(t, dev, stacked))
-        .child(this.agentDetail(t, dev, row, stacked, modeLine, line, fullSettings)));
+      .child(fullSettings(v_flex().gap(8).child(h_flex().gap(6).items_center()
+        .child(this.agentIcon(t, row, 20))
+        .child(div().flex_1().min_w(0).truncate().font_semibold().child(row.name))
+        .child(this.pill(t, "Full support", t.dim, "Model, effort, session status and context")
+          .flex_none())
+        .child(div().text_size(11.5).text_color(t.dim).child(row.installed ? "installed" : "not installed"))), "dev", dev.agents["pi-bolt"]));
     const save = (restart) => (cx) => {
       cx.spawn(async (cx) => {
         try {
@@ -5379,7 +4718,7 @@ print(json.dumps([words, directory, missing, os.environ.get("SHELL") or "bash", 
           if (layout.confirm) { layout.confirm = false; cx.notify(); }
           else layoutAction(this, cx, layout.missing ? "disable-main" : "disable");
         })));
-    const restartNote = "Restart tries to resume with the same engine and account. A change or a failed resume starts a new conversation.";
+    const restartNote = "Restart tries to resume the same Pi-Bolt session. A failed resume starts a new conversation.";
     const batch = live.get(this.spaceId)?.batch;
     const warnings = new Set();
     for (const [addr, st] of Object.entries(batch?.status || {})) {

@@ -52,70 +52,65 @@ def read(root, path, limit):
         return stream.read(limit).decode(), int(info.st_mtime * 1000)
 
 
-def message(entry, engine):
-    if not isinstance(entry, dict):
+def _iso(ms):
+    if not isinstance(ms, (int, float)):
+        return None
+    from datetime import datetime, timezone
+    return datetime.fromtimestamp(ms / 1000, timezone.utc).isoformat()
+
+
+def message(entry):
+    if not isinstance(entry, dict) or entry.get("type") != "message":
         return
-    kind = entry.get("type")
-    if engine == "claude":
-        if kind not in ("user", "assistant") or any(entry.get(k) for k in
-                ("isMeta", "isSidechain", "isCompactSummary", "toolUseResult", "sourceToolAssistantUUID")):
-            return
-        role, msg, block_type = kind, entry.get("message"), "text"
-    else:
-        msg = entry.get("payload")
-        if not isinstance(msg, dict):
-            return
-        if kind == "event_msg" and msg.get("type") in ("user_message", "agent_message"):
-            role = "user" if msg["type"] == "user_message" else "assistant"
-            msg = {"content": msg.get("message")}
-        elif kind == "response_item" and msg.get("type") == "message":
-            role = msg.get("role")
-        else:
-            return
-        block_type = "input_text" if role == "user" else "output_text"
-    if role not in ("user", "assistant") or not isinstance(msg, dict) or msg.get("role", role) != role:
+    msg = entry.get("message")
+    if not isinstance(msg, dict):
+        return
+    role = msg.get("role")
+    if role not in ("user", "assistant"):
         return
     content = msg.get("content")
     if isinstance(content, list):
-        if role == "user" and any(isinstance(b, dict) and b.get("type") == "tool_result" for b in content):
+        if role == "user" and any(isinstance(b, dict) and b.get("type") in ("tool_result", "toolResult") for b in content):
             return
         content = " ".join(b["text"] for b in content if isinstance(b, dict)
-                           and b.get("type") == block_type and isinstance(b.get("text"), str))
+                           and b.get("type") == "text" and isinstance(b.get("text"), str))
+    if not isinstance(content, str):
+        return
     text = plain(content, 480)
     if runtime and runtime["historical_message"](text):
         return
     if not text or text.startswith(("<", "# AGENTS.md", "Director:", "[Request interrupted",
                                     "You are the Director lead for ", "You are the Director tech lead of ")):
         return
-    stamp = entry.get("timestamp")
-    return {"role": role, "text": text, "at": stamp if isinstance(stamp, str) and len(stamp) < 48 else None}
+    stamp = _iso(msg.get("timestamp"))
+    return {"role": role, "text": text, "at": stamp}
 
 
 def transcript(session, cwd):
-    sid, engine = session["session_id"], session["engine"]
-    directory = Path(session["account"]["dir"])
-    if not directory.is_absolute() or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", sid):
+    sid = session.get("session_id") or ""
+    if not sid or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", sid):
         return []
-    if engine == "claude":
-        path = directory / "projects" / re.sub("[^A-Za-z0-9]", "-", cwd) / (sid + ".jsonl")
-    elif engine == "codex":
-        # Resumes can update old date folders. Never guess from the newest file.
-        paths = (p for p in (directory / "sessions").glob("*/*/*/rollout-*" + sid + ".jsonl")
-                 if p.name.endswith("-" + sid + ".jsonl"))
-        path = next(paths, None)
-        if not path or next(paths, None):
-            return []
+    env_session_dir = os.environ.get("PI_CODING_AGENT_SESSION_DIR")
+    if env_session_dir:
+        root = Path(env_session_dir).expanduser().resolve()
     else:
-        return []
+        agent = Path(os.environ.get("PI_CODING_AGENT_DIR") or Path.home() / ".pi" / "agent").expanduser()
+        root = agent.resolve() / "sessions"
+    encoded = "--" + re.sub(r"[/\\:]", "-", cwd.strip("/")) + "--"
+    cwd_dir = root / encoded
+    path = cwd_dir / (sid + ".jsonl")
+    if not path.is_file() and cwd_dir.is_dir():
+        in_cwd = [p for p in cwd_dir.glob(f"*_{sid}.jsonl") if p.is_file()]
+        if len(in_cwd) == 1:
+            path = in_cwd[0]
+    if not path.is_file():
+        matches = [p for p in root.rglob(f"*{sid}*.jsonl") if p.is_file()] if root.is_dir() else []
+        if len(matches) != 1:
+            return []
+        path = matches[0]
     turns = []
-    with regular(directory, path) as stream:
+    with regular(root, path) as stream:
         size = os.fstat(stream.fileno()).st_size
-        if engine == "codex":
-            meta = json.loads(stream.readline(LINE))
-            payload = meta["payload"]
-            if (meta["type"] != "session_meta" or (payload.get("id") or payload.get("session_id")) != sid
-                    or os.path.realpath(payload["cwd"]) != os.path.realpath(cwd)):
-                return []
         start = max(0, size - TAIL)
         stream.seek(max(0, start - 1))
         lines = stream.read(TAIL + 1).split(b"\n")
@@ -126,9 +121,7 @@ def transcript(session, cwd):
                 entry = json.loads(line)
             except (ValueError, RecursionError):
                 continue
-            if engine == "claude" and isinstance(entry, dict) and entry.get("sessionId", sid) != sid:
-                continue
-            turn = message(entry, engine)
+            turn = message(entry)
             if turn and (not turns or (turn["role"], turn["text"]) != (turns[-1]["role"], turns[-1]["text"])):
                 turns.append(turn)
                 if len(turns) == 6:

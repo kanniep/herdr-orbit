@@ -54,7 +54,7 @@ def test_stop_only_removes_matching_link(tmp_path):
 
 def test_director_sandbox_env(tmp_path):
     new = tmp_path / "new"
-    env = dict(os.environ, DIRECTOR_UI_SANDBOX=str(new), DIRECTOR_CODEX="wrong", DIRECTOR_BIN="/wrong")
+    env = dict(os.environ, DIRECTOR_UI_SANDBOX=str(new), DIRECTOR_PI_BOLT="wrong", DIRECTOR_BIN="/wrong")
     out = subprocess.check_output([SCRIPT, "env"], env=env, text=True)
-    assert f"export HOME={new.resolve()}/userhome" in out and "unset DIRECTOR_CODEX" in out
+    assert f"export HOME={new.resolve()}/userhome" in out and "unset DIRECTOR_PI_BOLT" in out
     assert f"export DIRECTOR_BIN={new.resolve()}/bin" in out

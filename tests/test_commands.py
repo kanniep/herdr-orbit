@@ -16,8 +16,7 @@ def run(home, name, *args, python=False, **overrides):
                           capture_output=True, timeout=10)
 
 
-TOOLS = ("accounts", "dev", "github", "issue", "open", "restart-lead", "status", "statusline",
-         "ticket", "update", "watch")
+TOOLS = ("dev", "github", "issue", "open", "restart-lead", "rsi", "status", "ticket", "update", "watch")
 
 
 def test_standalone_source_commands_and_skills():
@@ -28,8 +27,7 @@ def test_standalone_source_commands_and_skills():
         assert path.read_bytes().startswith(b"#!/usr/bin/env python3\n")
     root = BIN.parents[2]
     assert [p for p in (root / "mods").iterdir() if p.is_dir()] == [root / "mods/director"]
-    assert set((root / "skill").rglob("SKILL.md")) == {
-        root / "skill/director/SKILL.md", root / "skill/director-issues/SKILL.md"}
+    assert not (root / "skill").exists()
 
 
 @pytest.mark.parametrize("tool", TOOLS)
@@ -44,21 +42,11 @@ def test_help_and_exit_codes(tmp_path, tool):
 
 
 @pytest.mark.parametrize("args", [("ticket", "list", "--json"), ("dev", "decisions", "--json"),
-                                  ("dev", "name", "t-100"), ("accounts",), ("update", "changelog")])
+                                  ("dev", "name", "t-100"), ("update", "changelog")])
 def test_same_data_and_output(tmp_path, args):
     results = [run(tmp_path, "director-" + args[0], *args[1:], python=py) for py in (True, False)]
     assert all(r.returncode == 0 for r in results)
     assert results[0].stdout == results[1].stdout and results[0].stderr == results[1].stderr
-
-
-def test_statusline_suppression_and_self_reference(tmp_path):
-    def line(command):
-        return run(tmp_path, "director-statusline", DIRECTOR_USER_STATUSLINE=command)
-
-    assert line("echo new").stdout.strip() == "new"
-    for cmd in ("", "echo director-statusline", f"echo {BIN / 'director-statusline'}"):
-        result = line(cmd)
-        assert result.stdout.strip() == "Claude" and result.stderr == ""
 
 
 @pytest.mark.parametrize("value", ["", "1"])

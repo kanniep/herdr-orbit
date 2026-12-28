@@ -8,7 +8,7 @@
       "title": "Director",
       "command": "tab.new",
       "args": { "mod": "director", "name": "Director" },
-      "words": "director claude codex lead dev agents feed live pair"
+      "words": "director pi-bolt lead dev agents feed live pair"
     }
   ]
 }

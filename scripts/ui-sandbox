@@ -23,8 +23,8 @@ Usage: scripts/ui-sandbox start [--no-devs] [--wide|--demo] [--up-to-date]
 start   installs Director with ./install.sh --link --no-bin into a private HERDR_APP_HOME, makes a Git project
         "acme-shop" with worktrees and ~26 tickets (through director-ticket), opens Herdr on its own
         herdr-core (HC_SESSION) and opens the Director tab on the project. The lead (a short demo conversation)
-        and four devs on Claude Code, Codex and Antigravity are stand-ins (scripts/ui-sandbox-lib/fake-agent):
-        no model is called. --no-devs leaves the Devs list empty (start them later with `devs start`).
+        and four Pi-Bolt devs are stand-ins (scripts/ui-sandbox-lib/fake-agent): no model is called.
+        --no-devs leaves the Devs list empty (start them later with `devs start`).
         --wide / --demo start at that size. A newer Director release is published to the sandbox's update
         source, so the bar shows "Update to v…"; --up-to-date publishes none (the bar shows Check for updates).
 view    what the Files column shows: Files, or Tickets as List or Board with these filters. Director reads its
@@ -38,8 +38,8 @@ size    narrow: a 1280x800 window at zoom 1. wide: the window maximized at zoom 
         leaving it reopens the window (terminals keep running). demo hides Herdr's sidebar.
 Sandbox folder: $DIRECTOR_UI_SANDBOX (default /tmp/director-ui-sandbox). Herdr shows it in paths, so keep it
 neutral (e.g. DIRECTOR_UI_SANDBOX=/tmp/acme for screenshots). Every command runs with HOME set to the sandbox's
-userhome/ and its stand-in claude, codex and agy first on PATH: your ~/.config/herdr-app, ~/.local/bin and
-herdr-core are never written, and your ~/.claude, ~/.codex, ~/.gemini and keyring are never read.
+userhome/ and its stand-in pi-bolt first on PATH: your ~/.config/herdr-app, ~/.local/bin and
+herdr-core are never written, and your ~/.pi, ~/.config/herdr-app and keyring are never read.
 EOF
 }
 set -euo pipefail
@@ -83,14 +83,13 @@ check_socket "$home/herdr-app.sock"
 
 # Every herdr-app and hc call goes through sx: the sandbox's window and core, never the person's.
 # A terminal's own HC_* variables would point hc at the core it runs in, so they are dropped.
-# HOME is the sandbox's own: Director's default accounts (~/.claude, ~/.codex) and Antigravity's folder
-# (~/.gemini/antigravity-cli) are the fake ones made below, and fakebin comes first on PATH, so the stand-in
-# claude, codex and agy run instead of the real ones. Nothing is read from the person's accounts or keyring.
-sxenv=(-u HC_TERMINAL_SOCKET -u HC_TERMINAL_ID -u HC_SCOPE -u HC_SOCKET -u CLAUDE_CONFIG_DIR -u CODEX_HOME
-  -u DIRECTOR_CLAUDE -u DIRECTOR_CODEX -u DIRECTOR_AGY -u DIRECTOR_USER_STATUSLINE
+# HOME is the sandbox's own: Pi-Bolt's folder (~/.pi/agent) is the fake one made below, and fakebin comes
+# first on PATH, so the stand-in pi-bolt runs instead of the real one. Nothing is read from the person's files.
+sxenv=(-u HC_TERMINAL_SOCKET -u HC_TERMINAL_ID -u HC_SCOPE -u HC_SOCKET
+  -u DIRECTOR_PI_BOLT -u PI_CODING_AGENT_DIR -u PI_CODING_AGENT_SESSION_DIR
   -u XDG_CONFIG_HOME -u XDG_STATE_HOME -u XDG_DATA_HOME
   HOME="$userhome" PATH="$sb/fakebin:$PATH"
-  HERDR_APP_HOME="$home" HC_SESSION="$session" DIRECTOR_BIN="$sb/bin" CLAUDE_SKILLS="$sb/skills"
+  HERDR_APP_HOME="$home" HC_SESSION="$session" DIRECTOR_BIN="$sb/bin"
   XDG_RUNTIME_DIR="$runtime" XDG_CACHE_HOME="$sb/cache" HERDR_APP_NO_UPDATE=1 HERDR_APP_NO_SOUND=1)
 # On Linux, resolve a relative Wayland display before replacing XDG_RUNTIME_DIR.
 display=${WAYLAND_DISPLAY:-wayland-0}
@@ -183,72 +182,34 @@ PY
 }
 
 make_fakes() {
-  mkdir -p "$sb/fakebin" "$userhome/.claude" "$userhome/.codex" "$sb/cache"
-  local engine var node
-  node="$(command -v node)" || die "node is needed for the stand-in agents"
-  for engine in claude codex agy; do
-    case "$engine" in claude) var=CLAUDE_CONFIG_DIR ;; codex) var=CODEX_HOME ;; *) var= ;; esac
-    { printf '#!%s\n' "$node"
-      printf '// Stand-in for %s in the UI sandbox: runs scripts/ui-sandbox-lib/fake-agent.\n' "$engine"
-      printf 'const env = { ...process.env, DIRECTOR_SANDBOX_ROOT: %s };\n' "$(json_str "$sb")"
-      [[ -n $var ]] && printf 'env.%s ??= %s;\nprocess.env.%s = env.%s;\n' "$var" "$(json_str "$userhome/.$engine")" "$var" "$var"
-      printf 'const r = require("child_process").spawnSync("/bin/bash", [%s, "--engine", "%s", ...process.argv.slice(2)],\n' \
-        "$(json_str "$lib/fake-agent")" "$engine"
-      printf '  { stdio: "inherit", env });\nprocess.exit(r.status ?? 0);\n'
-    } > "$sb/fakebin/$engine"
-    chmod +x "$sb/fakebin/$engine"
-  done
-  printf '{"oauthAccount": {"emailAddress": "lead@acme.test"}}\n' > "$userhome/.claude/.claude.json"
-  python3 - "$userhome/.codex/auth.json" <<'PY'
-import base64, json, sys
-b = lambda d: base64.urlsafe_b64encode(json.dumps(d).encode()).decode().rstrip("=")
-token = f'{b({"alg": "none"})}.{b({"email": "devs@acme.test"})}.sandbox'
-open(sys.argv[1], "w").write(json.dumps({"tokens": {"id_token": token}}) + "\n")
-PY
-  # Local model catalogs for the real Settings readers. Give the two models different capabilities.
-  mkdir -p "$userhome/.claude/cache/model-catalog"
-  printf '{"model":"opus","effortLevel":"high"}\n' > "$userhome/.claude/settings.json"
-  cat > "$userhome/.claude/cache/model-catalog/demo.json" <<'JSON'
-{"catalog":{"config":{
-  "models":[{"id":"claude-opus-5-5","name":"Opus 5.5","runtime":{"effort_levels":["low","medium","high","max"]}},
-            {"id":"claude-sonnet-5-5","name":"Sonnet 5.5","runtime":{"effort_levels":["low","medium","high"]}}],
-  "provider_alias_targets":{"opus":{"default":"claude-opus-5-5"},"sonnet":{"default":"claude-sonnet-5-5"}}
-}}}
+  mkdir -p "$sb/fakebin" "$userhome/.pi/agent" "$sb/cache"
+  cat > "$sb/fakebin/pi-bolt" <<EOF
+#!/usr/bin/env bash
+DIRECTOR_SANDBOX_ROOT=$(json_str "$sb") exec /bin/bash $(json_str "$lib/fake-agent") "\$@"
+EOF
+  chmod +x "$sb/fakebin/pi-bolt"
+  cat > "$userhome/.pi/agent/models-store.json" <<'JSON'
+{"alibaba-maas": {"models": [
+  {"id": "qwen3-coder-plus", "name": "Qwen3 Coder Plus", "contextWindow": 262144, "reasoning": true},
+  {"id": "qwen3-max", "name": "Qwen3 Max", "contextWindow": 262144, "reasoning": true}
+]}, "demo-provider": {"models": [
+  {"id": "demo-mini", "name": "Demo Mini", "contextWindow": 128000, "reasoning": false}
+]}}
 JSON
-  cat > "$userhome/.codex/models_cache.json" <<'JSON'
-{"models":[
-  {"slug":"gpt-6.3-astra","visibility":"list","display_name":"GPT-6.3 Astra",
-   "supported_reasoning_levels":[{"effort":"low"},{"effort":"medium"},{"effort":"high"},{"effort":"xhigh"}]},
-  {"slug":"demo-mini","visibility":"list","display_name":"Demo Mini","supported_reasoning_levels":[{"effort":"low"}]}
-]}
-JSON
-  # Antigravity keeps its sign-in in the OS keyring. Director reads the signed-in account and the default model
-  # from the CLI's folder (settings.json, log/cli-*.log), here under the sandbox HOME.
-  local agy="$userhome/.gemini/antigravity-cli" stamp
-  stamp="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-  mkdir -p "$agy/log"
-  printf '{"model": "Gemini Helium (High)"}\n' > "$agy/settings.json"
-  { printf '%s INFO applyAuthResult: email=devs@acme.test, authMethod=consumer\n' "$stamp"
-    printf '%s INFO Propagating selected model override to backend: label="Gemini Helium (High)"\n' "$stamp"
-  } > "$agy/log/cli-sandbox.log"
+  printf '{"defaultProvider": "alibaba-maas", "defaultModel": "qwen3-coder-plus", "defaultThinkingLevel": "high"}\n' \
+    > "$userhome/.pi/agent/settings.json"
   mkdir -p "$home/data/director"
   python3 - "$home/data/director/config.json" "$sb" <<'PY'
 import json, sys
 path, sb = sys.argv[1:3]
-config = {"claude": f"{sb}/fakebin/claude", "codex": f"{sb}/fakebin/codex", "agy": f"{sb}/fakebin/agy",
-          "roles": {"lead": "claude", "dev": "codex"}}
+config = {"pi-bolt": f"{sb}/fakebin/pi-bolt", "roles": {"lead": "pi-bolt", "dev": "pi-bolt"}}
 open(path, "w").write(json.dumps(config, indent=2) + "\n")
 PY
-  # The project's saved roles use the default accounts: the sandbox HOME's ~/.claude (lead@acme.test),
-  # ~/.codex (devs@acme.test) and Antigravity's one account (devs@acme.test, from its log).
   python3 - "$home/data/director/state.json" "$sb" "$project" <<'PY'
 import json, sys
 path, sb, project = sys.argv[1:4]
-lead = {"engine": "claude", "model": "", "effort": "", "mode": "yolo", "account": ""}
-dev = {"engine": "codex", "engines": ["codex", "claude", "agy"],
-       "agents": {"codex": {"model": "", "effort": "high", "mode": "yolo", "account": ""},
-                  "claude": {"model": "sonnet", "effort": "", "mode": "safe", "account": ""},
-                  "agy": {"model": "", "effort": "", "mode": "yolo", "account": ""}}}
+lead = {"engine": "pi-bolt", "model": "", "effort": ""}
+dev = {"engine": "pi-bolt", "agents": {"pi-bolt": {"model": "", "effort": "high"}}}
 open(path, "w").write(json.dumps({"projects": {project: {"lead": lead, "dev": dev}}}, indent=2) + "\n")
 PY
 }
@@ -298,19 +259,19 @@ dev() { # number slug engine state task [say [engine flags...]]
     --label director.role=dev --label "director.engine=$engine" --label "director.task=$task" \
     --label "director.slug=$slug" --label "director.number=$number" --label "director.instance=sandbox-$slug-$$" \
     --label "director.project=$project" \
-    -- env "CLAUDE_CONFIG_DIR=$userhome/.claude" "CODEX_HOME=$userhome/.codex" \
-    "$sb/fakebin/$engine" --state "$state" ${say:+--say "$say"} "$@" >/dev/null
+    -- env "PI_CODING_AGENT_DIR=$userhome/.pi/agent" \
+    "$sb/fakebin/pi-bolt" --state "$state" ${say:+--say "$say"} "$@" >/dev/null
 }
 
 devs_start() {
   [[ -d $project ]] || die "not started"
   devs_stop
-  # Dev #1 to #4 on three engines: two working, one waiting on the lead, one finished (in review).
-  dev 1 auth-refactor claude working "Refactor session handling into an auth service" auth/service.ts
-  dev 2 search-index codex working "Build the product search index" search/indexer.ts
-  dev 3 docs-sweep agy blocked "Sweep the docs for outdated API examples" "Wants to run: npx markdown-link-check docs/" \
-    --dangerously-skip-permissions --model gemini-helium-high
-  dev 4 billing-export codex idle "Export invoices as CSV"
+  # Dev #1 to #4: two working, one waiting on the lead, one finished (in review).
+  dev 1 auth-refactor pi-bolt working "Refactor session handling into an auth service" auth/service.ts
+  dev 2 search-index pi-bolt working "Build the product search index" search/indexer.ts
+  dev 3 docs-sweep pi-bolt blocked "Sweep the docs for outdated API examples" "Wants to run: npx markdown-link-check docs/" \
+    --model alibaba-maas/qwen3-max
+  dev 4 billing-export pi-bolt idle "Export invoices as CSV"
 }
 
 devs_stop() {
@@ -318,8 +279,8 @@ devs_stop() {
   for t in $(sx hc ls --json 2>/dev/null | json '" ".join(t["address"] for t in d.get("terminals", []) if t.get("name", "").startswith("dr-"))' 2>/dev/null); do
     sx hc kill "$t" >/dev/null 2>&1 || true
   done
-  # A restarted Codex stand-in writes a new rollout; two for one folder leave director-status unsure of both.
-  rm -rf "$userhome/.codex/sessions"
+  # A restarted stand-in writes a new session; remove old ones for a clean status read.
+  rm -rf "$userhome/.pi/agent/sessions"
 }
 
 wait_for() { # seconds, command...
@@ -473,8 +434,8 @@ start() {
   (make_project) > "$sb/project.log" 2>&1 || { cat "$sb/project.log" >&2; die "project setup failed"; }
   sx python3 "$lib/seed-tickets" "$home/mods/director/bin/director-ticket" "$project" "$home/data/director/ticket-queue.json" \
     > "$sb/tickets.log" || die "ticket seeding failed (see $sb/tickets.log)"
-  # Antigravity's model labels, cached as Settings would ask for them (from the stand-in agy).
-  sx env XDG_CACHE_HOME="$sb/cache" python3 "$home/mods/director/bin/director-status" models --engine agy --json \
+  # Pi-Bolt's model labels, cached as Settings would ask for them (from the stand-in pi-bolt).
+  sx env XDG_CACHE_HOME="$sb/cache" python3 "$home/mods/director/bin/director-status" models --engine pi-bolt --json \
     > /dev/null 2>&1 || true
 
   # Skip Herdr's first-run welcome (it records the same key when closed).

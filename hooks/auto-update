@@ -33,8 +33,7 @@ update() {
     IFS= read -r -d '' mode &&
     IFS= read -r -d '' tools &&
     IFS= read -r -d '' HERDR_APP_HOME &&
-    IFS= read -r -d '' DIRECTOR_BIN &&
-    IFS= read -r -d '' CLAUDE_SKILLS
+    IFS= read -r -d '' DIRECTOR_BIN
   } < "$state" || return 1
   # Git has already changed the checkout. Serialize the reinstall, and discard stale
   # instructions if another install changed destinations or disabled hooks while we waited.
@@ -53,7 +52,7 @@ update() {
   [ -f "$state" ] && [ "$(git hash-object "$state")" = "$snapshot" ] || return 0
   export _DIRECTOR_GATE_FD=8 _DIRECTOR_LOCK_FD=9
   head="$(git rev-parse HEAD)" || return 1
-  paths=(install.sh VERSION hooks migration mods/director skill)
+  paths=(install.sh VERSION hooks migration mods/director)
   # Compare with the last successful install, including after a skipped or failed update.
   git diff --quiet "$previous" "$head" -- "${paths[@]}"
   rc=$?
@@ -75,7 +74,7 @@ update() {
   summary="$(printf '%s\n' "$changed" | head -n 3 | paste -sd, - | sed 's/,/, /g')"
   [ "$(printf '%s\n' "$changed" | wc -l)" -gt 3 ] && summary="$summary, …"
   echo "Director: updating the install (${previous:0:7}..${head:0:7}: $summary)." >&3
-  export HERDR_APP_HOME DIRECTOR_BIN CLAUDE_SKILLS
+  export HERDR_APP_HOME DIRECTOR_BIN
   local args=("$mode") diagnostic
   if [ "$tools" = no ]; then args+=(--no-bin); fi
   diagnostic="$(./install.sh "${args[@]}" 2>&1 >/dev/null)" || { echo "$diagnostic" >&3; return 1; }

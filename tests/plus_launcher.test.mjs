@@ -19,7 +19,7 @@ test("the palette opens a single Director tab under the installed mod id", () =>
   assert.equal(entry.title, manifest.title);
   assert.equal(entry.command, "tab.new");
   assert.deepEqual(entry.args, { mod: manifest.id, name: manifest.title });
-  assert.deepEqual(entry.words.split(" "), ["director", "claude", "codex", "lead", "dev", "agents", "feed", "live", "pair"]);
+  assert.deepEqual(entry.words.split(" "), ["director", "pi-bolt", "lead", "dev", "agents", "feed", "live", "pair"]);
 });
 
 function host() {
