@@ -3,62 +3,47 @@
 # You direct. Your AI team delivers.
 
 **Director** is a [Herdr](https://herdr.dev) mod for leading an AI team from idea to merge.
-Tell one lead what you want. It breaks the work into tickets, briefs dev agents and reviews their changes.
-When a product question comes up, see the trade-offs behind each option and the lead’s recommendation.
-Make the call yourself or delegate it to the lead.
+Pi-Bolt acts as tech lead, breaks work into tickets, runs devs in isolated worktrees and reviews
+their changes. Product questions arrive as decision cards with trade-offs and a recommendation.
 
-[Quick start](#quick-start) · [See how decisions work](#to-decide) · [Update](#update) · [Watch the video](https://youtu.be/hQsPNk3Fm7k) · [MIT license](LICENSE)
+[Quick start](#quick-start) · [Tour](#tour) · [RSI](#rsi-workbench) · [Update](#update) · [Watch the video](https://youtu.be/hQsPNk3Fm7k) · [MIT license](LICENSE)
 
 ## What you get
 
-- **One conversation, parallel work.** Pi-Bolt acts as tech lead and runs every dev, each in its own Git worktree.
-- **A [Board](#tickets-and-the-board) you can steer.** Set priorities and dependencies, pause a ticket
-  or send a [note](#leave-a-note-for-a-busy-dev) to a running dev. Ask for an [investigation](#investigations)
-  when you want evidence before committing to a change.
-- **Product decisions in context.** Should an empty invoice export still include column headers?
-  Answer on the ticket’s [decision card](#to-decide) or delegate **Product choices** in [Decisions](#decisions).
-  Merge approval is separate.
-- **Review in the same workspace.** Watch a dev’s terminal, inspect changed files and line counts in the
-  Inspector, and open a file in the editor. The lead reviews diffs, reruns checks and can [follow GitHub CI](#follow-github-ci).
-- **Control over merges and pushes.** Choose **Ask** before each merge, **Local** for local merges or
-  **Push** to also push reviewed work. With [I’m away](#im-away), choose the tickets, deadline and maximum number of devs.
-- **Continuity.** A [shared handoff](#what-carries-over-when-you-switch-leads) and project memory carry
-  context across lead restarts. Director checks that the lead has read the current playbook.
-- **Overnight self-improvement (RSI).** When a project defines `rsi.toml`, the
-  [RSI workbench](#rsi-workbench) runs a budgeted optimization loop against a frozen referee,
-  keeps an archive of elites with an optional Lockbox check, and promotes the winner to a branch.
+- **One lead, parallel devs.** Pi-Bolt runs every agent; each dev works in its own Git worktree.
+- **A Board you can steer.** Set priorities and dependencies, pause or resume tickets, send notes
+  to running devs and ask for report-only investigations.
+- **Product decisions in context.** Answer decision cards or delegate product choices to the lead.
+  Merge and push approvals stay separate.
+- **Review in the workspace.** Watch dev terminals, inspect changed files and line counts, edit
+  files and follow GitHub CI.
+- **Control over integration.** Choose **Ask** before merges, **Local** for local merges or **Push**
+  to also push reviewed work. **I'm away** runs a bounded session of selected tickets.
+- **Continuity.** Project memory, tickets and a shared handoff carry context across restarts.
+- **Overnight self-improvement (RSI).** With `rsi.toml`, the RSI workbench runs a budgeted search
+  against a frozen referee, archives elites with an optional Lockbox check and promotes a winner
+  to a branch.
 
 Director is free and [open source](LICENSE). Agents use your Pi-Bolt account and plan.
 
-## Who it's for
+## Requirements
 
-You can start with a customer problem, a feature request or a bug. By default, you make the product
-decisions and the lead answers the devs’ technical questions. Pi-Bolt fills both roles.
-
-### What you need
-
-- [Herdr](https://herdr.dev), with its `herdr-app` and `hc` commands, and a **local** Herdr space. Remote spaces are not supported.
-- macOS or Linux. Windows only through WSL, untested.
-- Git 2.31 or later, Bash and Python 3.9 or later (`python3`).
+- [Herdr](https://herdr.dev), with `herdr-app` and `hc`, in a **local** Herdr space. Remote spaces are not supported.
+- macOS or Linux (Windows only through WSL, untested), Git 2.31+, Bash and Python 3.9+ (`python3`).
 - [Pi-Bolt](https://github.com/opensec-git/Pi-Bolt) (`pi-bolt`), installed and signed in.
-- A Git project to work on. Director can run outside Git, but only after you confirm it.
+- A Git project. Director can run outside Git after you confirm it.
 
-### What it costs
-
-The lead and each dev run separate Pi-Bolt sessions. Running more sessions in parallel can use your plan
-limits faster.
+The lead and each dev use separate Pi-Bolt sessions, so parallel work can consume plan limits faster.
 
 > [!IMPORTANT]
-> **Agents run with your Pi-Bolt setup and without a sandbox.** Director starts Pi-Bolt with `--herdr-pi`
-> and inherits your `~/.pi/agent/settings.json` (TUI mode, extensions, packages, skills, and `trust.json`).
-> Use Director on projects you trust. Agents can edit files and access the network.
-> Director reads local Pi-Bolt session files to show status, tokens and cost.
+> **Agents run with your Pi-Bolt setup and without a sandbox.** Director starts Pi-Bolt with
+> `--herdr-pi` and inherits `~/.pi/agent/settings.json` (TUI mode, extensions, packages, skills,
+> `trust.json`). Use projects you trust. Agents can edit files and access the network. Director
+> reads local Pi-Bolt session files to show status, tokens and cost.
 
 ## Quick start
 
 ### 1. Install
-
-Clone the repository.
 
 ```bash
 git clone https://github.com/leo-kling/herdr-director.git
@@ -66,497 +51,81 @@ cd herdr-director
 ./install.sh
 ```
 
-Before making any changes, the installer checks for Herdr and `hc` and verifies the Git and Python versions.
-It adds the Director tab to Herdr's **New tab** menu and copies the command-line tools to `~/.local/bin`.
-Pass `./install.sh --with-sawtooth` on a new machine to configure `pi-sawtooth` compaction and memory in Pi-Bolt.
-Run `./install.sh --help` for all options.
+The installer checks Herdr, `hc`, Git and Python, adds **Director** to Herdr's **New tab** menu and
+copies the tools to `~/.local/bin`. Pass `--with-sawtooth` to configure `pi-sawtooth` compaction
+and memory in Pi-Bolt. Run `./install.sh --help` for all options.
 
 ### 2. Open the tab
 
-In your project's Herdr space, choose **New tab → Director**. Keep the tab on screen while it sets up.
-
-- Pi-Bolt leads and runs every dev.
-- If the lead exits or you see a shell prompt on the left, click **Start lead** in the bar.
-- If the space is not a Git project, the bar says so. Open a space in your project folder, or click
-  **Start anyway** to run the lead in the folder shown.
-
-The lead receives a short role prompt through `--append-system-prompt`. It must read `LEAD.md` in full,
-run `director-dev lead-sync --ack`, then run `director-dev context` and read the
-[handoff](#what-carries-over-when-you-switch-leads) before work.
+In your project's Herdr space, choose **New tab → Director** and keep the tab on screen while it
+sets up. If the lead exits or a shell prompt appears, click **Start lead**. If the space is not a
+Git project, open one or click **Start anyway**. The lead receives a short role prompt through
+`--append-system-prompt`, reads `LEAD.md`, runs `director-dev lead-sync --ack`, then loads
+`director-dev context` and the handoff.
 
 ### 3. Ask for something
 
-Try a small change in the lead terminal on the left.
+Try a small change in the lead terminal:
 
 > Have a dev add a short overview to README.md. Check it against the code and show me the changes before merging.
 
-The lead opens a ticket, creates a worktree and starts a dev. A **Dev 01** card appears in the middle column.
-Click it to watch the dev work and **← Devs** to return to the list. When the dev finishes, its card shows
-**in review**. Click it to see the branch's changes in **Inspector → Files**.
+The lead opens a ticket, creates a worktree and starts a dev. Click the **Dev 01** card to watch it
+work and **← Devs** to return. When it finishes, **In review** lets you inspect the branch in
+**Inspector → Files**.
 
 ### 4. Approve the merge
 
-The lead reviews the work, reruns the checks and reports back. Ask for changes or approve the merge.
+The lead reviews the work, reruns checks and reports back. Ask for changes or approve:
 
 > Merge the README change locally. Don't push.
 
-## A short tour
+## Tour
 
-[RECIPE.md](RECIPE.md) describes every screen in detail.
+[RECIPE.md](RECIPE.md) describes every screen in detail; [CONTRACT.md](CONTRACT.md) covers CLI and file formats.
 
-### The Director tab
+### Director tab
 
-The column headers use a person with a star for **Tech lead**, a group for **Dev team** and a
-magnifying glass for **Inspector**.
+- **Bar:** **Overview**, **Board**, **Decisions** and **RSI**; update status; **Side panel**; **Settings**; **⋯** (Settings, Layout, Exit). The second row has branch, notices, dev count, **Start lead**, **Integration**, **Decisions** menu, **I'm away** and **New ticket**.
+- **Tech lead / Dev team:** terminal or **Brief** view, model, effort, context and cost; type a message and press Enter or **↑**. Dev cards show engine, state, task and context; click for a terminal. **Needs lead** means waiting for an answer.
+- **Inspector:** **Files** shows changed files and `+`/`−` counts with **Uncommitted** filtering and the editor (**Ctrl+S**, **Ctrl+F**, **Ctrl+G**); **Tickets** shows ticket details.
 
-- **Bar** shows the Director logo, version and project. **Overview** returns to the lead and team.
-  **Board** counts open tickets. **Decisions** opens questions and unreviewed lead choices.
-  **RSI** opens the project's self-improvement workbench.
-  Click **Check for updates** (↻ in narrow windows) to check now. It becomes **Update to v…** when a release is available.
-  Use **Side panel** to toggle the Inspector or **Settings** to configure the project.
-  Open **⋯** for **Settings**, **Layout** (rebuild the panes) and **Exit**.
-- **Second row** shows the branch, notices, dev count and **Start lead** when needed. Hover over an
-  **Integration** level for details and click to apply it immediately.
-  The **Decisions** menu beside it sets what the lead may decide. Use **I'm away** to plan a work session
-  or **New ticket** to open the Board’s ticket form.
-- **Tech lead** keeps the lead’s terminal ready for your first goal. Its header shows the engine, state,
-  model, effort, context and cost. **Terminal** opens by default.
-  Select **Brief** for recent messages, dev activity, checks, decisions and the handoff, each with its
-  source. Director remembers the view per project and keeps the terminal running.
-  In **Message your lead…**, press Enter or click **↑**. **Queued** waits for an idle lead.
-  Keep the tab open until you see **Sent**. Switch back to **Terminal** for prompts and shortcuts.
-- **Dev team** shows the live Pi-Bolt devs. Hover over a badge to see the devs running on it,
-  model and effort. Each live card shows the dev’s symbol, engine, state, task and context.
-  Ticket IDs and progress appear when available. Click a live card to show its terminal and **← Devs**
-  to return. **Needs lead** means the dev is waiting for an answer. **Waiting external** marks a dependency.
-  Click a finished dev’s **In review** card to inspect its branch in Files.
+Director follows the active project across repositories.
 
-- **Inspector** on the right has **Files** and **Tickets** tabs. Pick a worktree to see the files
-  it changed with `+`/`−` counts. Compare the whole branch or just **Uncommitted** changes. Click a file to open it in
-  the built-in editor (**Ctrl+S** saves, **Ctrl+F** finds, **Ctrl+G** goes to a line).
-  In **Files**, click **+** and enter a path to create and open a file in the selected worktree.
-  **Files → All** dims files and folders that Git ignores in the selected worktree.
+### Board, decisions and away
 
-Director follows the project the lead works on. When the lead creates a ticket or starts a dev in another
-Git repository, the bar, devs, the side panel and Settings switch to that repository.
+Add tickets with **+ New** / **+ New ticket**. Statuses are `backlog`, `todo`, `doing`, `blocked`, `review`, `done` and `canceled`. **Board** and **List** share filters, **Show done** and the editor, where you **Pause**, **Resume**, **Force now** or close work. With a dev limit, **3/4 devs** shows slot use and ready tickets wait with **waiting for a dev slot**. **Wake on events** rechecks finished devs, answers, cleared dependencies and idle tickets. Add notes with **+ Note** or `director-dev note <slug> "..."`.
 
-**Sidebar activity.** While the lead reports **Working**, Herdr’s Agents list shows one row for it.
-If work continues after the lead’s turn, the Dev team pane appears as **Director** to keep the space
-working. It tracks the lead’s reported background tasks, commands the lead runs through `hc` and
-project devs, even with their terminals hidden. The Director row disappears when that work ends or
-the lead starts another turn. Detached jobs that neither the engine nor Herdr can see have no activity
-signal. Herdr gives blocked agents and unseen completions priority over working agents. Each sidebar
-chooses how to display that status.
+**Follow GitHub CI** in **Settings → Tech lead** tracks pushed SHAs and PR heads via `gh`; ask the lead to handle GitHub issues. **I'm away** runs selected ready **Dev**/**Lead** tickets until a deadline with a live-dev cap, keeping integration and Decisions settings and skipping investigations, then reports a **Return summary**. **Kind → Investigation** produces a report-only diagnosis or plan; **Implement** converts it to a change.
 
-After an update, Director refreshes an older Dev team monitor or blank feed automatically when the
-tab is visible and setup and lead restarts have finished. The lead and devs keep running in place.
-If Director cannot verify the old feed and its running program, it leaves the pane open.
-
-### Leave a note for a busy dev
-
-On a dev card, click **+ Note** or the note count. Type an instruction and click **Add note**.
-The dev keeps working and checks its inbox at each milestone. With the Director tab open,
-an idle dev gets one reminder for a batch of new notes, even with **Wake on events** off.
-The reminder contains no note text. A stopped dev can pick up notes when it resumes the same task.
-
-**2 notes pending / 1 read** means two instructions still need acknowledgement and one is
-in progress. Opening the list leaves them unchanged. **Cancel** withdraws an unfinished note
-without interrupting work or undoing edits. **Mark read** acknowledges it for the dev and stops
-reminders. **Mark done** records completion. The history stays in Herdr's private data for that
-project and task, outside Git.
-
-The lead can also run `director-dev note <slug> "Check the empty result"` or use `--file F`.
-Use `director-dev inbox <slug> --json` to check progress and `director-dev note <slug> --cancel N`
-to withdraw a note. In its worktree the dev runs `director-dev inbox --mine` to read open notes
-and `director-dev inbox --mine --done N` after handling each one.
-
-### Tickets and the Board
-
-The lead opens a ticket for each change. Add your own with **+ New** in **Inspector → Tickets**
-or **+ New ticket** on the Board. Both default to **Dev** and `backlog`. The **+** in **To do** starts a
-ticket in `todo`. Creating a backlog ticket sends no notification to the lead.
-You can choose a different status or assign the ticket to the **Lead** or to **You** before saving.
-
-**Board** opens **Director Board** in its own Herdr tab. Switch between **Board** (Kanban, one column per status)
-and **List** (compact rows under collapsible status headings). Each project remembers your choice, and both views
-share the filters, **Show done** and the editor. The **Default | Auto** switch in the header
-starts on **Auto**, which fits the columns and the list to the window. Choose **Default** for 300 px columns.
-
-Follow each ticket from the backlog through review.
-
-| Status | Meaning |
-| --- | --- |
-| `backlog` | Parked. The lead ignores it until you move it to `todo`. |
-| `todo` | Ready to start. |
-| `doing` | A dev or the lead is working on it. |
-| `blocked` | Waiting for you or an external dependency. Needs a comment that says why. |
-| `review` | Ready for review and any required approval. |
-| `done` / `canceled` | Closed. Shown with **Show done**. |
-
-In **Board** or **List**, click **▶** on a backlog ticket to move it to `todo` and notify the lead without opening the editor.
-Click a ticket to edit its title, detail, estimate, dependencies, owner and status, or to post a comment.
-Expand **History** to read earlier changes. Press **Esc** to close the editor without saving.
-Cards show the estimate, the time spent in `doing`, the progress the dev reports and the comment count.
-On the Board, in List, in the Inspector and under **Assign to**, the starred person means **Lead**,
-the group means **Dev** and a green dot means **You**. Devs with a number or a known engine
-keep their engine badge.
-**Filters** narrows the Board by status or owner, or to `NOW`, paused or waiting tickets.
-
-Use the editor to change priorities or stop work.
-
-| Action | What happens |
-| --- | --- |
-| **Pause** / **Resume** | Director interrupts the working dev. On resume, the lead continues with the same dev. |
-| **Force now** | Moves the ticket to the front of the queue and resumes it if paused. |
-| Status `done` or `canceled` | Stops the work. The lead asks what to do with unmerged work or keeps it if you delegated that decision. |
-
-Director types your ticket actions into the lead terminal once the lead is idle, so keep the tab open.
-**queued** means the lead has not picked up your action yet. **dev starting** means a dev is being launched for the ticket.
-
-With a dev limit set, the bar and Board show how many slots are in use, for example **3/4 devs**.
-Click the count in the bar to open Settings. When all slots are taken, ready Dev tickets stay in
-`todo` with **waiting for a dev slot** in both Board and List. The lead rechecks the queue when
-a dev exits. **Force now** gives a ready ticket priority within the limit.
-
-With **Wake on events** on, the lead also checks back when a dev finishes, writes a report, needs an
-answer or disappears, when the last dependency or decision clears, or when a ready ticket sits
-untouched for two minutes. Keep the Director tab open. You can switch tabs or hide the window. The Board header shows
-the number of pending events and when Director last woke the lead.
-
-Director waits for the lead to be idle and groups updates into one `Director: event` message.
-These reminders grant no permissions. Your own ticket actions still arrive separately as
-`Director: the user` messages when the Director tab is visible.
-
-#### Follow GitHub CI
-
-Open **Settings → Tech lead**, leave **Wake on events** on and select **Follow GitHub CI**.
-Click **Save**. This option starts off for each project. It needs GitHub CLI (`gh`) signed in
-to github.com and a GitHub remote. Without a PR, Director uses GitHub `origin` or the only
-GitHub repository in the remotes.
-
-The lead records the full commit SHA after a push. To follow an existing push yourself, open
-the ticket on the Board or in **Tickets**, expand **GitHub CI**, paste the full SHA and optionally
-the PR URL, then save. Keep the ticket in **review** and the Director tab open. Director checks
-about every two minutes and waits longer after errors. It stops when all checks finish, the
-PR moves to another SHA, the ticket closes or 24 hours pass. Save the new SHA after another push.
-
-**CI pending** includes commits with no checks yet. **CI not followed** means tracking is off,
-has stopped or cannot reach the checks. Click **CI failed** to open the failing check on GitHub.
-The editor links each failure. The lead also gets a reminder to verify the failure and resume
-the authorized work. **Show done** keeps the last result visible after closure.
-
-#### Handle GitHub issues
-
-Sign in to GitHub CLI (`gh`) and ask the lead to “Handle issue #42” or “Triage all GitHub issues”.
-You can also paste an issue link. The lead checks the discussion and existing tickets, investigates
-bugs, answers questions and puts feature requests in the backlog unless you ask for implementation.
-
-Asking the lead to handle issues lets it reply from your GitHub account and update labels,
-assignees and milestones. Replies identify Director as AI. Fix announcements link the commit
-once it's on the default branch and, for projects with releases, available in a release.
-The lead runs one pass and reports what it posted and what still needs attention.
-
-#### I'm away
-
-Click **I'm away** in the bar. Ready **Dev** and **Lead** tickets in `todo` start checked.
-Untick any you want to leave alone. Choose **1h**, **4h**, **Tomorrow 09:00** or **Custom**
-(local time), set the maximum number of live devs and optionally add a note. The limit starts
-at the project cap in Settings. Without a cap, it follows the number of selected **Dev** tickets
-(minimum 1) until you edit it. The project cap always applies when set.
-
-Click **Start** and keep the Director tab open. You can hide it. The bar shows the deadline
-and ticket count. Click it to review the mandate or **Stop** early. Director keeps the mandate
-in Herdr's private data for this project. New tickets stay outside it. Pauses and waits still apply.
-
-The lead follows your current **Integration** setting. **Ask** puts merge requests on the Board.
-**Local** merges reviewed work after checks pass and reports what remains unpushed.
-**Push** also pushes that work automatically. [Decisions](#decisions) apply only within the selected work.
-Investigations stay report-only while you're away.
-Required approvals wait under **To decide** while unrelated tickets continue.
-The lead follows these rules through its playbook. Away mode keeps the agents' usual tool permissions.
-
-At Stop or expiry, current turns can finish and new dispatches go on hold. The lead gets a
-return reminder even if **Wake on events** is off. Check **Return summary** in the bar or the
-card in **Dev team** for verified results, merges and pushes, failures, open decisions and
-changes flagged during the mandate.
-Click an ID to open it on the Board. If the lead is busy or offline, the card waits for its report.
-Choose **Resume normal dispatch** to lift the hold or **New mandate** to select another set of tickets.
-
-#### To decide
-
-Click **Decisions** in the top row or **To decide** on the Board. The first count shows open questions
-across the project, including those on closed tickets. **By lead** counts unreviewed choices separately.
-Each question lists the affected tickets. Choose **Make decision** to review the options and their
-trade-offs. You can change the recommended selection, add a note or choose **Text only** for your own answer.
-Scroll through long questions and options while **Cancel** and **Send decision** stay in view. With an
-option focused, use ↑ and ↓ to change your selection. In very small panes, scroll the whole form to
-reach the buttons. **Send decision** saves your answer and tells the lead when idle. Merge and push
-approvals stay separate.
-
-Use **Open ticket** to see the first linked ticket in the drawer. **Add text** opens the dialog in **Text only** mode.
-**Later** hides a question until the date you enter (YYYY-MM-DD, local time). **Show all** includes
-deferred questions and past answers. **Drop** removes the question without granting approval.
-Comments and ticket closure leave questions unresolved.
-
-Use **+ Decision** to ask a question yourself. Enter the ticket IDs, options and trade-offs, then choose
-the recommendation and explain why. Select **External wait** when work depends on someone else.
-With **Wait for answer** selected, each linked ticket shows a wait until the question is answered or
-dropped. Other waits, pauses and manual blocks stay in place.
-
-#### Decisions
-
-Each project starts with **Integration** set to **Ask** and all decisions off.
-Open **Decisions** beside **Integration** to choose what the lead handles on its own for this project.
-Choose **Cautious** (all off), **Product** (only product choices) or **Free** (all on, including sensitive actions).
-A check marks the current preset. For a custom mix the bar shows the count, for example **Decisions · 3/14**.
-Run `director-dev decisions` from any project folder to see each setting.
-
-- **The lead decides alone** covers product choices, merge conflicts, checks that can't run locally,
-  implementing investigation recommendations, canceled or closed work, canceled dependencies,
-  ambiguous scope and the lead's own follow-ups. **Files, CI, migrations and dependencies**
-  delegates [repository changes](#safety-and-control). Look for **Flagged** on the ticket and hover for details.
-- **Sensitive** covers secrets and credentials, spending, data outside the repo, Git history and
-  public actions such as publishing or deploying to production, all off by default.
-
-When all applicable categories are checked, the lead chooses the safest option that meets
-your request, records it under **To decide → Decided by lead** or flags the action on
-the ticket, and proceeds without asking in chat or on the Board. If a necessary category
-is off, the lead can hold the affected tickets and continue unrelated work.
-
-Enable a category or raise **Integration** and Director prompts the idle lead to revisit
-open questions. It can adopt its recommendation and release the wait. Your own questions,
-explicit limits and steps only you can perform (such as signing in) stay with you.
-Decision cards show the categories and any quoted limit. Assignments, pauses, cancellations,
-away mandates and integration permissions still apply.
-
-- Click **OK** to mark a choice reviewed. **Show all** brings it back for later review.
-- Click **Revert** and **Confirm revert** to create a linked `todo` ticket and notify the lead.
-  The original choice stays in the history. Code stays unchanged until the follow-up is done.
-  A new ticket stays outside any active away mandate.
-
-Existing projects with `integration: "auto"` keep **Push** with **Product choices** and
-**Files, CI, migrations and dependencies** enabled unless you explicitly disabled them.
-Saving settings preserves those choices. Changing integration leaves decisions alone.
-
-The CLI rejects lead questions about delegated choices even when they leave tickets free to proceed.
-Tool permissions stay the same.
-The lead still reviews the diff and runs the checks on the combined changes. A failed check
-always stops integration.
-
-#### Investigations
-
-Choose **Kind → Investigation** in **+ New ticket** on the Board or **+ New** in **Tickets** for a diagnosis, audit or plan.
-**Change** is the default. The lead asks for a Markdown report with evidence and recommendations.
-An investigation can finish without any commits.
-
-In review, click **Open report** on the Board card, in the ticket editor or in **Dev team**.
-The report opens in the built-in editor even after the dev has stopped. Close the ticket if the
-report answers your question. To request code, click **Implement** and **Confirm** or answer the
-lead's question in **To decide** if the ticket is waiting. Approval returns the
-same ticket to `todo` as a change, keeping its discussion and dependencies. The lead writes a new brief
-and reuses the idle dev if its worktree is clean and the base unchanged. Otherwise a fresh dev starts
-from the report. Turn on **Implement investigations** in [Decisions](#decisions) to let the lead
-act on its recommendation within your request.
+**Decisions** / **To decide** lists open questions and unreviewed lead choices; answer with options, notes or **Text only**, or **+ Decision**. Projects start at **Integration: Ask** with decisions off; presets are **Cautious**, **Product** and **Free**, covering product/technical choices and **Sensitive** actions (secrets, spending, external data, Git history, public actions). **OK** reviews a choice; **Revert** opens a linked follow-up ticket. Existing `integration: "auto"` projects keep **Push** plus product and repository permissions unless disabled.
 
 ### RSI workbench
 
-**RSI** in the bar opens **Director RSI** in its own Herdr tab for the current project. Without
-`rsi.toml` or `rsi.json` in the main checkout, it offers **Initialize rsi.toml**, which scaffolds
-`rsi.toml` and `referee/grade.py` via `director-rsi init` without overwriting existing files.
+**RSI** opens **Director RSI** in its own Herdr tab. Without `rsi.toml` or `rsi.json`, **Initialize rsi.toml** scaffolds `rsi.toml` and `referee/grade.py`. **Preflight** runs lint, host pinning, a `referee/**` tamper self-test, a no-op baseline and optional oracle. **Start overnight run** runs `director-rsi run --bg`; **Stop gracefully** writes `stop.flag`, **Kill now** also sends SIGTERM to the recorded pid. The workbench shows status, modes, harness version, budget, iterations, best score, **Archive Elites** (**Promote** to `rsi/overnight`, optional **Lockbox** badge), **Model Bandit ROI**, **Outer-Loop Harnesses** (**Rollback**) and the last 15 `results.tsv` rows, polling `director-rsi dashboard --root <folder> --json` every 2.5 s.
 
-- **Preflight** runs `director-rsi preflight`: config lint, host pinning, a tamper self-test that
-  must reject edits to `referee/**`, a no-op baseline evaluation and the optional oracle.
-  **Start overnight run** launches `director-rsi run --bg`. While a run is active, **Stop
-  gracefully** writes `stop.flag` and **Kill now** also sends SIGTERM to the recorded pid.
-- The header card shows the project, status, search and archive mode, active harness version,
-  goal, budget spend progress, iterations and best public score.
-- **Archive Elites** lists the top candidates with score, diagnostics or branch, cost and
-  **Promote** (creates or updates `output_branch`, default `rsi/overnight`, without touching
-  HEAD). Elites evaluated at the end of the run show a **Lockbox** badge.
-- **Model Bandit ROI (Δ / $)** shows pulls and mean reward per model/effort arm.
-- **Outer-Loop Harnesses (AHE)** lists recent harness versions, the active one and **Rollback**
-  when more than one exists.
-- **Recent Iterations** shows the last 15 `results.tsv` rows: iteration, parent, model, primary,
-  cost, status and detail. The tab polls `director-rsi dashboard --root <folder> --json` every 2.5 s.
+CLI: `director-rsi init | lint | preflight | run | status | report | dashboard | stop | kill | promote <run-id> <elite-id> [--branch] | harness list|rollback [version]`; `run` accepts `--budget`, `--hours`, `--iters`, `--headless`, `--skip-models`, `--bg`, `--json`. The referee evaluates a candidate patch in a temporary `git archive` copy (no `.git`) with `RSI_CANDIDATE_DIR`, `RSI_BASE_DIR`, `RSI_RUN_ID`, `RSI_ITER`, `RSI_PARENT_ID`, `RSI_MODE` and `RSI_ARCHIVE_SIGNATURES`, printing a JSON verdict. Host pins under `$HERDR_APP_HOME/data/director/rsi/<slug>-<hash>/` are verified each evaluation; cost, timeout, failure and `stop.flag` breakers stop the worker, and each trial uses an isolated `pi-sawtooth` overlay seeded with active durable `MUST` rules only. See [the RSI contract](CONTRACT.md#recursive-self-improvement-rsi-director-rsi).
 
-From the shell, `director-rsi` provides `init`, `lint`, `preflight`, `run`, `status`, `report`,
-`dashboard`, `stop`, `kill`, `promote <run-id> <elite-id> [--branch]` and
-`harness list|rollback [version]`. `run` accepts `--budget`, `--hours`, `--iters`, `--headless`,
-`--skip-models`, `--bg` and `--json`. The referee runs in an isolated temporary copy exported with
-`git archive` (no `.git`) plus the candidate patch, receives `RSI_CANDIDATE_DIR`, `RSI_BASE_DIR`,
-`RSI_RUN_ID`, `RSI_ITER`, `RSI_PARENT_ID`, `RSI_MODE` and `RSI_ARCHIVE_SIGNATURES`, and prints a
-JSON verdict (`ok`, `gates`, `primary`, `metrics`, `descriptors`, `signature`, `diagnostics`).
-Host pins under `$HERDR_APP_HOME/data/director/rsi/<slug>-<hash>/` are verified before every
-evaluation, and per-iteration cost, timeout, failure and `stop.flag` breakers stop the worker.
-Each trial uses an isolated `pi-sawtooth` overlay seeded only with active durable `MUST` rules.
-See [the RSI contract](CONTRACT.md#recursive-self-improvement-rsi-director-rsi) for `rsi.toml`
-fields, archive/search modes and the outer loop.
+### Settings, memory and exit
 
-### Exit Director
+**Settings** opens from the bar, **⋯** or the lead ⚙. **Accent color** and **Director layout** apply globally; agent settings, **Project tag** and **Auto issue** apply per project. Set model/effort (`pi-bolt --list-models`), **Wake on events**, **Integration**, dev model/effort and **Max concurrent devs**. **Save** keeps the lead running; **Save and restart lead** restarts it when idle. A launcher warning means a script or mise task dropped arguments; forward them with `exec pi-bolt "$@"`. **Auto issue** is off by default and can file filtered public reports to [Director’s issue tracker](https://github.com/leo-kling/herdr-director/issues) using `gh`.
 
-Choose **⋯ → Exit** in the bar. Check the lead and devs still running and the worktrees with
-uncommitted or unmerged changes. Choose **Cancel** to keep working or **Exit Director** to stop
-this project's agents and CI polling and close the Director tab. Other projects stay open.
-A warning lists anything that could not be closed.
+**Exit** via **⋯ → Exit** lists running agents and worktrees with uncommitted or unmerged changes. Worktrees, branches, tickets, decisions, runs, `learned.md` and settings remain; active dev tickets move to **review** with a **Dev stopped** comment. Reopen in the folder and click **Start lead** to resume.
 
-Worktrees, branches, tickets, decisions, runs, `learned.md` and settings stay in place.
-Active dev tickets normally move to **review** with a **Dev stopped** comment.
-Pending notifications wait for the next lead so requests are not lost.
-Reopen Director in the same space and folder. When a session was saved, click **Start lead**
-to resume it in the same folder. A failed resume starts a new conversation.
-
-### Settings
-
-Open **Settings** directly in the bar, from **⋯** or the ⚙ in the lead header. Agent settings and
-[Auto issue](#auto-issue) apply to the current project. **Accent color** and **Director layout** apply to all projects.
-
-**Project tag** adds a **Work** or **Personal** label to the project bar. Choose **None** (the default)
-to hide it. Save stores the label locally for this project and its Git worktrees. It has no effect on
-model, effort or Auto issue.
-
-**Accent color** applies to all projects, even if you cancel other edits. Open **Pick color** and
-click or drag along the rainbow to choose a hue. In the box, move right for more saturation or up
-for more brightness. The swatch and hex field preview the color as you drag. Release to apply it.
-Choosing a shade closes the picker. Changing the hue keeps it open. You can also Tab between the
-controls and use the arrow keys. Hold Shift for larger steps and press Enter to finish.
-
-Choose a preset or type a six-digit hex value such as `#539BFF` to apply it immediately. An invalid
-entry keeps the last valid color. Director remembers your choice across restarts and adjusts the
-displayed shades for light and dark themes. Choose **Default** to restore orange. Engine and status
-colors stay the same.
-
-**Director layout** adds the Director mark to Herdr tabs, the overflow list and pane headers.
-Herdr switches all spaces to a copy of your current layout, including its options and clicks.
-Choose **Turn on**, check the name of your current layout, then **Confirm switch**. **Turn off**
-restores the original. If it was deleted, choose **Turn off to main**. If another layout is active,
-turning off removes the unused copy without switching layouts.
-
-This option is off by default and survives a restart. It supports Herdr 0.1.21 and compatible personal
-layouts. Settings shows **Tabs only** for an incompatible pane header. An incompatible tab renderer
-keeps the option off. Exiting a project releases its pane associations. Status indicators stay in place.
-
-Settings flags an outdated copy after a renderer change or Herdr update. Choose **Refresh** and
-confirm to pick up changes to the original or enable accent colors on an older copy. Custom icon
-builders may keep the orange mark. Turning off or uninstalling Director removes only unchanged
-copies. If you edited the copy, Director keeps it. Switch back in Herdr’s layout picker and review your edits.
-
-- Under **Tech lead**, set the model and effort. **Model** opens Pi-Bolt's catalog.
-  **Default** shows Pi-Bolt's choice when known. Click or drag the **Effort** slider, or focus it and use the
-  arrow keys. Home selects **Default** and End selects the highest level (`off`, `minimal`, `low`, `medium`,
-  `high`, `xhigh`, `max`). Switching models keeps a supported level and resets an incompatible one.
-  A saved model stays selected if it disappears. Hover over the **Model · effort** tag in a lead or dev header
-  to see each value’s source.
-- Pi-Bolt's catalog comes from `pi-bolt --list-models` and its local settings, cached in the background.
-  The note below **Model** tells you when Director is using fallback choices. To pin IDs after **Default**,
-  add them to `models` in `config.json` or use `enabledModels` in Pi-Bolt's settings. Director keeps the rest
-  of the catalog visible.
-- **Tech lead → Wake on events** is on by default for each project. Each wake can use your Pi-Bolt plan.
-  Untick it and click **Save** to suspend automatic reminders without restarting the lead.
-- **Tech lead → Integration** controls what happens after review. **Ask** (default) waits for your approval before
-  each merge. **Local** merges reviewed work when checks pass and reports what remains unpushed.
-  The lead never asks to push at this level and pushes only on explicit request. **Push** merges and
-  pushes the branch. Any level works with any [Decisions](#decisions) preset.
-  Click **Save** to apply the choice. The **Integration** menu in the bar changes the same setting immediately.
-  The lead reads it before each integration without restarting.
-- Under **Dev team**, set the default model and effort for devs (the tech lead can also override `--model`
-  and `--effort` per task from Pi-Bolt's `enabledModels`, weighing each model's cost and capabilities),
-  and **Max concurrent devs**: one limit across all
-  worktrees of this project. Enter a positive whole number or leave it empty for no limit (default). Each live
-  dev holds a slot until it exits, even while idle or paused. Lowering the limit keeps current devs running.
-- **Save** keeps the lead running. **Save and restart lead** restarts it once it is idle and resumes the conversation
-  when the working folder is unchanged. Devs pick up new settings at their next start.
-- **Changelog** lists the releases and has the same **Update** button as the bar.
-
-If a launcher drops Director's arguments, look for a warning in the **Tech lead** header or on the
-dev card, and in **Settings** beside **Save and restart lead**. A shell script or mise file task
-must forward the arguments to the engine, for example `exec pi-bolt "$@"`.
-Otherwise Pi-Bolt can miss the selected model, effort, resume request or lead prompt.
-After fixing the launcher, restart the lead or start a new dev. Changing the model or effort inside
-a session does not trigger this warning.
-
-After a reboot or a Herdr core restart, reopen the Director tab. Director reuses the lead and feed panes and
-tries to resume the lead's last conversation in the same folder. If the session ID is unavailable or the resume
-command fails, the lead starts a new conversation in the same pane.
-Outside Git, click **Start anyway** to allow recovery.
-
-[CONTRACT.md](CONTRACT.md) covers custom commands, model lists and `config.json` defaults.
-
-### Auto issue
-
-**Off by default for each project**, even if you previously enabled it globally. Select
-**Settings → Auto issue** and **Save** in a project to let Director
-file **public issues from your GitHub account** in
-[Director’s issue tracker](https://github.com/leo-kling/herdr-director/issues). Anyone can see your
-GitHub identity and the report. Director uses your existing GitHub CLI (`gh`) login for github.com.
-It never signs you in or asks for a token.
-
-The choice covers this project and its Git worktrees. Director skips collection, queuing and
-delivery for projects you haven't enabled or that it can't identify.
-
-- Unexpected command failures can include the Director, OS and Herdr versions, engine kind,
-  command and subcommand, exception type and up to ten Director frames (relative file, function,
-  line). Mod failures identify the affected feature and error type. No exception messages,
-  arguments, environment, terminal output, local paths, user labels or project content are copied.
-- The lead can also describe a Director malfunction in three public lines of up to 240 characters
-  each (summary, expected and actual behavior). Director refuses paths, mentions, email addresses,
-  external links, likely secrets and recognized project names, branches, ticket titles and dev names.
-  The local error identifies the rule without echoing your text. Names match whole words even
-  when case or separators change. Public Director names and common default branches are allowed.
-  This filter cannot recognize every private detail. Use generic wording only.
-- Each report includes a fingerprint. Director searches open and closed issues, skips duplicates
-  without commenting and opens at most three issues per installation in 24 hours.
-
-If access stops working, Settings keeps the box checked and shows the reason. Run `gh auth login`
-yourself if prompted. When GitHub does not expose token scopes, issue write access stays unverified
-until an actual submission. A network failure is temporary. Director retries when Settings opens,
-before delivery and every 15 minutes while running. Up to 20 filtered reports wait in a private local
-queue. If GitHub might have received a post before the connection dropped, Director skips resending
-it to prevent duplicates. Uncheck and save to stop collection and clear only this project's pending
-reports. Published issues remain public.
-
-### What carries over when you switch leads
-
-At startup and after a lead restart, the lead runs `director-dev context`. It reads the same local files
-from the main checkout across all worktrees. Keep `.director/` out of Git and keep secrets out of these files.
-
-| File in `.director/` | What it holds |
-|---|---|
-| `lead-state.md` | Active tickets and devs, waits, recent requests and next steps, with a timestamp and engine name |
-| `learned.md` | Lessons from Board reassignments, read separately with `director-ticket learned` |
-| `tickets.json` | Tickets and decisions on the Board |
-
-Use `director-dev state --show` to check the orchestration handoff or `director-dev state --file F` to replace it.
-Durable project facts, user preferences, architectural decisions and dead ends live in `pi-sawtooth`
-(`~/.pi/agent/memory`, plus optional team `.pi/LEDGER.md`). Each dev worktree runs with its own
-isolated overlay under `$HERDR_APP_HOME/data/director/dev-sawtooth/<root-hash>-<worktree-hash>/`
-seeded with active durable project and `_global` facts and with background sync disabled, so dev
-session handoffs do not pollute the lead's memory.
-
-The read-only context shows active `pi-sawtooth` project memory entries (session snapshots excluded,
-superseded slot or title revisions collapsed, up to 12), any legacy `.director/memory.md`, and global and repository instructions,
-with paths. To choose the instruction files yourself, set
-`"shared_instructions": ["~/rules.md", "docs/preferences.md"]` in Herdr's `data/director/config.json`.
-This list replaces the defaults. Use `[]` to omit instructions. See the [limits and file selection](CONTRACT.md#shared-lead-context).
+The lead runs `director-dev context` at startup and after restarts. Keep `.director/` out of Git and secrets out of `lead-state.md`, `learned.md` and `tickets.json`. Durable facts live in `pi-sawtooth` (`~/.pi/agent/memory`, plus optional `.pi/LEDGER.md`). Each dev worktree runs with an isolated overlay under `$HERDR_APP_HOME/data/director/dev-sawtooth/<root-hash>-<worktree-hash>/` seeded with active durable project and `_global` facts and background sync disabled, so dev handoffs do not pollute lead memory. Context shows active project memory entries (session snapshots excluded, superseded slot or title revisions collapsed, up to 12), legacy `.director/memory.md`, and global/repository instructions; set `"shared_instructions": ["~/rules.md"]` in `data/director/config.json` to replace defaults, or `[]` to omit. See [the context contract](CONTRACT.md#shared-lead-context).
 
 ## Safety and control
 
-- **Isolation.** Each dev works in `.director/worktrees/<slug>` on its own `director/<slug>` branch and commits
-  only there. Your working files stay untouched until a merge.
-- **Review.** The lead reads every diff and reruns the checks itself. Merges target the branch you had checked
-  out when the task started.
-- **Repository changes.** The lead asks before deleting repo files or user data, editing migrations,
-  CI or workflow files, manifests or lockfiles, or adding dependencies. Turn on **Files, CI, migrations
-  and dependencies** to let it proceed and flag the changes. Sensitive permissions still apply.
-- **Escalation.** The lead groups blocking questions on the Board. Production deployments require
-  explicit approval or the **Public actions** permission within your request.
-- **Stopping work.** Pause, resume, force or close any ticket from the editor. Closing a ticket stops its dev.
-- **Approvals & setup.** Director has no separate permission modes; Pi-Bolt inherits your
-  `~/.pi/agent/settings.json` and `trust.json`. Use projects and tasks you trust.
-- **Privacy.** With **Follow GitHub CI** enabled, Director uses `gh` to read check runs for the saved
-  commit and verify the optional PR head on GitHub. [Auto issue](#auto-issue) can publish public reports
-  with `gh` if enabled. Other network calls are update checks against your Director clone's Git remote.
-  It reads local Pi-Bolt session files, settings and model catalog to show status, tokens and cost, and never
-  reads out tokens.
+- **Isolation:** each dev works in `.director/worktrees/<slug>` on `director/<slug>` and commits
+  only there. Your working files stay untouched until merge.
+- **Review and changes:** the lead reads every diff, reruns checks, merges into the branch checked
+  out when the task started, and asks before deleting repo files or user data, editing migrations,
+  CI/workflows, manifests or lockfiles, or adding dependencies unless delegated.
+- **Escalation and approvals:** blocking questions go on the Board; production deployments need
+  explicit approval or **Public actions**. Director has no separate permission modes and inherits
+  Pi-Bolt settings and `trust.json`. Use projects and tasks you trust.
+- **Privacy:** **Follow GitHub CI** reads check runs via `gh`; **Auto issue** can publish reports
+  via `gh`. Other network calls are update checks against your Director clone's Git remote. Director
+  reads local Pi-Bolt session files, settings and model catalog, and never reads out tokens.
 
 ## Update
 
@@ -567,102 +136,36 @@ Installed before the project was called Director? Follow [the upgrade guide](doc
 
 ### Getting updates
 
-Director checks for new releases after startup and about once an hour. When **Update to v…** appears in the bar,
-hover over it to see what's new, then click it. Commit or stash any tracked changes in your Director clone first.
-The button fetches and inspects the upstream revision before advancing your clone and reinstalling
-with your saved options.
-It waits for other installations in the same Herdr home. If a message is pending in any open
-Director space, let it finish and click Update again. Updating leaves agents running.
-To pick up the new startup prompt, you can click **Restart lead** when the lead is idle.
+Director checks for releases after startup and hourly. When **Update to v…** appears, commit or stash tracked changes and click it; hover for release notes. The button fetches upstream, advances the clone and reinstalls with saved options, waiting for other installations and pending messages. Updating leaves agents running; click **Restart lead** when idle for a new startup prompt.
 
-**Copy installs** can update while agents work. Director verifies the new files, then swaps the
-mod and playbook directories into place separately. If the filesystem cannot swap directories,
-Director keeps the update staged while any Director session is running or its status is unclear.
-Retry after sessions have ended. To put the previous copy back, run `./install.sh --rollback`
-from the clone with the same `HERDR_APP_HOME`. It checks for later edits and leaves your
-settings, messages, projects and Git checkout alone. Rolling back to a release that predates
-the legacy skills removes its unchanged files and account links. Updating again does not reinstall them.
-
-**Linked installs** run directly from the checkout. The button and `director-update apply`
-defer the pull if a lead or dev is busy, a notification is pending or Director cannot verify
-session status. Retry when idle. Let sends finish and avoid starting work during the pull.
-For the first upgrade from an older updater, or before pulling by hand, wait for all projects
-to be idle yourself. Git's automatic reinstall hook runs after the checkout has changed.
-
-**Lead outdated** means the running lead has an older or unknown playbook. **Lead hasn't read
-the playbook** means Director has no acknowledgement of the current playbook after the first
-turn ends or runs for two minutes. In either case Director sends one reminder when the lead is
-idle, even with **Wake on events** off. The lead re-reads silently and replies only if the change affects
-pending work. The reminder grants no new permissions. Click the badge
-for **Tell it to re-read** or **Restart lead**. Acknowledging the current playbook clears the badge.
-
-Versions older than 0.1.3 have no Update button. Update them once by hand from your Director clone,
-repeating any `--link` or `--no-bin` option you installed with:
-
-```bash
-git pull --ff-only && ./install.sh
-```
+**Copy installs** swap mod and playbook directories after verifying files; if the filesystem cannot swap, the update stays staged while sessions run or status is unclear. `./install.sh --rollback` restores the previous copy after checking for later edits. **Linked installs** defer a pull while a lead or dev is busy, a notification is pending or status is unclear. **Lead outdated** / **Lead hasn't read the playbook** badges send one idle reminder; click for **Tell it to re-read** or **Restart lead**. Versions before 0.1.3 update by hand with `git pull --ff-only && ./install.sh`.
 
 <details>
 <summary>Install locations, backups and automatic updates</summary>
 
-The installer adds the Herdr extension, the **New tab** entry, editor shortcuts and the lead's instructions.
-It copies the tools to `~/.local/bin`. Use `--no-bin` to skip those copies. Director runs its own copies
-from the extension folder. Legacy skill files and account links from older installs are retired with the
-same ownership checks.
-
-Director keeps its data in `~/.config/herdr-app/data/director/` (Herdr's default). The installer records
-its files in `install.json` there and backs up files you edited under `backup/` before replacing them.
-If it reports a conflict with files it didn't install, inspect the paths first. Then run
-`./install.sh --backup` to back up those files and continue.
-
-To reinstall automatically whenever a Git pull changes Director, run `./install.sh --hooks` in your clone.
-If the installer or hooks themselves change, the hook shows the diff and you reinstall by hand.
-`./install.sh --no-hooks` turns automatic updates off.
+The installer adds the Herdr extension, **New tab** entry, editor shortcuts and lead instructions, and copies tools to `~/.local/bin` unless `--no-bin` is set. Data lives in `~/.config/herdr-app/data/director/`; `install.json` records files and `backup/` holds edited files. If it reports a conflict with files it did not install, inspect the paths, then run `./install.sh --backup`. `./install.sh --hooks` reinstalls after a Git pull; `--no-hooks` disables it.
 
 </details>
 
 ## Uninstall
 
-Run this in your Director clone:
-
-```bash
-./install.sh --uninstall
-```
-
-It removes the installed files and menu entries that you haven't changed and turns off this clone's update hooks.
-Your settings, tickets, backups and edited files stay.
+Run `./install.sh --uninstall` from your clone. It removes installed files and menu entries you
+haven't changed and turns off this clone's update hooks. Settings, tickets, backups and edited files
+stay.
 
 ## Troubleshooting
 
-**Director is missing from New tab.**
-Search for **Director** in Herdr's command palette. If you installed Director from the Herdr gallery, also run
-`./install.sh` from a clone of this repository. It adds the menu entry and the editor shortcuts.
-
-**The installer warns that pi-bolt is missing.**
-Install Pi-Bolt and make sure `pi-bolt` is on `PATH`, or set `DIRECTOR_PI_BOLT` or `"pi-bolt"` in
-`config.json` to the command that starts it. Then start or restart the lead.
-
-**A dev card says Needs lead.**
-The dev is waiting for an answer. Click its card to see the prompt. The lead answers technical
-questions and brings decisions to you. If a ticket shows **dev stopped**, ask the lead to check the run.
-
-**Panes are missing or sized oddly.**
-Choose **⋯ → Layout** in the bar to recreate missing panes and reset their sizes.
+- **Director is missing from New tab:** search for **Director** in Herdr's command palette. If
+  installed from the Herdr gallery, also run `./install.sh` from a clone.
+- **The installer warns that pi-bolt is missing:** install Pi-Bolt and ensure `pi-bolt` is on
+  `PATH`, or set `DIRECTOR_PI_BOLT` or `"pi-bolt"` in `config.json`, then restart the lead.
+- **A dev card says Needs lead:** click it to see the prompt. If a ticket shows **dev stopped**, ask
+  the lead to check the run.
+- **Panes are missing or sized oddly:** choose **⋯ → Layout** to recreate missing panes and reset sizes.
 
 ## Develop and test
 
-Run `./install.sh --link` to run Director straight from your checkout. Repeat it after edits to reload the tab.
-The bar, `director-dev lead-sync` and update checks follow the checkout's `VERSION` without a reinstall.
-If Director can't read a valid version there, it uses the one recorded at install time.
-
-`--link` also installs a Git `commit-msg` hook for all worktrees unless you set `core.hooksPath`. When you
-change `mods/director/`, `install.sh`, `hooks/` or `migration/`, stage `README.md` too or explain the omission in a
-commit trailer such as `Docs: internal refactor, no visible change`. Merges and `release: v…` commits are exempt.
-Use `git commit --no-verify` only as a last resort.
-
-Run the checks from the repository root with pytest, pytest-xdist and Node.js installed. The two suites are
-independent: run them at the same time (two terminals or two background jobs).
+Run `./install.sh --link` to run Director from your checkout; repeat after edits to reload. The bar, `director-dev lead-sync` and updates follow `VERSION`. `--link` installs a `commit-msg` hook for all worktrees unless `core.hooksPath` is set. When changing `mods/director/`, `install.sh`, `hooks/` or `migration/`, stage `README.md` or explain with a trailer such as `Docs: internal refactor, no visible change`. Merges and `release: v…` commits are exempt.
 
 ```bash
 ./install.sh --check
@@ -670,52 +173,19 @@ python3 -m pytest -q -n auto tests
 node --test tests/*.mjs
 ```
 
-Without a global pytest, `uv run --no-project --with pytest --with pytest-xdist python -m pytest -q -n auto tests`
-works too (about 25 s instead of 105 s on 8 cores). Offline without pytest-xdist in uv's cache, drop
-`--with pytest-xdist` and `-n auto`.
-See [RECIPE.md](RECIPE.md) for the tab's layout and behavior and [CONTRACT.md](CONTRACT.md) for the
-command-line tools and file formats. See [the brand guide](docs/BRAND.md) for assets, colors and voice.
+Without global pytest: `uv run --no-project --with pytest --with pytest-xdist python -m pytest -q -n auto tests`. See [RECIPE.md](RECIPE.md) for UI, [CONTRACT.md](CONTRACT.md) for CLI/formats and [docs/BRAND.md](docs/BRAND.md) for brand assets.
 
 ### UI sandbox
 
-`scripts/ui-sandbox start` opens a separate Herdr window so you can review the tab without touching your own.
-It installs this checkout into a private Herdr home under `/tmp/director-ui-sandbox` with its own herdr-core,
-creates a sample "acme-shop" Git project with worktrees and about 25 tickets in every status, and starts a
-stand-in lead and four stand-in devs on Pi-Bolt that call no model. Every command runs
-with the sandbox's own `HOME` and fake `pi-bolt`, so your Pi-Bolt folders, keyring and Herdr window are
-never read or touched.
-
-```bash
-scripts/ui-sandbox start
-scripts/ui-sandbox view list          # or: view board, view files
-scripts/ui-sandbox open settings      # views that need a click: settings, form, tickets, board
-scripts/ui-sandbox open settings --models dev  # show the dev model menu
-scripts/ui-sandbox size narrow        # or: size wide, size demo
-scripts/ui-sandbox shot board.png
-scripts/ui-sandbox stop               # close the window, end its core, delete the sandbox
-```
-
-To use another folder, set `DIRECTOR_UI_SANDBOX` to an unused path and keep it set through `stop`.
-Even with a long path, the window and terminal sockets stay within macOS's 103-byte limit.
-The script creates a short link under `/tmp/dr-<hash>` to the sandbox and removes it on `stop`.
-Run `scripts/ui-sandbox env` to see the paths and session it uses.
-
-The window must be on screen, so keep your desktop unlocked. Run `scripts/ui-sandbox --help` for every option.
+`scripts/ui-sandbox start` opens a separate Herdr window with a private home under `/tmp/director-ui-sandbox`, a sample "acme-shop" project, worktrees, ~25 tickets and stand-in agents on Pi-Bolt that call no model, using its own `HOME` and fake `pi-bolt`. Run `scripts/ui-sandbox view list|board|files`, `open settings|form|tickets|board`, `size narrow|wide|demo`, `shot <file>` and `stop`; set `DIRECTOR_UI_SANDBOX` for another path and keep it through `stop`. See `scripts/ui-sandbox --help` and `env`.
 
 ## Versioning
 
-Run `scripts/check-release` locally to check the tracked commands, migration files, brand assets,
-previews and remaining historical names. On each push to `main`, including a merged pull request, the
-[Release workflow](.github/workflows/release.yml) checks the distribution, bumps the patch version in `VERSION`, adds the commit
-subjects to [`CHANGELOG.md`](CHANGELOG.md) and tags the release commit `vX.Y.Z`.
-When the workflow finishes, run `git pull` on `main` to get the release commit.
-
-For a minor or major release, set `VERSION` to the new version (for example, `0.2.0`) in your commit or
-pull request. The workflow keeps it.
-
-If you installed the old pre-push hook, check that `.git/hooks/pre-push` still starts with the
-`# Installed by scripts/push --install-hook` comment after the shebang. Only then run
-`rm .git/hooks/pre-push` from the main checkout.
+Run `scripts/check-release` locally to check tracked commands, migration files, brand assets,
+previews and historical names. On each push to `main`, the
+[Release workflow](.github/workflows/release.yml) checks the distribution, bumps the patch version in
+`VERSION`, adds commit subjects to [`CHANGELOG.md`](CHANGELOG.md) and tags `vX.Y.Z`. Pull `main`
+afterwards. For a minor or major release, set `VERSION` in your commit or pull request.
 
 ## License
 
