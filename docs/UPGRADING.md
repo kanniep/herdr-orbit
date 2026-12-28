@@ -1,14 +1,15 @@
-# Upgrading Director
+# Upgrading Orbit
 
 ### Upgrading from Claudex
 
-Keep the existing clone of `herdr-claudex`. GitHub redirects it to the new repository.
-Save drafts and the lead handoff, finish dev work and exit agents, feeds and waiters.
-Quit every Herdr window sharing this home or core. Leave the local core running and stop
-other cache writers. Keep your home and cache paths. Move any `CLAUDEX_*`
-overrides to their current `DIRECTOR_*` names (`DIRECTOR_PI_BOLT`, `DIRECTOR_BIN`,
-`DIRECTOR_DEBUG`, `DIRECTOR_NO_AUTO_UPDATE`, `DIRECTOR_UI_SANDBOX`). The migration
-preflight refuses leftover `CLAUDEX_*` variables.
+Director installations follow the same steps. Keep the existing clone of `herdr-claudex` or
+`herdr-director`. GitHub redirects it to the new repository. Save drafts and the lead handoff,
+finish dev work and exit agents, feeds and waiters. Quit every Herdr window sharing this home
+or core. Leave the local core running and stop other cache writers. Keep your home and cache
+paths. Move any `CLAUDEX_*` or `DIRECTOR_*` overrides to their current `ORBIT_*` names
+(`ORBIT_PI_BOLT`, `ORBIT_BIN`, `ORBIT_DEBUG`, `ORBIT_NO_AUTO_UPDATE`,
+`ORBIT_UI_SANDBOX`). The migration preflight refuses leftover `CLAUDEX_*` and
+`DIRECTOR_*` variables.
 
 From **an external Bash or Zsh shell** in the clean installation clone, run this one line
 **before pulling**. It runs the guide from the configured upstream, so use a trusted remote.
@@ -26,12 +27,12 @@ Nothing interrupts a running lead or dev or acknowledges work on their behalf.
 
 Reopen Herdr. Each project moves on first use. If a project is busy, finish its old sessions
 and reopen it. Other projects can proceed. Review retained sessions before restarting a lead.
-Have it read the current playbook, run `director-dev lead-sync --ack`, then `director-dev context`.
+Have it read the current playbook, run `orbit-dev lead-sync --ack`, then `orbit-dev context`.
 Use current command names even when a historical brief shows an older spelling.
 
 You can start several devs or run ticket commands together. They wait up to three seconds for
 the project lock. If the wait times out, retry once the other command or migration finishes.
-A new project can already have `director/*` branches. During an upgrade, an existing branch
+A new project can already have `orbit/*` branches. During an upgrade, an existing branch
 that would collide with a rename still stops the migration.
 
 <details>
@@ -44,13 +45,13 @@ Stop on any error. A missing ownership manifest requires the verified previous i
 git fetch
 target=$(git rev-parse '@{upstream}')
 helper=$(mktemp -d)
-git archive "$target" migration mods/director/bin/director-update | tar -xf - -C "$helper"
+git archive "$target" migration mods/orbit/bin/orbit-update | tar -xf - -C "$helper"
 python3 -B "$helper/migration/upgrade.py" --plan --target "$target" --session "${HC_SESSION:?}"
 python3 -B "$helper/migration/upgrade.py" --resume --target "$target" --session "$HC_SESSION"
 ./install.sh --migrate --session "$HC_SESSION"
 ```
 
-Keep `data/.director-migration/`. Repeat the interrupted step or use the recovery commands
+Keep `data/.orbit-migration/`. Repeat the interrupted step or use the recovery commands
 printed by the guide. Before the checkout advances, undo preparation with
 `python3 -B "$helper/migration/upgrade.py" --rollback --session "$HC_SESSION"`.
 After it advances, close Herdr, stop writers and make every migrated project available.

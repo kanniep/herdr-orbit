@@ -14,22 +14,27 @@ from .records import digest, exists, identity, owned, sync
 
 
 def _stage(root, stage):
-    if stage.parent != root or not re.fullmatch(r"\.director-stage-[A-Za-z0-9_-]+", stage.name):
+    if stage.parent != root or not re.fullmatch(r"\.orbit-stage-[A-Za-z0-9_-]+", stage.name):
         raise ValueError(f"invalid project stage: {stage}")
     return stage
+
+
+LEGACY_NAMES = (".claudex", ".director")
 
 
 def _metadata(root):
     if not root.is_absolute() or root.resolve() != root:
         raise ValueError(f"noncanonical project root: {root}")
     device = identity(root)["dev"]
-    old, new = root / ".claudex", root / ".director"
+    new = root / ".orbit"
+    olds = [root / name for name in LEGACY_NAMES]
     for path in root.iterdir():
-        if path.name.casefold() in (".claudex", ".director") and path not in (old, new):
+        if path.name.casefold() in (*LEGACY_NAMES, ".orbit") and path != new and path not in olds:
             raise ValueError(f"metadata case collision: {path}")
-    if exists(old) and exists(new):
-        raise ValueError(f"both metadata paths exist: {old}, {new}")
-    meta = old if exists(old) else new
+    present = [path for path in olds + [new] if exists(path)]
+    if len(present) > 1:
+        raise ValueError(f"both metadata paths exist: {present[0]}, {present[1]}")
+    meta = present[0] if present else new
     if exists(meta):
         if identity(meta)["dev"] != device:
             raise ValueError(f"cross-device metadata: {meta}")
@@ -71,7 +76,7 @@ def _match(action, state, path):
     raise ValueError(f"migration conflict: {path}")
 
 
-def _exclude_actions(stage, original, state, staging, created, downgrade=False):
+def _exclude_actions(stage, original, state, staging, created, downgrade=False, legacy=".claudex"):
     """Append anchored lines only. The inverse retains the user's entire prefix."""
     data = original or b""
     newline = b"\r\n" if b"\r\n" in data else b"\n"
@@ -98,12 +103,12 @@ def _exclude_actions(stage, original, state, staging, created, downgrade=False):
                           "old": base64.b64encode(first).decode(), "new": base64.b64encode(second).decode()},
                  "before": fingerprint(first), "after": fingerprint(second)}]
 
-    permanent = suffix([".claudex" if downgrade else ".director"])
-    temporary = suffix([".director", ".claudex"] + ([stage.name] if staging else []))
+    permanent = suffix([legacy if downgrade else ".orbit"])
+    temporary = suffix([".orbit", ".claudex", ".director"] + ([stage.name] if staging else []))
     return action(b"", temporary), action(temporary, permanent)
 
 
-def _exclude_step(repo, action, stage, downgrade=False):
+def _exclude_step(repo, action, stage, downgrade=False, legacy=".claudex"):
     args = action["args"]
     path = repo.exclude
     data, state = records.read(path)
@@ -115,7 +120,7 @@ def _exclude_step(repo, action, stage, downgrade=False):
     if (prefix + old != (data or b"") or (base and digest(prefix) != base["sha256"])
             or not base and prefix or type(args["staging"]) is not bool):
         raise ValueError(f"changed exclude prefix: {path}")
-    first, last = _exclude_actions(stage, prefix, base, args["staging"], action["after"]["mtime"], downgrade)
+    first, last = _exclude_actions(stage, prefix, base, args["staging"], action["after"]["mtime"], downgrade, legacy)
     if action not in first + last:
         raise ValueError(f"invalid exclude edit: {path}")
     target = action["after" if current == "before" else "before"]
@@ -150,20 +155,20 @@ def _fingerprint(meta, paths=()):
     return dict(identity(meta), contents=git.tree_hash(meta, paths))
 
 
-def plan(root: Path, *, stage: Path, downgrade=False, preserve_branches=()) -> list:
+def plan(root: Path, *, stage: Path, downgrade=False, preserve_branches=(), legacy=".claudex") -> list:
     """Read-only discovery. Resume a saved journal before attempting new discovery."""
     meta = _metadata(root)
     _stage(root, stage)
     if any(p.name.casefold() == stage.name.casefold() for p in root.iterdir()):
         raise ValueError(f"stage already exists: {stage}")
-    old, new = root / ".claudex", root / ".director"
+    old, new = root / legacy, root / ".orbit"
     if downgrade:
         old, new = new, old
     repo = git.discover(root)
     paths, moves, returns, branches = set(), [], [], []
     if repo:
         paths, moves, returns, branches = repo.plan(meta, stage, downgrade=downgrade,
-                                                   preserve_branches=preserve_branches)
+                                                   preserve_branches=preserve_branches, legacy=legacy)
     if not exists(meta):
         return []
     work = meta / "worktrees"
@@ -180,7 +185,7 @@ def plan(root: Path, *, stage: Path, downgrade=False, preserve_branches=()) -> l
         data, state = records.read(repo.exclude)
         if not exists(repo.exclude.parent):
             begin.append(_directory("info", repo.exclude.parent, True))
-        first, last = _exclude_actions(stage, data, state or {}, bool(moves), time.time_ns(), downgrade)
+        first, last = _exclude_actions(stage, data, state or {}, bool(moves), time.time_ns(), downgrade, legacy)
         begin.extend(first)
         end.extend(last)
         if moves:
@@ -195,9 +200,10 @@ def plan(root: Path, *, stage: Path, downgrade=False, preserve_branches=()) -> l
 class Adapter:
     """The journal runner supplies check() before each forward or inverse mutation."""
 
-    def __init__(self, root: Path, *, downgrade=False):
+    def __init__(self, root: Path, *, downgrade=False, legacy=".claudex"):
         self.root = root
         self.downgrade = downgrade
+        self.legacy = legacy
 
     def _step(self, action):
         root = self.root
@@ -211,7 +217,7 @@ class Adapter:
             raise ValueError(f"Git directory changed: {root}")
         action = dict(action, args=args)
         kind = action["kind"]
-        old, new = root / ".claudex", root / ".director"
+        old, new = root / self.legacy, root / ".orbit"
         if self.downgrade:
             old, new = new, old
         if kind == "project.rename":
@@ -236,13 +242,13 @@ class Adapter:
             if kind == "project.stage":
                 return _directory_step(action, _stage(root, Path(args["path"])))
             if kind == "project.exclude":
-                return _exclude_step(repo, action, _stage(root, Path(args["stage"])), self.downgrade)
+                return _exclude_step(repo, action, _stage(root, Path(args["stage"])), self.downgrade, self.legacy)
             if kind == "project.branch" and set(args) == {"slug"}:
-                return repo.branch(action, self.downgrade)
+                return repo.branch(action, self.downgrade, self.legacy)
             if kind == "project.move" and set(args) == {"src", "dst", "slug"}:
                 parent = Path(args["src"]).parent
                 stage = Path(args["dst"]).parent if parent == old / "worktrees" else parent
-                return repo.move(action, _stage(root, stage), self.downgrade)
+                return repo.move(action, _stage(root, stage), self.downgrade, self.legacy)
         raise ValueError(f"unsupported migration operation under {root}")
 
     def inspect(self, action: dict) -> str:

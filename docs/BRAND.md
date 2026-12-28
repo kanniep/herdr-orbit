@@ -1,8 +1,8 @@
-# Director
+# Orbit
 
 **You direct. Your AI team delivers.**
 
-Director is a Herdr mod. Use **Director** in the interface and **herdr-director** for the repository.
+Orbit is a Herdr mod. Use **Orbit** in the interface and **herdr-orbit** for the repository.
 Keep commands, paths and identifiers exactly as users type them.
 
 ## Voice
@@ -17,14 +17,14 @@ Keep a product answer, permission to run a command and approval to merge distinc
 
 ## Mark and artwork
 
-The [cue-frame mark](../mods/director/brand/Director.svg) frames a four-point spark with four
+The [cue-frame mark](../mods/orbit/brand/Orbit.svg) frames a four-point spark with four
 rounded viewfinder corners. Use it at least 16 px wide with a quarter of its width clear on every
-side. Tint the [mono mark](../mods/director/brand/Director-mono.svg) for solid backgrounds. Use the
-[dark icon](../assets/brand/Director-icon.svg) for New tab and the
-[wordmark](../assets/brand/Director-wordmark.svg) on dark backgrounds at 136 px or wider.
+side. Tint the [mono mark](../mods/orbit/brand/Orbit-mono.svg) for solid backgrounds. Use the
+[dark icon](../assets/brand/Orbit-icon.svg) for New tab and the
+[wordmark](../assets/brand/Orbit-wordmark.svg) on dark backgrounds at 136 px or wider.
 
-Use the [1280 × 420 banner](../assets/brand/Director-banner-v3.png) for the repository and announcements.
-Save [motion](../assets/brand/Director-motion.svg) for presentations. Reserve the dot grid and
+Use the [1280 × 420 banner](../assets/brand/Orbit-banner-v3.png) for the repository and announcements.
+Save [motion](../assets/brand/Orbit-motion.svg) for presentations. Reserve the dot grid and
 diagonal blocks for the banner, presentations and announcements. Keep reading surfaces plain.
 
 Artwork uses deep ink `#0B0E1A`, violet `#8E7CFF` and mint `#B8F26D`. The interface palette below
@@ -45,13 +45,13 @@ remains the product theme.
 
 Use graphite text on coral primary buttons in both themes. Pair status colors with labels and icons.
 Keep each dev’s symbol and number consistent across views. Use Helvetica Neue
-for the interface and Menlo for paths, IDs and counters. See the [design system](../RECIPE.md#director-design-system)
+for the interface and Menlo for paths, IDs and counters. See the [design system](../RECIPE.md#orbit-design-system)
 for fallbacks, spacing and interaction details.
 
 ## Product screenshots
 
-Capture the [Director demo](../README.md#ui-sandbox) with the stand-in lead and devs. Keep the
-product bar and the Director mark visible in Overview and Board. Use the actual Pi-Bolt icons on dev
+Capture the [Orbit demo](../README.md#ui-sandbox) with the stand-in lead and devs. Keep the
+product bar and the Orbit mark visible in Overview and Board. Use the actual Pi-Bolt icons on dev
 cards. Herdr controls the terminal, tab and palette artwork, so these may differ from the
 launcher icon. Preserve the native appearance in screenshots.
 

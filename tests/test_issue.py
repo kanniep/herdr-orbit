@@ -10,7 +10,7 @@ import time
 
 import pytest
 
-BIN = Path(__file__).parents[1] / "mods/director/bin"
+BIN = Path(__file__).parents[1] / "mods/orbit/bin"
 FAKE = '''#!/usr/bin/env python3
 import json, os, sys, time
 from pathlib import Path
@@ -31,12 +31,12 @@ if endpoint == "user":
     if mode != "unknown":
         print("X-OAuth-Scopes:", "read:user" if mode == "scope" else "public_repo, read:user")
     print("42")
-elif endpoint == "repos/leo-kling/herdr-director":
+elif endpoint == "repos/leo-kling/herdr-orbit":
     print(json.dumps(dict(full_name=endpoint[6:], has_issues=mode != "disabled")))
 elif endpoint.startswith("search/issues?"):
     assert "is%3Aissue" in endpoint and "is%3Aopen" not in endpoint
     print(json.dumps(dict(total_count=int(mode == "duplicate"), incomplete_results=mode == "incomplete")))
-elif endpoint == "repos/leo-kling/herdr-director/issues":
+elif endpoint == "repos/leo-kling/herdr-orbit/issues":
     assert sys.argv[5:] == ["--method", "POST", "--input", "-"]
     if mode == "forbidden":
         sys.exit("HTTP 403")
@@ -62,8 +62,8 @@ class Install:
     def __init__(self, path):
         self.home = path
         self.project = path / "sample-project"
-        self.data = path / "data/director"
-        self.bin = path / "mods/director/bin"
+        self.data = path / "data/orbit"
+        self.bin = path / "mods/orbit/bin"
         self.gh = path / "gh"
         self.queue = self.data / "issue-queue.json"
         self.config = self.data / "auto-issue.json"
@@ -82,7 +82,7 @@ class Install:
         (path / "update-notes.json").write_text('{"last_run":"2.3.4"}')
         shutil.copytree(BIN, self.bin)
         subprocess.run(["git", "init", "-q", "-b", "hidden-branch", self.project], env=self.env, check=True)
-        meta = self.project / ".director"
+        meta = self.project / ".orbit"
         (meta / "runs/sample-slug").mkdir(parents=True)
         project = hashlib.sha256(str(self.project.resolve()).encode()).hexdigest()
         (self.data / "events").mkdir()
@@ -91,7 +91,7 @@ class Install:
         (meta / "tickets.json").write_text('{"tickets":[{"title":"Hidden feature","dev":"fake-dev"}]}')
 
     def run(self, *args, tool="issue", code=0, cwd=None, **env):
-        result = subprocess.run([self.bin / ("director-" + tool), *args], env={**self.env, **env},
+        result = subprocess.run([self.bin / ("orbit-" + tool), *args], env={**self.env, **env},
                                 cwd=cwd or self.project, capture_output=True, text=True, timeout=8)
         assert result.returncode == code, result
         return result
@@ -135,7 +135,7 @@ def test_off_and_sandbox_skip_even_with_valid_login(app):
     app.run("_check", "--wait")
     assert not app.queue.exists() and not app.calls.exists()
     app.opt_in()
-    for key in ("DIRECTOR_UI_SANDBOX", "PYTEST_CURRENT_TEST", "NODE_TEST_CONTEXT", "HC_SESSION"):
+    for key in ("ORBIT_UI_SANDBOX", "PYTEST_CURRENT_TEST", "NODE_TEST_CONTEXT", "HC_SESSION"):
         app.report(**{key: "drui-sandbox"})
     app.manifest.write_text('{"version":"1.2.3","mode":"copy","dirty":true}')
     app.report()
@@ -144,7 +144,7 @@ def test_off_and_sandbox_skip_even_with_valid_login(app):
 
 @pytest.mark.parametrize("text", [
     "File /tmp/example", "~/example", "C:\\private", "demo@example.invalid", "@someone", "https://example.invalid",
-    "https://github.com/leo-kling/herdr-director.evil", "github_pat_fixture", "ghp_fixture", "sk-fakevalue",
+    "https://github.com/leo-kling/herdr-orbit.evil", "github_pat_fixture", "ghp_fixture", "sk-fakevalue",
     "Bearer abcdef", "a" * 241, "SAMPLE project", "Hidden-Branch", "hidden **feature**", "fake-dev",
     "sample-slug", "watched-dev", "Body\n# heading", "／tmp／example", "＠someone",
 ])
@@ -156,10 +156,10 @@ def test_refuse_before_queue_or_gh(app, text):
 
 
 @pytest.mark.parametrize(("project", "branch", "summary"), [
-    ("Director", "main", "The remaining devs never start"),
-    ("Director", "main", "Opening the main view fails"),
-    ("Director", "master", "Director fails to load the master view"),
-    ("herdr-director", "trunk", "Herdr Director fails on trunk"),
+    ("Orbit", "main", "The remaining devs never start"),
+    ("Orbit", "main", "Opening the main view fails"),
+    ("Orbit", "master", "Orbit fails to load the master view"),
+    ("herdr-orbit", "trunk", "Herdr Orbit fails on trunk"),
     ("start", "develop", "Develop mode stalls while starting"),
     ("ui", "dev", "The dev fails to build"),
     ("start", "end", "Restarting leaves updates pending"),
@@ -222,7 +222,7 @@ def test_unconfirmed_post_is_not_replayed_even_with_stale_search(app):
     assert not app.state()["pending"]
 
 
-def test_mod_fault_fingerprint_changes_with_director_version(app):
+def test_mod_fault_fingerprint_changes_with_orbit_version(app):
     app.enable("unknown", "unverified")
     app.run("_mod", "board", "TypeError", "pi-bolt")
     first = app.posted(1)[0]
@@ -240,9 +240,9 @@ def test_non_git_project_keeps_its_name_private_and_accepts_the_public_repo(app)
     app.project.mkdir()
     app.enable()
     app.report("Broken in standalone", code=2)
-    app.report("See https://github.com/leo-kling/herdr-director")
+    app.report("See https://github.com/leo-kling/herdr-orbit")
     post, = app.posted(1)
-    assert "    See https://github.com/leo-kling/herdr-director" in post["body"]
+    assert "    See https://github.com/leo-kling/herdr-orbit" in post["body"]
 
 
 def test_missing_cli_offline_queued_then_public_post_and_no_duplicates(app):
@@ -298,7 +298,7 @@ def test_concurrent_queue_is_bounded_and_cap_survives_reenable(app):
 
 def test_crash_allowlist_and_original_exit_survive_reporting_failure(app):
     app.enable()
-    command = app.bin / "director-ticket"
+    command = app.bin / "orbit-ticket"
     source = command.read_text()
 
     def inject(error):
@@ -311,11 +311,11 @@ def test_crash_allowlist_and_original_exit_survive_reporting_failure(app):
     assert not app.queue.exists()
     inject("AssertionError")
     post, = app.posted(1)
-    assert "director-ticket list" in post["title"] and "AssertionError" in post["title"]
-    assert "bin/director-ticket:" in post["body"]
+    assert "orbit-ticket list" in post["title"] and "AssertionError" in post["title"]
+    assert "bin/orbit-ticket:" in post["body"]
     for value in ("private-error", "secret-argument", str(app.home), "sample-project", "hidden-branch"):
         assert value not in str(post) + app.queue.read_text() + app.calls.read_text()
-    (app.bin / "director-issue").write_text("raise SystemExit(75)")
+    (app.bin / "orbit-issue").write_text("raise SystemExit(75)")
     inject("RuntimeError")
     assert app.posted(1) == [post]
 
@@ -365,7 +365,7 @@ def test_only_the_target_projects_crashes_are_reported(app, tool, command, optio
     other = app.home / "other"
     other.mkdir()
     app.opt_in()
-    script = app.bin / ("director-" + tool)
+    script = app.bin / ("orbit-" + tool)
     script.write_text(script.read_text().replace("        " + entry + "\n", "        raise AssertionError()\n"))
     app.run(command, option, other, tool=tool, code=1)
     app.run(command, option + "=missing", tool=tool, code=1)
@@ -373,7 +373,7 @@ def test_only_the_target_projects_crashes_are_reported(app, tool, command, optio
     assert not app.calls.exists() and not app.queue.exists()
     app.run(command, option, app.project, tool=tool, cwd=other, code=1)
     post, = app.posted(1)
-    assert f"director-{tool} {command}" in post["title"]
+    assert f"orbit-{tool} {command}" in post["title"]
 
 
 def test_revoking_one_project_during_search_keeps_the_other_pending(app):

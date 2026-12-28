@@ -31,48 +31,48 @@ def switch(lab):
 
 
 def assert_issues_installed(lab, mode):
-    assert not (lab.skills / "director/SKILL.md").exists()
-    assert not (lab.skills / "director/LEAD.md").exists()
-    assert not os.path.lexists(lab.account / "skills/director")
-    assert not (lab.skills / "director-issues/SKILL.md").exists()
-    assert not (lab.skills / "director-issues/LEAD.md").exists()
-    assert not os.path.lexists(lab.account / "skills/director-issues")
-    assert (lab.tools / "director-github").is_file()
+    assert not (lab.skills / "orbit/SKILL.md").exists()
+    assert not (lab.skills / "orbit/LEAD.md").exists()
+    assert not os.path.lexists(lab.account / "skills/orbit")
+    assert not (lab.skills / "orbit-issues/SKILL.md").exists()
+    assert not (lab.skills / "orbit-issues/LEAD.md").exists()
+    assert not os.path.lexists(lab.account / "skills/orbit-issues")
+    assert (lab.tools / "orbit-github").is_file()
 
 
 @pytest.mark.parametrize("mode", ["copy", "link"])
 @pytest.mark.parametrize("skip", [True, False])
 def test_install_cutover(lab, mode, skip):
     target = prepare(lab, mode, skip)
-    data = lab.app / "data/director"
+    data = lab.app / "data/orbit"
     expected = lab.data.stat().st_ino
     lock = (lab.data / "install.lock").stat().st_ino
     queue = (lab.data / "ticket-queue.json").read_bytes()
-    assert "Director installed" in switch(lab)
+    assert "Orbit installed" in switch(lab)
     assert "already complete" in switch(lab)
     assert data.stat().st_ino == expected and not lab.data.exists()
     assert (data / "install.lock").stat().st_ino == lock
     assert (data / "ticket-queue.json").read_bytes() == queue
     assert not (lab.app / "mods/claudex").exists()
     assert not list(lab.tools.glob("claudex-*"))
-    assert (lab.tools / "director-ticket").is_symlink() == (mode == "link")
-    assert (lab.source / ".git/director-install").read_bytes().startswith(b"director-hooks-3\0")
+    assert (lab.tools / "orbit-ticket").is_symlink() == (mode == "link")
+    assert (lab.source / ".git/orbit-install").read_bytes().startswith(b"orbit-hooks-3\0")
     assert not (lab.source / ".git/claudex-install").exists()
-    assert not (lab.skills / "director/SKILL.md").exists()
-    assert not (lab.skills / "director/LEAD.md").exists()
-    assert not os.path.lexists(lab.account / "skills/director")
+    assert not (lab.skills / "orbit/SKILL.md").exists()
+    assert not (lab.skills / "orbit/LEAD.md").exists()
+    assert not os.path.lexists(lab.account / "skills/orbit")
     assert_issues_installed(lab, mode)
     assert not os.path.lexists(lab.account / "skills/claudex")
     assert json.loads((data / "install.json").read_bytes())["commit"] == target
     assert json.loads((lab.core / "core.json").read_bytes())["version"] == 18
     assert len(list((data / "drafts").iterdir())) == 2
-    assert all("/.director/" in json.loads(p.read_bytes())["file"] for p in (data / "drafts").iterdir())
+    assert all("/.orbit/" in json.loads(p.read_bytes())["file"] for p in (data / "drafts").iterdir())
     assert lab.meta.exists()
     lab.run("./install.sh", "--rollback", cwd=lab.source)
     assert lab.data.stat().st_ino == expected and not data.exists()
     assert (lab.tools / "claudex-ticket").is_file()
-    assert not os.path.lexists(lab.skills / "director-issues")
-    assert not os.path.lexists(lab.account / "skills/director-issues")
+    assert not os.path.lexists(lab.skills / "orbit-issues")
+    assert not os.path.lexists(lab.account / "skills/orbit-issues")
     assert (lab.data / "ticket-queue.json").read_bytes() == queue
     assert json.loads((lab.core / "core.json").read_bytes())["value"] == lab.fixture("core")["value"]
 
@@ -88,39 +88,39 @@ def test_first_open_defers_only_busy_project_and_restores_dirty_worktrees(lab):
     terminal = lab.core / "terminals.json"
     terminal.write_text(json.dumps([dict(address="t8", state="live", cwd=str(lab.work),
         labels={"claudex.project": str(lab.root), "claudex.role": "dev"}, status={"state": "working"})]))
-    ticket = lab.tools / "director-ticket"
+    ticket = lab.tools / "orbit-ticket"
     assert "deferred" in failed(lab, ticket, "list", "--root", lab.root)
-    assert lab.inventory(lab.meta) == old and not (lab.root / ".director").exists()
+    assert lab.inventory(lab.meta) == old and not (lab.root / ".orbit").exists()
     assert lab.run(ticket, "list", "--json", cwd=other).strip() == "[]"
-    assert (other / ".director/memory.md").read_text() == "unchanged"
+    assert (other / ".orbit/memory.md").read_text() == "unchanged"
     new_root = lab.base / "new project"
     new_root.mkdir()
     lab.git("init", "-q", "-b", "main", cwd=new_root)
     lab.git("commit", "--allow-empty", "-qm", "base", cwd=new_root)
-    lab.git("branch", "director/existing", cwd=new_root)
+    lab.git("branch", "orbit/existing", cwd=new_root)
     lab.run(ticket, "add", "New project work", cwd=new_root)
-    lab.git("branch", "director/later", cwd=new_root)
+    lab.git("branch", "orbit/later", cwd=new_root)
     terminal.write_text("[]")
-    lab.git("branch", "director/trace")
+    lab.git("branch", "orbit/trace")
     assert "collision" in failed(lab, ticket, "list", "--root", lab.root)
-    assert lab.inventory(lab.meta) == old and not (lab.root / ".director").exists()
-    lab.git("branch", "-d", "director/trace")
-    runtime = lab.app / "data/director/migration/runtime.py"
+    assert lab.inventory(lab.meta) == old and not (lab.root / ".orbit").exists()
+    lab.git("branch", "-d", "orbit/trace")
+    runtime = lab.app / "data/orbit/migration/runtime.py"
     for _ in range(2):
         check = lab.run(sys.executable, "-B", runtime, lab.app, lab.root)
         assert json.loads(check) == {"root": str(lab.root), "git": True}
-    work = lab.root / ".director/worktrees/trace"
+    work = lab.root / ".orbit/worktrees/trace"
     assert lab.git_inventory(work)["status"] == before["status"]
-    assert lab.git_inventory(work)["branch"] == "director/trace"
+    assert lab.git_inventory(work)["branch"] == "orbit/trace"
     assert len(json.loads(lab.run(ticket, "list", "--all", "--json", cwd=work))) > 0
-    notes = json.loads(lab.run(lab.tools / "director-dev", "inbox", "trace", "--json", cwd=work))
+    notes = json.loads(lab.run(lab.tools / "orbit-dev", "inbox", "trace", "--json", cwd=work))
     assert notes[0]["text"] == "Check staged edits"
     (work / "new").write_text("newer edit")
     lab.run(ticket, "add", "Work after upgrade", cwd=work)
     other.rename(lab.base / "unavailable")
     assert str(other) in failed(lab, "./install.sh", "--rollback")
     assert not lab.meta.exists()
-    assert not (lab.app / "data/.director-migration/active").exists()
+    assert not (lab.app / "data/.orbit-migration/active").exists()
     (lab.base / "unavailable").rename(other)
     crash = """
 import os, sys
@@ -129,7 +129,7 @@ import home, switch, upgrade
 rename = home._rename
 def archive(src, dst):
     rename(src, dst)
-    if dst.name.startswith('.director-undo-'):
+    if dst.name.startswith('.orbit-undo-'):
         os._exit(73)
 home._rename = archive
 switch.cutover(upgrade.Path(os.environ['HERDR_APP_HOME']), upgrade.api, None, rollback=True)
@@ -146,29 +146,39 @@ switch.cutover(upgrade.Path(os.environ['HERDR_APP_HOME']), upgrade.api, None, ro
     assert (other / ".claudex/memory.md").read_text() == "unchanged"
     assert json.loads((new_root / ".claudex/tickets.json").read_bytes())["tickets"][0]["title"] == "New project work"
     assert lab.git("branch", "--format=%(refname:short)", cwd=new_root).splitlines() == [
-        "claudex/later", "director/existing", "main"]
+        "claudex/later", "main", "orbit/existing"]
 
 
 @pytest.mark.parametrize("mode", ["copy", "link"])
 def test_update_from_migrated_release_and_reinstall(lab, mode):
-    # Migrate with the published v0.1.68 installer, then let its updater pull the new skill.
+    # Migrate claudex -> Director with the published v0.1.68 installer, then Director -> Orbit.
     previous = prepare(lab, mode, revision="20e9b1e02631c72e7446d2366fd3256b404cb0e8")
     switch(lab)
-    data = lab.app / "data/director"
-    (data / "ticket-queue.json").write_text('{"events":[]}')
+    director = lab.app / "data/director"
+    (director / "ticket-queue.json").write_text('{"events":[]}')
     target = publish(lab, rename=True)
-    lab.run(lab.tools / "director-update", "apply")
+    assert "different installation schema" in failed(lab, lab.tools / "director-update", "apply")
+    lab.git("pull", "--ff-only", cwd=lab.source)
+    flags = ["--link"] if mode == "link" else []
+    message = failed(lab, "./install.sh", *flags)
+    assert "Maintenance required" in message and "--resume" in message
+    lab.run(sys.executable, "-B", helper(lab), "--resume")
+    assert "Orbit installed" in switch(lab)
+    data = lab.app / "data/orbit"
     assert json.loads((data / "install.json").read_bytes())["commit"] == target
     assert_issues_installed(lab, mode)
     if mode == "copy":
         lab.run("./install.sh", "--rollback", cwd=lab.source)
-        assert json.loads((data / "install.json").read_bytes())["commit"] == previous
-        assert not os.path.lexists(lab.skills / "director-issues")
-        assert not os.path.lexists(lab.account / "skills/director-issues")
-        assert not (lab.tools / "director-github").exists()
+        assert json.loads((director / "install.json").read_bytes())["commit"] == previous
+        assert not os.path.lexists(lab.skills / "orbit-issues")
+        assert not os.path.lexists(lab.account / "skills/orbit-issues")
+        assert not (lab.tools / "orbit-github").exists()
         assert (lab.skills / "director/SKILL.md").exists()
         assert (lab.account / "skills/director").samefile(lab.skills / "director")
-        lab.run(lab.tools / "director-update", "apply")
+        message = failed(lab, "./install.sh")
+        assert "Maintenance required" in message and "--resume" in message
+        lab.run(sys.executable, "-B", helper(lab), "--resume")
+        assert "Orbit installed" in switch(lab)
         assert_issues_installed(lab, mode)
     lab.run("./install.sh", *(["--link"] if mode == "link" else []), cwd=lab.source)
     assert_issues_installed(lab, mode)
@@ -177,10 +187,10 @@ def test_update_from_migrated_release_and_reinstall(lab, mode):
 @pytest.mark.parametrize("conflict", ["primary", "account"])
 def test_cutover_preserves_foreign_issues_paths(lab, conflict):
     prepare(lab, "copy")
-    tool = lab.tools / "director-github"
+    tool = lab.tools / "orbit-github"
     tool.write_text("mine")
-    primary = lab.skills / "director-issues"
-    account = lab.account / "skills/director-issues"
+    primary = lab.skills / "orbit-issues"
+    account = lab.account / "skills/orbit-issues"
     if conflict == "primary":
         primary.mkdir()
         (primary / "notes").write_text("mine")
@@ -189,7 +199,7 @@ def test_cutover_preserves_foreign_issues_paths(lab, conflict):
     switch(lab)
     assert not os.path.lexists(account) if conflict == "primary" else account.readlink() == primary
     assert not (primary / "SKILL.md").exists()
-    entries = json.loads((lab.app / "data/director/install.json").read_bytes())["files"]
+    entries = json.loads((lab.app / "data/orbit/install.json").read_bytes())["files"]
     assert not {str(account), str(tool)} & {e["path"] for e in entries}
     lab.run("./install.sh", "--rollback", cwd=lab.source)
     assert tool.read_text() == "mine"
@@ -199,14 +209,14 @@ def test_cutover_preserves_foreign_issues_paths(lab, conflict):
         assert account.readlink() == primary and not primary.exists()
 
 
-def test_later_copy_rollback_only_restores_director_payload(lab):
+def test_later_copy_rollback_only_restores_orbit_payload(lab):
     prepare(lab, "copy")
     switch(lab)
-    src = lab.source / "mods/director/main.js"
+    src = lab.source / "mods/orbit/main.js"
     original = src.read_bytes()
     src.write_bytes(original + b"\n// next release\n")
     lab.run("./install.sh", cwd=lab.source)
-    installed = lab.app / "mods/director/main.js"
+    installed = lab.app / "mods/orbit/main.js"
     assert installed.read_bytes() == src.read_bytes()
     lab.run("./install.sh", "--rollback", cwd=lab.source)
     assert installed.read_bytes() == original
@@ -230,7 +240,7 @@ def test_cutover_blocks_occupied_home_and_preserves_later_edits(lab):
     path.write_text('{"custom": 123}')
     assert "Changed since upgrade" in failed(lab, "./install.sh", "--rollback")
     assert path.read_text() == '{"custom": 123}'
-    assert (lab.app / "data/director").exists() and not lab.data.exists()
+    assert (lab.app / "data/orbit").exists() and not lab.data.exists()
 
 
 def test_reviewed_target_before_pull_cache_remaps_and_next_update(lab):
@@ -252,15 +262,15 @@ def test_reviewed_target_before_pull_cache_remaps_and_next_update(lab):
     assert lab.git("rev-parse", "HEAD", cwd=lab.source) == target
     assert (lab.tools / "claudex-dev").is_file()
     switch(lab)
-    assert (lab.base / "cache/director/claude/t7.json").read_text() == "{}"
+    assert (lab.base / "cache/orbit/claude/t7.json").read_text() == "{}"
     assert not cache.parent.exists()
-    assert json.loads(keys.read_bytes())["mod:director"] == {"f8": "director.save", "ctrl-a": "personal"}
-    data = lab.app / "data/director"
+    assert json.loads(keys.read_bytes())["mod:orbit"] == {"f8": "orbit.save", "ctrl-a": "personal"}
+    data = lab.app / "data/orbit"
     store = json.loads(next(data.glob("store-*.json")).read_bytes())
-    assert json.loads(store["director.files.view"])[str(lab.root)]["sel"] == str(lab.root / ".director/worktrees/trace")
-    assert "pending" in failed(lab, lab.tools / "director-update", "apply")
+    assert json.loads(store["orbit.files.view"])[str(lab.root)]["sel"] == str(lab.root / ".orbit/worktrees/trace")
+    assert "pending" in failed(lab, lab.tools / "orbit-update", "apply")
     (data / "ticket-queue.json").write_text('{"events":[]}')
-    update = subprocess.run([lab.tools / "director-update", "apply"], cwd=lab.root, env=lab.env,
+    update = subprocess.run([lab.tools / "orbit-update", "apply"], cwd=lab.root, env=lab.env,
                             capture_output=True, text=True, timeout=30)
     assert update.returncode == 0, update.stderr
     assert not lab.data.exists()
@@ -284,13 +294,13 @@ switch.cutover(upgrade.Path(os.environ['HERDR_APP_HOME']), upgrade.api, os.envir
     proc = subprocess.run([sys.executable, "-B", "-c", code, lab.source / "migration"],
                           env=lab.env, cwd=lab.root, capture_output=True, timeout=30)
     assert proc.returncode == 73, proc.stderr
-    assert (lab.app / "data/director").exists() and not lab.data.exists()
+    assert (lab.app / "data/orbit").exists() and not lab.data.exists()
     assert "Upgrade in progress" in failed(lab, "./install.sh")
     assert "Wrong core" in failed(lab, "./install.sh", "--migrate", "--session", "wrong")
     lab.run(sys.executable, "-B", helper(lab), "--rollback" if undo else "--resume")
-    assert (lab.app / "mods/director").exists() != undo
+    assert (lab.app / "mods/orbit").exists() != undo
     assert lab.data.exists() == undo
-    assert not (lab.app / "data/.director-migration/active").exists()
+    assert not (lab.app / "data/.orbit-migration/active").exists()
 
 
 def interrupt_every_step(path, root, scope, actions, adapter):
@@ -332,7 +342,7 @@ def test_each_publication_and_worktree_boundary(lab, monkeypatch):
     import upgrade
 
     prepare(lab, "link")
-    state = lab.app / "data/.director-migration"
+    state = lab.app / "data/.orbit-migration"
     record = coordinator.runtime.read(state / "active")
     generation = state / record["generation"]
     before = lab.inventory(lab.data)
@@ -344,7 +354,7 @@ def test_each_publication_and_worktree_boundary(lab, monkeypatch):
     assert lab.inventory(lab.data) == before
     assert (lab.tools / "claudex-dev").is_file()
     before = lab.git_inventory(lab.work)
-    steps = project.plan(lab.root, stage=lab.root / ".director-stage-test")
+    steps = project.plan(lab.root, stage=lab.root / ".orbit-stage-test")
     interrupt_every_step(lab.root / ".git/move-log", lab.root, "project", steps, project.Adapter(lab.root))
     assert lab.git_inventory(lab.work) == before
 
@@ -358,11 +368,11 @@ def test_release_copy_reupgrade_and_historical_brief(lab):
     for attempt in range(2):
         lab.run(*cli, "--resume")
         switch(lab)
-        script = lab.app / "mods/director/brief.py"
+        script = lab.app / "mods/orbit/brief.py"
         lab.run(sys.executable, "-B", "-c", """
 import runpy, sys
 message = runpy.run_path(sys.argv[1])["message"]
-for value in ("Claudex: event", "Director: event", "You are the Claudex lead for /demo"):
+for value in ("Claudex: event", "Orbit: event", "You are the Claudex lead for /demo"):
     assert not message({"type": "message", "message": {"role": "user", "content": value}})
 """, script)
         if not attempt:
@@ -376,7 +386,7 @@ def test_refuse_incomplete_ownership_and_insufficient_disk(lab, monkeypatch):
     manifest.write_text('{"mode":"copy"}')
     cli = [sys.executable, "-B", Path(__file__).resolve().parents[2] / "migration/upgrade.py"]
     assert "ownership manifest" in failed(lab, *cli, "--resume")
-    assert not (lab.app / "data/director").exists()
+    assert not (lab.app / "data/orbit").exists()
     manifest.write_bytes(old)
     monkeypatch.syspath_prepend(str(cli[-1].parent))
     import recovery

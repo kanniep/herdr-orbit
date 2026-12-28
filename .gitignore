@@ -1,6 +1,6 @@
 __pycache__/
 .pytest_cache/
-mods/director/gpui-kit.d.ts
-mods/director/herdr.d.ts
-/.director/
+mods/orbit/gpui-kit.d.ts
+mods/orbit/herdr.d.ts
+/.orbit/
 /.remember/

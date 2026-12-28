@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Director README hook
+# Orbit README hook
 # Let an existing hook reject the commit or edit the message before we check it.
 set -eo pipefail
-if [ -x "$0.pre-director" ]; then
-  "$0.pre-director" "$@"
+if [ -x "$0.pre-orbit" ]; then
+  "$0.pre-orbit" "$@"
 fi
 
 [ ! -f "$(git rev-parse --git-path MERGE_HEAD)" ] || exit 0
@@ -14,16 +14,16 @@ check_docs() {
   while IFS= read -r -d '' path; do
     case "$path" in
       README.md) readme=yes ;;
-      install.sh|migration/*|hooks/*|mods/director/*) [ -n "$first" ] || first="$path" ;;
+      install.sh|migration/*|hooks/*|mods/orbit/*) [ -n "$first" ] || first="$path" ;;
     esac
   done
   if [ "$readme" = yes ] || [ -z "$first" ]; then return 0; fi
   if git interpret-trailers --parse < "$1" | grep -E '^Docs:[[:space:]]*[^[:space:]]' >/dev/null; then
     return 0
   fi
-  printf 'Director: %q changed. Update and stage README.md or add a "Docs: <reason>" trailer.\n' "$first" >&2
+  printf 'Orbit: %q changed. Update and stage README.md or add a "Docs: <reason>" trailer.\n' "$first" >&2
   return 1
 }
 
 # Include both sides of renames, even when a file moves out of a guarded directory.
-git diff --cached --no-renames --name-only -z -- README.md install.sh migration/ hooks/ mods/director/ | check_docs "$1"
+git diff --cached --no-renames --name-only -z -- README.md install.sh migration/ hooks/ mods/orbit/ | check_docs "$1"

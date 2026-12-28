@@ -7,8 +7,8 @@ import sys
 
 import pytest
 
-MOD_ROOT = Path(__file__).resolve().parents[1] / "mods" / "director"
-BIN_RSI = MOD_ROOT / "bin" / "director-rsi"
+MOD_ROOT = Path(__file__).resolve().parents[1] / "mods" / "orbit"
+BIN_RSI = MOD_ROOT / "bin" / "orbit-rsi"
 if str(MOD_ROOT) not in sys.path:
     sys.path.insert(0, str(MOD_ROOT))
 

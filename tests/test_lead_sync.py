@@ -10,21 +10,21 @@ from pathlib import Path
 
 import pytest
 
-BIN = Path(__file__).resolve().parents[1] / "mods/director/bin"
+BIN = Path(__file__).resolve().parents[1] / "mods/orbit/bin"
 
 
 @pytest.fixture
 def app(tmp_path):
     home = tmp_path / "app's home"
-    data = home / "data/director"
+    data = home / "data/orbit"
     data.mkdir(parents=True)
-    path = home / "mods/director/lead/LEAD.md"
+    path = home / "mods/orbit/lead/LEAD.md"
     path.parent.mkdir(parents=True)
     path.write_bytes(b"first\r\n")
     (data / "install.json").write_text('{"version":"0.1.20"}')
 
     def invoke(*args, tool="dev", terminal="t1", code=0):
-        result = subprocess.run([sys.executable, BIN / ("director-" + tool), *args],
+        result = subprocess.run([sys.executable, BIN / ("orbit-" + tool), *args],
                                 env={**os.environ, "HERDR_APP_HOME": str(home), "HC_TERMINAL_ID": terminal},
                                 cwd=tmp_path, capture_output=True, text=True, check=False)
         assert result.returncode == code, (result.stderr, result.stdout)
@@ -91,8 +91,8 @@ def test_one_warning_without_changing_normal_output(app, tool, args, code):
     mod("start")
     path.write_text("updated")
     (data / "install.json").write_text('{"version":"0.1.26"}')
-    expected = (f"Director: this lead read an older playbook (v0.1.20 → v0.1.26). Re-read {path} "
-                "in full now, then run `director-dev lead-sync --ack` and `director-dev context`.\n")
+    expected = (f"Orbit: this lead read an older playbook (v0.1.20 → v0.1.26). Re-read {path} "
+                "in full now, then run `orbit-dev lead-sync --ack` and `orbit-dev context`.\n")
 
     def run(terminal):
         return cli(*args, terminal=terminal, tool=tool, code=code)
@@ -131,8 +131,8 @@ def test_same_version_warning_identifies_a_changed_copy(app):
     mod("start")
     cli("lead-sync", "--ack")
     path.write_text("changed without a release")
-    expected = ("Director: this lead read an older copy of the playbook (v0.1.28, changed since). "
-                f"Re-read {path} in full now, then run `director-dev lead-sync --ack` and `director-dev context`.\n")
+    expected = ("Orbit: this lead read an older copy of the playbook (v0.1.28, changed since). "
+                f"Re-read {path} in full now, then run `orbit-dev lead-sync --ack` and `orbit-dev context`.\n")
     assert cli("integration").stderr == expected
     assert cli("list", tool="ticket").stderr == expected
     cli("lead-sync", "--ack")

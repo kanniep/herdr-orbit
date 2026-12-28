@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-BIN = Path(__file__).resolve().parents[1] / "mods/director/bin"
+BIN = Path(__file__).resolve().parents[1] / "mods/orbit/bin"
 OLD = "2024-01-01T00:00:00Z"
 
 
@@ -22,14 +22,14 @@ def item(n=1, **fields):
 @pytest.fixture
 def project(tmp_path):
     root, data = tmp_path / "checkout", tmp_path / "private"
-    (root / ".director").mkdir(parents=True)
+    (root / ".orbit").mkdir(parents=True)
     data.mkdir()
 
     def save(*items):
-        (root / ".director/tickets.json").write_text(json.dumps(dict(version=1, next=100, tickets=items)))
+        (root / ".orbit/tickets.json").write_text(json.dumps(dict(version=1, next=100, tickets=items)))
 
     def run(*devs, cmd="scan", claim=False, token=None):
-        args = [BIN / "director-watch", cmd, "--root", root, "--data", data]
+        args = [BIN / "orbit-watch", cmd, "--root", root, "--data", data]
         if token:
             args.extend(["--token", token])
         else:
@@ -39,7 +39,7 @@ def project(tmp_path):
         return json.loads(subprocess.check_output(args))
 
     def board():
-        return json.loads(subprocess.check_output([BIN / "director-ticket", "board", "--root", root,
+        return json.loads(subprocess.check_output([BIN / "orbit-ticket", "board", "--root", root,
                                                    "--queue", data / "ticket-queue.json"]))["watch"]
 
     def path():
@@ -63,7 +63,7 @@ def test_private_batch_concurrent_claim_crash_replay_and_exact_ack(project):
     assert board() == dict(enabled=True, pending=2, last_woken=None)
     assert path().stat().st_mode & 0o777 == 0o600
     assert "untrusted" not in path().read_text()
-    assert not list((root / ".director").glob("*event*"))
+    assert not list((root / ".orbit").glob("*event*"))
     queue = json.loads(path().read_text())
     queue["claim"]["until"] = 0
     path().write_text(json.dumps(queue))
@@ -97,7 +97,7 @@ def test_questions_gone_reuse_and_reports(project):
     assert run()["pending"] == 0
     second = dev(instance="new")
     run(second)
-    report = root / ".director/runs/one/report.json"
+    report = root / ".orbit/runs/one/report.json"
     report.parent.mkdir(parents=True)
     report.write_text("never send this")
     batch = run(second, claim=True)
@@ -139,7 +139,7 @@ def test_partial_observation_and_project_isolation(project):
     assert board()["pending"] == 1
     other = root.parent / "other"
     other.mkdir()
-    result = subprocess.check_output([BIN / "director-watch", "scan", "--root", other, "--data", data,
+    result = subprocess.check_output([BIN / "orbit-watch", "scan", "--root", other, "--data", data,
                                       "--devs", "[]", "--claim"])
     assert json.loads(result)["pending"] == 0
     assert len(list((data / "events").glob("*.json"))) == 2
@@ -177,9 +177,9 @@ def test_observed_dev_exit_does_not_duplicate_a_missing_ticket(project):
 def test_report_and_queue_symlinks_are_never_followed(project):
     root, data, save, run, board, path = project
     run(dev())
-    report = root / ".director/runs/one/report.json"
+    report = root / ".orbit/runs/one/report.json"
     report.parent.mkdir(parents=True)
-    report.symlink_to(root / ".director/tickets.json")
+    report.symlink_to(root / ".orbit/tickets.json")
     assert run(dev())["pending"] == 0
     external = root / "forged"
     queue = path()
@@ -197,7 +197,7 @@ def test_decision_answer_wakes_only_tickets_with_no_remaining_wait(project):
     user_queue = data / "ticket-queue.json"
 
     def ticket(*args):
-        return json.loads(subprocess.check_output([BIN / "director-ticket", "--root", root, *args]))
+        return json.loads(subprocess.check_output([BIN / "orbit-ticket", "--root", root, *args]))
 
     ticket("decide", "add", "T-1", "Export format?", "--option", "CSV", "Plain text",
            "--recommend", "CSV", "--why", "Ready", "--link", "T-2", "--wait", "--json")

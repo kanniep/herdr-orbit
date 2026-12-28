@@ -16,8 +16,9 @@ from .journal import atomic_write, decode, encode, identity, owned, run, sync_di
 
 __all__ = ["Adapter", "gate", "plan", "read_document", "rebind", "run", "write_document"]
 
-_STORE = re.compile(r"claudex\.(?:layout|panes|files|files\.view|(?:files\.tab|tickets\.view|brief)\..+)")
-_SHARED = {"claudex.rev", "claudex.settings.rev", "claudex.editor.wrap"}
+_STORE = re.compile(r"(claudex|director)\.(?:layout|panes|files|files\.view|(?:files\.tab|tickets\.view|brief)\..+)")
+_SHARED = {f"{family}.{key}" for family in ("claudex", "director")
+           for key in ("rev", "settings.rev", "editor.wrap")}
 
 
 def _rename(src, dst):
@@ -46,12 +47,26 @@ def _file(path):
     return raw, {"type": "file", "mode": stat.S_IMODE(info.st_mode), "sha256": hashlib.sha256(raw).hexdigest()}
 
 
-def _changes(path, raw):
+def _family(changes):
+    for _, old, _new in changes:
+        token = base64.b64decode(old, validate=True)
+        for family in ("claudex", "director"):
+            if family.encode() in token:
+                return family
+    raise ValueError("Missing legacy settings family")
+
+
+def _changes(path, raw, family=None):
     """Keep unknown values out of the journal, including other mods' shared settings.
 
     Record only the exact old and new JSON tokens (keys and the layout stamp).
     All offsets are in the original UTF-8 bytes. The entire document is validated first.
     """
+    if family is None:
+        obj = decode(raw, path)
+        family = next((name.split(".", 1)[0] for name in obj
+                       if name.split(".", 1)[0] in ("claudex", "director")), "claudex")
+    old_prefix = family + "."
     obj = decode(raw, path)
     decoder = json.JSONDecoder()
     text = raw.decode("utf-8")
@@ -74,15 +89,17 @@ def _changes(path, raw):
         while text[value_start].isspace():
             value_start += 1
         value, offset = decoder.raw_decode(text, value_start)
-        managed = name in _SHARED if path.name == "shared.json" else _STORE.fullmatch(name)
+        store = _STORE.fullmatch(name)
+        managed = (name in _SHARED and name.startswith(old_prefix)
+                   if path.name == "shared.json" else bool(store and store.group(1) == family))
         if not managed:
             continue
-        target = "director." + name[len("claudex."):]
+        target = "orbit." + name[len(old_prefix):]
         if target in obj:
             raise ValueError(f"Duplicate destination key in {path}")
         change(start, end, target)
-        if name == "claudex.layout" and value == "claudex-8":
-            change(value_start, offset, "director-8")
+        if name == old_prefix + "layout" and value == family + "-8":
+            change(value_start, offset, "orbit-8")
     return changes
 
 
@@ -112,14 +129,16 @@ def plan(home: Path) -> list:
     if not os.path.lexists(data):
         return []
     owned(data, directory=True)
-    src, dst = data / "claudex", data / "director"
+    dst = data / "orbit"
+    family = next((name for name in ("claudex", "director") if os.path.lexists(data / name)), None)
     if os.path.lexists(dst):
         owned(dst, directory=True)
-        if os.path.lexists(src):
+        if family:
             raise ValueError(f"Both data directories exist in {data}")
         return []
-    if not os.path.lexists(src):
+    if family is None:
         return []
+    src = data / family
     original = identity(src)
     steps = [{"kind": "home.rename", "args": {"src": str(src), "dst": str(dst)},
               "before": {str(src): original, str(dst): None}, "after": {str(src): None, str(dst): original}}]
@@ -128,7 +147,7 @@ def plan(home: Path) -> list:
         files.append(home / "shared.json")
     for path in files:
         raw, before = _file(path)
-        changes = _changes(path, raw)
+        changes = _changes(path, raw, family)
         if changes:
             output = _patch(raw, changes, False)
             target = dst / path.name if path.parent == src else path
@@ -154,10 +173,13 @@ class Adapter:
         if kind == "home.document":
             return document_state(action, self.rpc)
         data = self.root / "data"
-        src, dst = data / "claudex", data / "director"
+        dst = data / "orbit"
         if kind == "home.rename":
+            src = Path(args.get("src", ""))
+            if src.parent != data or src.name not in ("claudex", "director") or args.get("dst") != str(dst):
+                raise ValueError(f"Invalid rename in {data}")
             original = before.get(str(src))
-            if (args != {"src": str(src), "dst": str(dst)} or not isinstance(original, dict)
+            if (not isinstance(original, dict)
                     or set(original) != {"dev", "ino"} or any(type(n) is not int for n in original.values())
                     or before != {str(src): original, str(dst): None}
                     or after != {str(src): None, str(dst): original}):
@@ -182,7 +204,8 @@ class Adapter:
         except (ValueError, TypeError, OverflowError):
             raise ValueError(f"Invalid settings patch: {path}") from None
         # Reject forged journals even when their claimed bytes and hashes agree.
-        if (not args["changes"] or _changes(path, output if reverse else raw) != args["changes"]
+        family = _family(args["changes"])
+        if (not args["changes"] or _changes(path, output if reverse else raw, family) != args["changes"]
                 or {**actual, "sha256": hashlib.sha256(output).hexdigest()} != (before if reverse else after)):
             raise ValueError(f"Invalid settings conversion: {path}")
         return ("after" if reverse else "before"), output

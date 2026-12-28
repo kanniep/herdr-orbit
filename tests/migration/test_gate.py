@@ -8,7 +8,7 @@ import time
 
 import pytest
 
-TICKET = Path(__file__).resolve().parents[2] / "mods/director/bin/director-ticket"
+TICKET = Path(__file__).resolve().parents[2] / "mods/orbit/bin/orbit-ticket"
 
 
 def refused(root, *args):
@@ -20,10 +20,10 @@ def refused(root, *args):
 
 def test_gate_contention_and_maintenance(installed_runtime, tmp_path):
     data = installed_runtime / "data"
-    with (data / ".director-install.lock").open() as lock:
+    with (data / ".orbit-install.lock").open() as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         assert "maintenance" in refused(tmp_path, "add", "Busy")
-    marker = data / ".director-migration/active"
+    marker = data / ".orbit-migration/active"
     marker.touch()
     assert "maintenance" in refused(tmp_path, "list")
     marker.unlink()
@@ -35,8 +35,8 @@ def test_gate_contention_and_maintenance(installed_runtime, tmp_path):
         error = refused(tmp_path, "add", "Busy")
         assert "Timed out waiting for the project lock" in error and str(tmp_path.resolve()) in error
         assert time.monotonic() - start >= 1
-        assert not (tmp_path / ".director").exists()
-        assert not (tmp_path / ".director-migration").exists()
+        assert not (tmp_path / ".orbit").exists()
+        assert not (tmp_path / ".orbit-migration").exists()
     finally:
         os.close(fd)
     assert subprocess.check_output([TICKET, "add", "Ready"], cwd=tmp_path, text=True) == "T-1\n"
@@ -50,28 +50,28 @@ def test_new_project_refuses_conflicts(installed_runtime, tmp_path, conflict):
 
     git("init", "-q")
     git("commit", "-qm", "base", "--allow-empty")
-    git("branch", "director/fix")
+    git("branch", "orbit/fix")
     if conflict == "orphan":
         git("branch", "claudex/other")
         message = "orphan branch claudex/other"
     elif conflict == "foreign":
-        (tmp_path / ".git/.director-migration").mkdir()
+        (tmp_path / ".git/.orbit-migration").mkdir()
         message = "Occupied project journal"
     else:
-        path = tmp_path / ".director/tickets.json"
+        path = tmp_path / ".orbit/tickets.json"
         path.parent.mkdir()
         path.write_text("{}")
-        git("add", "-f", ".director")
+        git("add", "-f", ".orbit")
         path.unlink()
         path.parent.rmdir()
         message = "tracked metadata"
     assert message in refused(tmp_path, "add", "Do not create")
-    assert not (tmp_path / ".director").exists()
+    assert not (tmp_path / ".orbit").exists()
 
 
 def test_committed_project_still_checks_binding(installed_runtime, tmp_path):
     subprocess.run([TICKET, "add", "Bound"], cwd=tmp_path, capture_output=True, check=True)
-    state = installed_runtime / "data/.director-migration"
+    state = installed_runtime / "data/.orbit-migration"
     entry, = state.glob("generation-*/projects/*")
     record = json.loads(entry.read_bytes())
     record["identity"]["ino"] += 1

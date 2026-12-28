@@ -22,7 +22,7 @@ def test_rebind_only_approved_blocks(lab):
     doc = lab.fixture("core")
     expected = copy.deepcopy(doc)
     root = expected["value"]["spaces"][0]["tabs"][0]["root"]
-    root["children"][0]["children"][0]["content"]["mod"] = "director"
+    root["children"][0]["children"][0]["content"]["mod"] = "orbit"
     result = home.rebind(doc, pane_ids={"bar"})
     assert json.dumps(result) == json.dumps(expected)
     assert home.rebind(result, pane_ids={"bar"}) == result
@@ -85,7 +85,7 @@ def action_for(doc):
 def test_interrupted_document_write_is_adopted_once_and_undone(lab):
     adapter = home.Adapter(lab.app, rpc=transport(lab))
     doc = lab.fixture("core")
-    directory = lab.data.parent / ".director-migration"
+    directory = lab.data.parent / ".orbit-migration"
 
     def run(actions, **options):
         return home.run(directory, scope="home", root=lab.app, actions=actions, check=lambda: None,

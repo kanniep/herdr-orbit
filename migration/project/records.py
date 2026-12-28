@@ -73,7 +73,7 @@ def replace(path, data, expected, target):
             raise ValueError(f"changed before removal: {path}")
         path.unlink()
     else:
-        fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".director-edit-")
+        fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".orbit-edit-")
         try:
             with os.fdopen(fd, "wb") as stream:
                 stream.write(data)
@@ -186,7 +186,7 @@ def _encoded(data):
     return base64.b64encode(data).decode("ascii")
 
 
-def _edit(meta, relative, data, state, obj, actual=None, *, target=".director"):
+def _edit(meta, relative, data, state, obj, actual=None, *, target=".orbit"):
     changes, evidence = {}, {}
     for location, value, slug in _references(meta, relative, obj):
         if not isinstance(value, str) or not Path(value).is_relative_to(meta) or value != str(Path(value)):
@@ -220,7 +220,7 @@ def _edit(meta, relative, data, state, obj, actual=None, *, target=".director"):
             "before": state, "after": dict(state, sha256=digest(result))}
 
 
-def plan(meta, *, target=".director"):
+def plan(meta, *, target=".orbit"):
     actions, reports = [], {}
     for name in ("lead-state.md", "learned.md", "memory.md", ".gitignore", "dev-number.lock"):
         if exists(meta / name):
@@ -269,7 +269,7 @@ def _patched(data, patches, reverse):
     return b"".join(parts) + data[end:]
 
 
-def inspect(root, action, *, source=".claudex", target=".director"):
+def inspect(root, action, *, source=".claudex", target=".orbit"):
     meta = root / target
     args = action["args"]
     relative = Path(args["file"])

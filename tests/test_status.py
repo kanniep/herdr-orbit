@@ -1,4 +1,4 @@
-"""Tests of bin/director-status with Pi-Bolt session JSONL and model catalogs."""
+"""Tests of bin/orbit-status with Pi-Bolt session JSONL and model catalogs."""
 import importlib.machinery
 import importlib.util
 import json
@@ -9,7 +9,7 @@ from types import SimpleNamespace
 
 import pytest
 
-BIN = Path(__file__).resolve().parent.parent / "mods" / "director" / "bin"
+BIN = Path(__file__).resolve().parent.parent / "mods" / "orbit" / "bin"
 
 
 def _load(name, file):
@@ -20,7 +20,7 @@ def _load(name, file):
     return mod
 
 
-cs = _load("director_status", "director-status")
+cs = _load("orbit_status", "orbit-status")
 NOW_MS = int(time.time() * 1000)
 
 
@@ -52,9 +52,9 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setenv("PI_CODING_AGENT_DIR", str(agent))
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
     monkeypatch.delenv("PI_CODING_AGENT_SESSION_DIR", raising=False)
-    monkeypatch.delenv("DIRECTOR_PI_BOLT", raising=False)
+    monkeypatch.delenv("ORBIT_PI_BOLT", raising=False)
     monkeypatch.delenv("HERDR_APP_HOME", raising=False)
-    monkeypatch.setattr(cs, "SETTINGS_DIR", tmp_path / "herdr/data/director")
+    monkeypatch.setattr(cs, "SETTINGS_DIR", tmp_path / "herdr/data/orbit")
     return SimpleNamespace(agent=agent, tmp=tmp_path, cache=tmp_path / "cache")
 
 
@@ -154,7 +154,7 @@ def test_status_of_ignores_other_apps_and_reports_dropped_args(env, monkeypatch)
     monkeypatch.setattr(cs, "_hc_get", lambda addr: info)
     monkeypatch.setattr(cs, "_pi_process", lambda pid, argv: (None, None))
     assert cs.status_of("t1", {})["engine"] is None
-    env_dir = env.tmp / "herdr/data/director"
+    env_dir = env.tmp / "herdr/data/orbit"
     env_dir.mkdir(parents=True)
     (env_dir / "leads.json").write_text(json.dumps({"t1": {
         "started_at": NOW_MS, "engine": "pi-bolt", "launcher_pid": 1,
@@ -233,7 +233,7 @@ def test_parse_session_file_resets_on_truncation(env):
 
 
 def test_dropped_args_lead_playbook_and_dev_wrapper(env):
-    env_dir = env.tmp / "herdr/data/director"
+    env_dir = env.tmp / "herdr/data/orbit"
     env_dir.mkdir(parents=True)
     (env_dir / "leads.json").write_text(json.dumps({
         "t1": {"started_at": NOW_MS, "wrapper": "playbook:mise run lead"},
@@ -244,10 +244,10 @@ def test_dropped_args_lead_playbook_and_dev_wrapper(env):
     assert cs._lead_dropped_args("t2", argv) == "wrapper.sh"
     assert cs._lead_dropped_args("t1", ["pi-bolt", "--append-system-prompt", "hi"]) is None
     # Dev terminal wrapper label triggers when --model or --thinking was dropped.
-    assert cs._lead_dropped_args("d1", argv, {"director.wrapper": "model:my-pi"}) == "my-pi"
-    assert cs._lead_dropped_args("d1", ["pi-bolt", "--model", "p/m"], {"director.wrapper": "model:my-pi"}) is None
-    assert cs._lead_dropped_args("d1", argv, {"director.wrapper": "effort:my-pi"}) == "my-pi"
-    assert cs._lead_dropped_args("d1", ["pi-bolt", "--thinking", "high"], {"director.wrapper": "effort:my-pi"}) is None
+    assert cs._lead_dropped_args("d1", argv, {"orbit.wrapper": "model:my-pi"}) == "my-pi"
+    assert cs._lead_dropped_args("d1", ["pi-bolt", "--model", "p/m"], {"orbit.wrapper": "model:my-pi"}) is None
+    assert cs._lead_dropped_args("d1", argv, {"orbit.wrapper": "effort:my-pi"}) == "my-pi"
+    assert cs._lead_dropped_args("d1", ["pi-bolt", "--thinking", "high"], {"orbit.wrapper": "effort:my-pi"}) is None
 
 
 def test_status_of_app_pi_without_proc_argv_and_session_dir_env(env, monkeypatch):
@@ -270,8 +270,8 @@ def test_status_of_app_pi_without_proc_argv_and_session_dir_env(env, monkeypatch
     assert out["dropped_args"] is None
 
 
-def test_list_models_splits_multiword_director_pi_bolt(env, monkeypatch):
-    monkeypatch.setenv("DIRECTOR_PI_BOLT", "env FOO=1 pi-bolt --flag")
+def test_list_models_splits_multiword_orbit_pi_bolt(env, monkeypatch):
+    monkeypatch.setenv("ORBIT_PI_BOLT", "env FOO=1 pi-bolt --flag")
     seen = []
 
     def fake_run(argv, **kwargs):

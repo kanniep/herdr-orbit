@@ -4,7 +4,7 @@ import sys
 
 import pytest
 
-MOD_ROOT = Path(__file__).resolve().parents[1] / "mods" / "director"
+MOD_ROOT = Path(__file__).resolve().parents[1] / "mods" / "orbit"
 if str(MOD_ROOT) not in sys.path:
     sys.path.insert(0, str(MOD_ROOT))
 

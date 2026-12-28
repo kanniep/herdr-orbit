@@ -10,6 +10,7 @@ import stat
 import subprocess
 
 from home import journal
+import legacy
 
 
 def read_record(path):
@@ -34,7 +35,8 @@ def blobs(source, revision):
             raise ValueError(f"Cannot recover installed revision {revision}")
         return proc.stdout
 
-    tree = git("ls-tree", "-rz", revision, "--", "mods/claudex", "skill", "hooks", "VERSION", "install.sh")
+    tree = git("ls-tree", "-rz", revision, "--", "mods/claudex", "mods/director",
+               "migration", "skill", "hooks", "VERSION", "install.sh")
     entries = {}
     for item in tree.split(b"\0")[:-1]:
         meta, name = item.decode().split("\t", 1)
@@ -43,8 +45,10 @@ def blobs(source, revision):
                 or name != str(Path(name)) or ".." in Path(name).parts or name.startswith("/")):
             raise ValueError(f"Unsafe recovery entry: {name}")
         entries[name] = (mode, oid)
-    if "mods/claudex/mod.json" not in entries:
+    families = [family for family in legacy.LEGACY if f"mods/{family}/mod.json" in entries]
+    if len(families) != 1:
         raise ValueError("Missing installed mod in revision")
+    family = families[0]
     raw = git("cat-file", "--batch", raw=b"".join(oid.encode() + b"\n" for _, oid in entries.values()))
     result = {}
     for name, (mode, oid) in entries.items():
@@ -56,7 +60,8 @@ def blobs(source, revision):
             raise ValueError(f"Git object mismatch: {name}")
         if mode == "120000":
             target = content.decode()
-            sibling = Path(name).with_name(target) if re.fullmatch(r"claudex-[a-z-]+", target) else None
+            sibling = (Path(name).with_name(target)
+                       if re.fullmatch(r"(?:claudex|director)-[a-z-]+", target) else None)
             if not sibling or entries.get(str(sibling), [None])[0] != "100755":
                 raise ValueError(f"Unsafe recovery symlink: {name}")
         result[name] = (mode, content)
@@ -109,57 +114,66 @@ def freeze(path, objects):
 def destinations(info, home):
     """Derive exact source/destination pairs, including manifests predating destinations."""
     roots = dict(info.get("destinations", {}))
-    mod = Path("mods/claudex")
+    family = legacy.manifest_family(info)
+    mod = Path("mods") / family
     seen = set()
     for entry in info["files"]:
         label = entry["label"]
         dest = Path(entry["path"])
-        if label in ("account/claudex", "account/director"):
+        if label in ("account/claudex", "account/director", "account/orbit"):
             continue  # These point to the skill root, which stays in place.
         if not dest.is_absolute() or dest.parent.resolve() != dest.parent or dest in seen:
             raise ValueError(f"Unsafe destination: {dest}")
         seen.add(dest)
-        if label == "mods/claudex":
+        if label == str(mod):
             expected, rel = home / mod, mod
-        elif label == "data/claudex/lead":
+        elif label == f"data/{family}/lead":
             expected, rel = home / label, mod / "lead"
-        elif re.fullmatch("bin/(claudex|director)-[a-z-]+", label) and info["options"]["bin"] is True:
+        elif label == f"data/{family}/migration":
+            expected, rel = home / label, Path("migration")
+        elif re.fullmatch("bin/(claudex|director|orbit)-[a-z-]+", label) and info["options"]["bin"] is True:
             expected = Path(roots.setdefault("bin", str(dest.parent))) / Path(label).name
             rel = mod / label
-        elif re.fullmatch(r"skills/(claudex|director)/(SKILL|LEAD)\.md", label):
-            _, family, name = label.split("/")
-            expected = Path(roots.setdefault("skills", str(dest.parent.parent))) / family / name
-            rel = mod / "lead" / name if name == "LEAD.md" else Path("skill", "director" if family == "director" else "", name)
+        elif re.fullmatch(r"skills/(claudex|director|orbit)/(SKILL|LEAD)\.md", label):
+            _, skill_family, name = label.split("/")
+            expected = Path(roots.setdefault("skills", str(dest.parent.parent))) / skill_family / name
+            rel = mod / "lead" / name if name == "LEAD.md" else Path(
+                "skill", "director" if skill_family == "director" else ("orbit" if skill_family == "orbit" else ""), name)
         else:
             raise ValueError(f"Unknown installed path: {dest}")
         if expected != dest or dest == Path(info["source"]) or Path(info["source"]) in dest.parents:
             raise ValueError(f"Destination mismatch: {dest}")
         yield entry, dest, rel
-    if home / mod not in seen or home / "data/claudex/lead" not in seen:
+    if home / mod not in seen or home / f"data/{family}/lead" not in seen:
         raise ValueError("Incomplete installation manifest")
 
 
 def linked_source(home, info, files):
     """After rollback at a newer HEAD the live links can belong to a prior verified generation."""
     source = Path(info["source"])
-    mod = next((e for e in info["files"] if e["label"] == "mods/claudex"), None)
+    family = legacy.manifest_family(info)
+    mod = next((e for e in info["files"] if e["label"] == f"mods/{family}"), None)
     if not mod or info["mode"] != "link":
         return source
     target = Path(mod["fp"]["target"])
-    if target == source / "mods/claudex":
+    if target == source / "mods" / family:
         return source
-    root = home / "data/.director-migration"
     payload = target.parent.parent
     generation = payload.parent
-    if (generation.parent != root or payload.name != "payload" or target != payload / "mods/claudex"
+    root = generation.parent
+    roots = {home / "data/.orbit-migration",
+             *(home / "data" / ("." + name + "-migration") for name in legacy.LEGACY)}
+    if (root not in roots or payload.name != "payload" or target != payload / "mods" / family
             or not re.fullmatch("generation-[a-f0-9]{32}", generation.name)):
         raise ValueError(f"Unproven mod target: {target}")
     record = read_record(generation / "record.json")
+    recorded = record["files"]
     if (not journal.same_identity(record["home"], journal.identity(home))
-            or not journal.same_identity(record["data"], journal.identity(home / "data/claudex"))
+            or not journal.same_identity(record["data"], journal.identity(home / "data" / family))
             or record["source"] != str(source) or record["generation"] != generation.name
-            or not record["revision"].startswith(info["commit"]) or record["files"] != files
-            or inventory(payload) != files):
+            or not record["revision"].startswith(info["commit"])
+            or inventory(payload) != recorded
+            or any(files.get(name) != fp for name, fp in recorded.items())):
         raise ValueError(f"Invalid previous recovery generation: {payload}")
     return payload
 
@@ -196,7 +210,8 @@ def pins(home, original, payload, files):
                 raise ValueError(f"Changed installed copy: {dest}")
     updated = (json.dumps(info, indent=2) + "\n").encode() if linked else original
     if linked:
-        actions.append(dict(kind="home.manifest", args={"path": str(home / "data/claudex/install.json")},
+        family = legacy.manifest_family(info)
+        actions.append(dict(kind="home.manifest", args={"path": str(home / "data" / family / "install.json")},
                             before={"sha256": digest(original)}, after={"sha256": digest(updated)}))
     return actions, updated
 
@@ -228,7 +243,7 @@ def publish(action, reverse, original, updated):
     if action["kind"] == "home.manifest":
         journal.atomic_write(path, original if reverse else updated, stat.S_IMODE(path.stat().st_mode), verify)
     else:
-        tmp = path.with_name(".director-" + secrets.token_hex(16))
+        tmp = path.with_name(".orbit-" + secrets.token_hex(16))
         tmp.symlink_to(action[end]["target"])
         try:
             verify()
@@ -240,37 +255,40 @@ def publish(action, reverse, original, updated):
 
 def protect_metadata(git, source):
     """Keep local worktrees and handoffs hidden if the tracked ignore goes away."""
-    meta = source / ".claudex"
-    if not os.path.lexists(meta):
-        return
-    journal.owned(meta, directory=True)
-    if git(source, "ls-files", "--", ".claudex"):
-        raise ValueError(f"Tracked project metadata in {source}")
     common = Path(git(source, "rev-parse", "--path-format=absolute", "--git-common-dir"))
-    journal.owned(common, directory=True)
     path = common / "info/exclude"
-    path.parent.mkdir(exist_ok=True)
-    journal.owned(path.parent, directory=True)
+    for family in legacy.LEGACY:
+        name = "." + family
+        meta = source / name
+        if not os.path.lexists(meta):
+            continue
+        journal.owned(meta, directory=True)
+        if git(source, "ls-files", "--", name):
+            raise ValueError(f"Tracked project metadata in {source}")
+        journal.owned(common, directory=True)
+        path.parent.mkdir(exist_ok=True)
+        journal.owned(path.parent, directory=True)
 
-    def read():
-        if not os.path.lexists(path):
-            return None, 0o600
-        mode = stat.S_IMODE(journal.owned(path).st_mode)
-        return path.read_bytes(), mode
+        def read():
+            if not os.path.lexists(path):
+                return None, 0o600
+            mode = stat.S_IMODE(journal.owned(path).st_mode)
+            return path.read_bytes(), mode
 
-    original, mode = read()
-    raw = original or b""
-    if b"/.claudex/" not in raw.splitlines():
-        newline = b"\r\n" if b"\r\n" in raw else b"\n"
-        if raw and not raw.endswith(b"\n"):
-            raw += newline
+        original, mode = read()
+        raw = original or b""
+        marker = ("/" + name + "/").encode()
+        if marker not in raw.splitlines():
+            newline = b"\r\n" if b"\r\n" in raw else b"\n"
+            if raw and not raw.endswith(b"\n"):
+                raw += newline
 
-        def verify():
-            if read() != (original, mode):
-                raise ValueError(f"Exclude file changed: {path}")
+            def verify():
+                if read() != (original, mode):
+                    raise ValueError(f"Exclude file changed: {path}")
 
-        journal.atomic_write(path, raw + b"/.claudex/" + newline, mode, verify)
-    git(source, "check-ignore", "-q", "--", ".claudex/")
+            journal.atomic_write(path, raw + marker + newline, mode, verify)
+        git(source, "check-ignore", "-q", "--", name + "/")
 
 
 def checkout(api, source):
@@ -279,12 +297,14 @@ def checkout(api, source):
     branch = git(source, "branch", "--show-current")
     if not branch or git(source, "status", "--porcelain", "--untracked-files=no"):
         raise ValueError(f"Detached or modified checkout: {source}")
-    hooks = Path(git(source, "rev-parse", "--absolute-git-dir")) / "claudex-install"
-    if os.path.lexists(hooks):
-        journal.owned(hooks)
-        hook_state = digest(hooks.read_bytes())
-    else:
-        hook_state = None
+    hooks = Path(git(source, "rev-parse", "--absolute-git-dir"))
+    hook_state = None
+    for family in legacy.LEGACY:
+        path = hooks / (family + "-install")
+        if os.path.lexists(path):
+            journal.owned(path)
+            hook_state = digest(path.read_bytes())
+            break
     remote = git(source, "config", "--get", f"branch.{branch}.remote")
     # Compare the endpoint without recording possibly credential-bearing URLs.
     endpoint = "." if remote == "." else digest(git(source, "remote", "get-url", remote).encode())
@@ -294,13 +314,31 @@ def checkout(api, source):
                 tip=git(source, "rev-parse", "@{upstream}^{commit}"))
 
 
-def prepare(home, api, request, retry, *, plan, rollback):
-    data = home / "data/claudex"
+def state_root(parent, source=None):
+    orbit = parent / ".orbit-migration"
+    legacy = parent / ".director-migration"
+    if source is not None:
+        source = Path(source)
+        # A pre-Orbit migration helper keeps its own state directory and checks
+        # it while the checkout is still old. Our helper only runs from Orbit.
+        if not (source / "mods/orbit/mod.json").is_file() and (source / "migration/upgrade.py").is_file():
+            return legacy
+    return orbit
+
+
+def prepare(home, api, request, retry, *, plan, rollback, root=None):
+    data, family = legacy.installation(home / "data", default="claudex")
     manifest = data / "install.json"
-    root = data.parent / ".director-migration"
-    marker = root / "active"
     git = api["git"]
     journal.owned(manifest)
+    if root is None:
+        try:
+            hint = journal.decode(manifest.read_bytes(), manifest)
+            source_hint = Path(hint["source"])
+        except (OSError, ValueError, KeyError, TypeError):
+            source_hint = None
+        root = state_root(data.parent, source_hint)
+    marker = root / "active"
     if os.path.lexists(root):
         if stat.S_IMODE(journal.owned(root, directory=True).st_mode) != 0o700:
             raise ValueError(f"Unsafe recovery directory: {root}")

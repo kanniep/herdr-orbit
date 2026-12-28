@@ -1,17 +1,17 @@
 #!/usr/bin/env bash
-# Director auto-update hook
+# Orbit auto-update hook
 # Installed only by ./install.sh --hooks (opt-in), removed by --no-hooks or --uninstall. Git runs all three hooks
 # at the worktree root. The original hook gets its arguments and stdin first, and its exit status is kept.
 status=0
-if [ -x "$0.pre-director" ]; then
-  "$0.pre-director" "$@"
+if [ -x "$0.pre-orbit" ]; then
+  "$0.pre-orbit" "$@"
   status=$?
 fi
 case "${0##*/}" in
   post-checkout) [ "${3:-}" = 1 ] || exit "$status" ;;
   post-rewrite) cat >/dev/null ;;  # drain any unread commit mappings
 esac
-[ "${DIRECTOR_NO_AUTO_UPDATE:-}" = 1 ] && exit "$status"
+[ "${ORBIT_NO_AUTO_UPDATE:-}" = 1 ] && exit "$status"
 
 # Reinstall only when this checkout's user turned it on, say what changed, and never run an installer (or hook)
 # that differs from the one they last ran themselves: that one is pointed out and left to them.
@@ -19,12 +19,12 @@ esac
 update() {
   local gitdir state format previous mode tools head rc changed summary paths snapshot
   gitdir="$(git rev-parse --absolute-git-dir)" || return 1
-  state="$gitdir/director-install"
+  state="$gitdir/orbit-install"
   [ -f "$state" ] || return 0
   snapshot="$(git hash-object "$state")" || return 1
   IFS= read -r -d '' format < "$state" || format=
-  if [ "$format" != director-hooks-3 ]; then
-    echo "Director: auto-update is now opt-in; run ./install.sh --hooks to keep it, or --no-hooks." >&3
+  if [ "$format" != orbit-hooks-3 ]; then
+    echo "Orbit: auto-update is now opt-in; run ./install.sh --hooks to keep it, or --no-hooks." >&3
     return 0
   fi
   {
@@ -33,53 +33,53 @@ update() {
     IFS= read -r -d '' mode &&
     IFS= read -r -d '' tools &&
     IFS= read -r -d '' HERDR_APP_HOME &&
-    IFS= read -r -d '' DIRECTOR_BIN
+    IFS= read -r -d '' ORBIT_BIN
   } < "$state" || return 1
   # Git has already changed the checkout. Serialize the reinstall, and discard stale
   # instructions if another install changed destinations or disabled hooks while we waited.
   local data="$HERDR_APP_HOME/data" gate
-  gate="$data/.director-install.lock"
+  gate="$data/.orbit-install.lock"
   [[ -d $data && ! -L $data && ! -L $gate ]] || return 1
   exec 8>>"$gate" || return 1
   python3 -c 'import fcntl; fcntl.flock(8, fcntl.LOCK_EX)' || return 1
-  if [[ -e $data/.director-migration/active ]]; then
-    echo "Director: maintenance in progress. Automatic reinstall skipped." >&3
+  if [[ -e $data/.orbit-migration/active ]]; then
+    echo "Orbit: maintenance in progress. Automatic reinstall skipped." >&3
     return 0
   fi
-  [[ -d $data/director && ! -L $data/director && ! -L $data/director/install.lock ]] || return 1
-  exec 9>>"$data/director/install.lock" || return 1
+  [[ -d $data/orbit && ! -L $data/orbit && ! -L $data/orbit/install.lock ]] || return 1
+  exec 9>>"$data/orbit/install.lock" || return 1
   python3 -c 'import fcntl; fcntl.flock(9, fcntl.LOCK_EX)' || return 1
   [ -f "$state" ] && [ "$(git hash-object "$state")" = "$snapshot" ] || return 0
-  export _DIRECTOR_GATE_FD=8 _DIRECTOR_LOCK_FD=9
+  export _ORBIT_GATE_FD=8 _ORBIT_LOCK_FD=9
   head="$(git rev-parse HEAD)" || return 1
-  paths=(install.sh VERSION hooks migration mods/director)
+  paths=(install.sh VERSION hooks migration mods/orbit)
   # Compare with the last successful install, including after a skipped or failed update.
   git diff --quiet "$previous" "$head" -- "${paths[@]}"
   rc=$?
   [ "$rc" = 0 ] && return 0
   if [ "$rc" != 1 ]; then
-    echo "Director: auto-update could not compare ${previous:0:7} with HEAD; run ./install.sh to update by hand." >&3
+    echo "Orbit: auto-update could not compare ${previous:0:7} with HEAD; run ./install.sh to update by hand." >&3
     return 0
   fi
-  local review=(install.sh hooks migration mods/director/bin/director-update)
-  if [[ ! -f mods/director/mod.json ]] ||
+  local review=(install.sh hooks migration mods/orbit/bin/orbit-update)
+  if [[ ! -f mods/orbit/mod.json ]] ||
      ! git diff --quiet "$previous" "$head" -- "${review[@]}" ||
      ! git diff --quiet HEAD -- "${review[@]}" ||
      [[ -n $(git ls-files --others --exclude-standard -- migration) ]]; then
-    echo "Director: install.sh or hooks/ changed, or upgrade code needs review, so nothing was run. Review" \
-      "\`git diff ${previous:0:7} ${head:0:7} -- install.sh hooks migration mods/director/bin/director-update\`, then run ./install.sh." >&3
+    echo "Orbit: install.sh or hooks/ changed, or upgrade code needs review, so nothing was run. Review" \
+      "\`git diff ${previous:0:7} ${head:0:7} -- install.sh hooks migration mods/orbit/bin/orbit-update\`, then run ./install.sh." >&3
     return 0
   fi
   changed="$(git diff --name-only "$previous" "$head" -- "${paths[@]}")"
   summary="$(printf '%s\n' "$changed" | head -n 3 | paste -sd, - | sed 's/,/, /g')"
   [ "$(printf '%s\n' "$changed" | wc -l)" -gt 3 ] && summary="$summary, …"
-  echo "Director: updating the install (${previous:0:7}..${head:0:7}: $summary)." >&3
-  export HERDR_APP_HOME DIRECTOR_BIN
+  echo "Orbit: updating the install (${previous:0:7}..${head:0:7}: $summary)." >&3
+  export HERDR_APP_HOME ORBIT_BIN
   local args=("$mode") diagnostic
   if [ "$tools" = no ]; then args+=(--no-bin); fi
   diagnostic="$(./install.sh "${args[@]}" 2>&1 >/dev/null)" || { echo "$diagnostic" >&3; return 1; }
 }
 
 update 3>&2 </dev/null >/dev/null 2>&1 ||
-  echo "Director: auto-update failed; rerun ./install.sh with your install options for details." >&2
+  echo "Orbit: auto-update failed; rerun ./install.sh with your install options for details." >&2
 exit "$status"

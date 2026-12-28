@@ -1,10 +1,10 @@
 import test from "node:test";
-import { directorHost } from "./director-host.js";
+import { orbitHost } from "./orbit-host.js";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
 
-const source = readFileSync(new URL("../mods/director/main.js", import.meta.url), "utf8")
+const source = readFileSync(new URL("../mods/orbit/main.js", import.meta.url), "utf8")
   .replace(/^import .*$/gm, "").replace("export default class", "class");
 
 // A restored tab. Herdr reports visibility, GPUI measures the entire window,
@@ -12,17 +12,17 @@ const source = readFileSync(new URL("../mods/director/main.js", import.meta.url)
 function host({ files = true, detail = false } = {}) {
   const win = { visible: true }, viewport = { width: 1280, height: 820 };
   const tab = { id: "tab", active: true };
-  const mod = (pane, name) => ({ tab: tab.id, pane, name, mod: "director" });
+  const mod = (pane, name) => ({ tab: tab.id, pane, name, mod: "orbit" });
   const panes = [mod("bar"), mod("a", "🧑‍💼 Tech Lead Dev"), mod("b", "🧑‍💻 Dev Team"),
     { tab: tab.id, pane: "lead", terminal: "l" },
-    { tab: tab.id, pane: "feed", terminal: "f", name: detail ? "Director · Task" : "Director" }];
-  if (files) panes.push(mod("files", "Director files"));
+    { tab: tab.id, pane: "feed", terminal: "f", name: detail ? "Orbit · Task" : "Orbit" }];
+  if (files) panes.push(mod("files", "Orbit files"));
   const terms = ["l", "f"].map((address) => ({ address, state: "live", created_ms: 1, argv: [address] }));
   if (detail) terms.push({ address: "d", state: "live", cwd: "/p",
-    labels: { "director.role": "dev", "director.task": "Task" } });
+    labels: { "orbit.role": "dev", "orbit.task": "Task" } });
   const storage = {
-    "director.layout": "director-8", "director.files": JSON.stringify({ "/p": files }),
-    "director.panes": JSON.stringify({ lead: { marker: "l", tab: tab.id }, feed: { marker: "f", tab: tab.id } }),
+    "orbit.layout": "orbit-8", "orbit.files": JSON.stringify({ "/p": files }),
+    "orbit.panes": JSON.stringify({ lead: { marker: "l", tab: tab.id }, feed: { marker: "f", tab: tab.id } }),
   };
   let now = 10000, onSize;
   const timers = [], calls = [], tasks = [], measured = [];
@@ -41,12 +41,12 @@ function host({ files = true, detail = false } = {}) {
     } });
     return el;
   }
-  const Director = vm.runInNewContext(source + "\nDirector", {
+  const Orbit = vm.runInNewContext(source + "\nOrbit", {
     View: class {}, checking: () => false, props: () => ({ space: "s", folder: "/p" }),
     spaces: () => [{ id: "s", active: true, tabs: [tab] }], focused: () => ({ pane: "lead" }),
     window: () => win, globalThis: { window: { viewport_size: () => viewport } },
     panes: () => panes, terminals: () => terms, Date: { now: () => now },
-    ...directorHost(element), settings: () => ({ zoom: win.zoom }), div: element, h_flex: element, v_flex: element, image: element, Popover: { new: element },
+    ...orbitHost(element), settings: () => ({ zoom: win.zoom }), div: element, h_flex: element, v_flex: element, image: element, Popover: { new: element },
     shared() {}, setShared() {}, localStorage: { getItem: (k) => storage[k], setItem(k, v) { storage[k] = v; } },
     openOverlay(spec) { calls.push(spec); },
     run(cmd, args) { calls.push([cmd, args.pane, args.direction, args.px]); },
@@ -56,7 +56,7 @@ function host({ files = true, detail = false } = {}) {
       return { stdout: JSON.stringify({ cols }) };
     },
   });
-  const view = new Director();
+  const view = new Orbit();
   view.init({}, cx);
   // Settings and feed are settled. Run the real balancing task during sizing.
   Object.assign(view, { ready: true, feedPane: "feed", feedSize: detail ? "detail" : "overview",

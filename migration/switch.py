@@ -13,6 +13,7 @@ import time
 
 import home
 from home import journal, herdr
+import legacy
 import recovery
 import runtime
 
@@ -68,8 +69,11 @@ class Adapter(home.Adapter):
 
 def relocate(value):
     """Only call for schema fields whose type is a managed absolute path."""
-    if isinstance(value, str) and value.startswith("/") and value.count("/.claudex/worktrees/") == 1:
-        return value.replace("/.claudex/worktrees/", "/.director/worktrees/")
+    if isinstance(value, str) and value.startswith("/"):
+        for family in legacy.LEGACY:
+            marker = "/." + family + "/worktrees/"
+            if value.count(marker) == 1:
+                return value.replace(marker, "/.orbit/worktrees/")
     return value
 
 
@@ -77,7 +81,8 @@ class Publication:
     def __init__(self, app, generation, record, api, session):
         self.app, self.generation, self.record, self.api = app, generation, record, api
         self.source = Path(record["source"])
-        self.old, self.data = app / "data/claudex", app / "data/director"
+        self.old, self.family = legacy.installation(app / "data")
+        self.data = app / "data/orbit"
         self.info = runtime.read(self.old / "install.json")
         self.vault = generation / ("publish-" + secrets.token_hex(10))
         self.vault.mkdir(mode=0o700)
@@ -132,7 +137,7 @@ class Publication:
         doc = runtime.preflight(self.app, self.session)
         ids = set()
         for name, content in herdr._blocks(doc["value"]).items():
-            if content.get("mod") == "claudex":
+            if content.get("mod") in legacy.LEGACY:
                 props = content.get("props", {})
                 if not isinstance(props, dict) or props.get("part", "main") not in (
                         "main", "head", "files", "board", "launcher", "settings", "editor", "loader", "inbox", "away", "exit"):
@@ -146,35 +151,46 @@ class Publication:
 
     def catalog(self):
         previous = self.info["json"]
-        menu = [str(self.app / "mods/director/bin/director-open"), "--menu"]
+        menu = [str(self.app / "mods/orbit/bin/orbit-open"), "--menu"]
         if self.app != Path.home() / ".config/herdr-app":
             menu += ["--home", str(self.app)]
-        icon = "mods/director/brand/Director-icon.svg"
+        icon = "mods/orbit/brand/Orbit-icon.svg"
         for name in ("programs.json", "keys.json"):
             path = self.app / name
             doc = runtime.read(path)
             program = name == "programs.json"
             holder = doc["programs"] if program else doc
-            src, dst = ("claudex", "director") if program else ("mod:claudex", "mod:director")
+            src, dst = (self.family, "orbit") if program else ("mod:" + self.family, "mod:orbit")
             if dst in holder or not isinstance(holder.get(src), dict):
                 raise ValueError(f"Conflicting or missing entry in {path}")
             entry = holder.pop(src)
             if program:
-                launcher = str(self.app / "mods/claudex/bin/claudex-open")
-                if entry.get("run") not in (["claudex-open"], [launcher, "--menu"],
-                                           [launcher, "--menu", "--home", str(self.app)]):
+                old_launchers = []
+                for fam in {self.family, "orbit"}:
+                    launcher = str(self.app / "mods" / fam / "bin" / (fam + "-open"))
+                    old_launchers += [[fam + "-open"], [launcher, "--menu"],
+                                      [launcher, "--menu", "--home", str(self.app)]]
+                if self.family == "claudex":
+                    alias = str(self.app / "mods/claudex/bin/director-open")
+                    old_launchers += [["director-open"], [alias, "--menu"],
+                                      [alias, "--menu", "--home", str(self.app)]]
+                if entry.get("run") not in old_launchers:
                     raise ValueError(f"Custom launcher in {path}")
-                if entry.get("icon") not in ("mods/claudex/claudex.svg", "mods/claudex/brand/Director-icon.svg"):
+                icons = [f"mods/{self.family}/{self.family}.svg"] + [
+                    f"mods/{self.family}/brand/{name}-icon.svg"
+                    for name in ("Claudex", "Director", "Orbit")]
+                if entry.get("icon") not in icons:
                     raise ValueError(f"Custom icon in {path}")
                 entry.update(run=menu, icon=icon)
-                if entry.get("name") == "Claudex":
-                    entry["name"] = "Director"
-                previous[name] = {k: v for k, v in dict(run=menu, icon=icon, name="Director", tint=False).items()
+                if entry.get("name") in ("Claudex", "Director"):
+                    entry["name"] = "Orbit"
+                previous[name] = {k: v for k, v in dict(run=menu, icon=icon, name="Orbit", tint=False).items()
                                   if entry.get(k) == v}
             else:
                 def translate(value):
-                    if value in ("claudex." + a for a in ("save", "find", "goto", "find-next", "find-prev")):
-                        return "director." + value.split(".", 1)[1]
+                    for name in legacy.LEGACY:
+                        if value in (name + "." + a for a in ("save", "find", "goto", "find-next", "find-prev")):
+                            return "orbit." + value.split(".", 1)[1]
                     return value
                 entry = {k: translate(v) for k, v in entry.items()}
                 previous[name] = {k: translate(v) for k, v in previous.get(name, {}).items()}
@@ -194,18 +210,19 @@ class Publication:
             before = journal.encode(obj)
             if path.name == "shared.json":
                 for key in list(obj):
-                    if key in ("claudex.pick", "claudex.restart", "claudex.shown") or key.startswith("claudex.status."):
-                        del obj[key]  # Quarantined in the reversible original.
-            elif "director.files.view" in obj:
-                raw = obj["director.files.view"]
+                    for name in legacy.LEGACY:
+                        if key in (name + ".pick", name + ".restart", name + ".shown") or key.startswith(name + ".status."):
+                            del obj[key]  # Quarantined in the reversible original.
+            elif "orbit.files.view" in obj:
+                raw = obj["orbit.files.view"]
                 views = journal.decode(raw.encode(), path) if isinstance(raw, str) else raw
                 if isinstance(views, dict):
                     for root, values in views.items():
-                        if isinstance(values, dict) and isinstance(values.get("sel"), str) and (
-                                values["sel"].startswith(root + "/.claudex/worktrees/")):
+                        if isinstance(values, dict) and isinstance(values.get("sel"), str) and any(
+                                values["sel"].startswith(root + "/." + name + "/worktrees/") for name in legacy.LEGACY):
                             values["sel"] = relocate(values["sel"])
                     if isinstance(raw, str) and views != json.loads(raw):
-                        obj["director.files.view"] = json.dumps(views, ensure_ascii=False)
+                        obj["orbit.files.view"] = json.dumps(views, ensure_ascii=False)
             if before != journal.encode(obj):
                 self.actions.remove(action)
                 self.replace(path, obj)
@@ -251,12 +268,12 @@ class Publication:
                 dest = self.data / dest.relative_to(self.old)
             if os.path.lexists(dest):
                 self.retire(dest, entry["fp"])
-        mod = self.source / "mods/director"
-        for label, src in (("mods/director", mod), ("data/director/lead", mod / "lead"),
-                           ("data/director/migration", self.source / "migration")):
+        mod = self.source / "mods/orbit"
+        for label, src in (("mods/orbit", mod), ("data/orbit/lead", mod / "lead"),
+                           ("data/orbit/migration", self.source / "migration")):
             self.put(self.app / label, source=src, link=link, label=label)
         if info["options"]["bin"]:
-            for tool in sorted((mod / "bin").glob("director-*")):
+            for tool in sorted((mod / "bin").glob("orbit-*")):
                 path = Path(roots["bin"]) / tool.name
                 if path not in self.retired and os.path.lexists(path):
                     print(f"{path} already exists: command skipped", file=sys.stderr)
@@ -268,8 +285,8 @@ class Publication:
         git = self.api["git"]
         gitdir = Path(git(self.source, "rev-parse", "--absolute-git-dir"))
         common = Path(git(self.source, "rev-parse", "--path-format=absolute", "--git-common-dir"))
-        state = gitdir / "claudex-install"
-        for other in [common / state.name, *(common / "worktrees").glob("*/claudex-install")]:
+        state = gitdir / (self.family + "-install")
+        for other in [common / state.name, *(common / "worktrees").glob("*/" + self.family + "-install")]:
             if other != state and os.path.lexists(other):
                 raise ValueError(f"Shared checkout needs separate hook review: {other}")
         hooks = common / "hooks"
@@ -283,12 +300,13 @@ class Publication:
         if enabled:
             journal.owned(state)
             parts = state.read_bytes().split(b"\0")
-            if (len(parts) != 8 or parts[0] != b"claudex-hooks-2" or parts[-1]
+            formats = {(self.family + "-hooks-2").encode(), (self.family + "-hooks-3").encode()}
+            if (len(parts) != 8 or parts[0] not in formats or parts[-1]
                     or parts[4] != os.fsencode(self.app)):
                 raise ValueError(f"Unknown hook state: {state}")
-            parts[:2] = [b"director-hooks-3", self.record["target"].encode()]
+            parts[:2] = [b"orbit-hooks-3", self.record["target"].encode()]
             self.retire(state)
-            self.put(gitdir / "director-install", raw=b"\0".join(parts))
+            self.put(gitdir / "orbit-install", raw=b"\0".join(parts))
         for name in ("post-merge", "post-rewrite", "post-checkout", "commit-msg"):
             hook = hooks / name
             if not os.path.lexists(hook):
@@ -296,23 +314,25 @@ class Publication:
             template = "commit-msg-docs" if name == "commit-msg" else "auto-update"
             journal.owned(hook)
             if hook.read_bytes() != (self.generation / "payload/hooks" / template).read_bytes():
-                if enabled and name != "commit-msg" or b"# Claudex" in hook.read_bytes()[:100]:
+                if enabled and name != "commit-msg" or any(
+                        b"# " + family.capitalize() in hook.read_bytes()[:100] for family in legacy.LEGACY):
                     raise ValueError(f"Edited hook: {hook}")
                 continue
-            chain = hook.with_name(name + ".pre-claudex")
-            if os.path.lexists(chain):
+            chain = next((hook.with_name(name + ".pre-" + family)
+                          for family in legacy.LEGACY if os.path.lexists(hook.with_name(name + ".pre-" + family))), None)
+            if chain is not None:
                 journal.owned(chain)
                 self.retire(chain)
-                self.put(hook.with_name(name + ".pre-director"), source=chain)
+                self.put(hook.with_name(name + ".pre-orbit"), source=chain)
             self.retire(hook)
             self.put(hook, source=self.source / "hooks" / template)
 
     def build(self):
         if recovery.checkout(self.api, self.source) != {**self.record["checkout"], "head": self.record["target"]}:
             raise ValueError("Prepared checkout changed")
-        if self.api["git"](self.source, "ls-files", "--others", "--exclude-standard", "--", "mods/director", "migration"):
+        if self.api["git"](self.source, "ls-files", "--others", "--exclude-standard", "--", "mods/orbit", "migration"):
             raise ValueError("Untracked installation source")
-        subprocess.run(["herdr-app", "check", self.source / "mods/director"], check=True, timeout=30)
+        subprocess.run(["herdr-app", "check", self.source / "mods/orbit"], check=True, timeout=30)
         original = (self.generation / "install.json").read_bytes()
         if recovery.digest(original) != self.record["manifest"]:
             raise ValueError("Changed original manifest")
@@ -320,15 +340,16 @@ class Publication:
         if (self.old / "install.json").read_bytes() != expected:
             raise ValueError("Changed prepared manifest")
         cache = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache")
-        if os.path.lexists(cache / "claudex"):
-            if os.path.lexists(cache / "director"):
+        old_cache = next((cache / family for family in legacy.LEGACY if os.path.lexists(cache / family)), None)
+        if old_cache is not None:
+            if os.path.lexists(cache / "orbit"):
                 raise ValueError(f"Both cache directories exist in {cache}")
-            action = move(cache / "claudex", cache / "director", journal.identity(cache / "claudex"))
+            action = move(old_cache, cache / "orbit", journal.identity(old_cache))
             action["kind"] = "home.cache"
             self.actions.append(action)
         cfg = runtime.read(self.old / "config.json", {})
-        if "director" in cfg.get("engines", {}):
-            raise ValueError("Rename the conflicting custom director engine before migration")
+        if "orbit" in cfg.get("engines", {}):
+            raise ValueError("Rename the conflicting custom orbit engine before migration")
         self.stores()
         self.documents()
         self.catalog()
@@ -360,7 +381,7 @@ def verify_publication(adapter, actions):
 
 
 def cutover(app, api, session, *, rollback=False, checkpoint=None):
-    state = app / "data/.director-migration"
+    state = recovery.state_root(app / "data")
     marker, current = state / "active", state / "current"
     journal.owned(state, directory=True)
     pointer = runtime.read(current)
@@ -375,10 +396,11 @@ def cutover(app, api, session, *, rollback=False, checkpoint=None):
     if record["generation"] != name or record["home"] != selected["home"] or (
             marker.exists() and selected != record):
         raise ValueError("Upgrade record mismatch")
-    old, new = app / "data/claudex", app / "data/director"
-    if os.path.lexists(old) == os.path.lexists(new):
+    candidates = [app / "data" / name for name in (*legacy.LEGACY, "orbit")
+                  if os.path.lexists(app / "data" / name)]
+    if len(candidates) != 1:
         raise ValueError("Expected exactly one installation directory")
-    data = old if old.exists() else new
+    data = candidates[0]
     if not journal.same_identity(record["data"], journal.identity(data)):
         raise ValueError("Installation identity changed")
     api["installation_locks"](data, maintenance=True)
@@ -406,7 +428,7 @@ def cutover(app, api, session, *, rollback=False, checkpoint=None):
     adapter = Adapter(app, rpc=runtime.rpc_for(session))
     log = generation / "switch"
     if pointer and not marker.exists() and not rollback:
-        print("Director migration is already complete.")
+        print("Orbit migration is already complete.")
         return
     check()
     if not saved:
@@ -443,7 +465,7 @@ def cutover(app, api, session, *, rollback=False, checkpoint=None):
             for entry in entries:
                 directory = runtime.journal_path(Path(entry["root"]), entry)
                 # Restartable even if killed after archiving just one project.
-                archived = directory.with_name(".director-undo-" + name)
+                archived = directory.with_name(".orbit-undo-" + name)
                 if os.path.lexists(directory):
                     home._rename(directory, archived)
             current.unlink()
@@ -456,4 +478,4 @@ def cutover(app, api, session, *, rollback=False, checkpoint=None):
         runtime.save(current, dict(version=1, generation=name, session=session, home=record["home"], core=core))
     marker.unlink()
     journal.sync_directory(state)
-    print("Director installed. Reopen Herdr. Each project will migrate on first use.")
+    print("Orbit installed. Reopen Herdr. Each project will migrate on first use.")

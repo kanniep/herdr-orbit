@@ -3,13 +3,13 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
-import { paneHeader } from "../mods/director/director.js";
+import { paneHeader } from "../mods/orbit/orbit.js";
 
-const source = readFileSync(new URL("../mods/director/main.js", import.meta.url), "utf8")
+const source = readFileSync(new URL("../mods/orbit/main.js", import.meta.url), "utf8")
   .replace(/^import .*$/gm, "").replace("export default class", "class");
 const engine = { key: "pi-bolt", shell: false }, shell = { key: "shell", shell: true };
 const space = { space: "s", folder: "/project" };
-const data = "/app/data/director", script = "/tmp/director.0000000000/lead";
+const data = "/app/data/orbit", script = "/tmp/orbit.0000000000/lead";
 const session = { engine: "pi-bolt", session_id: "last-session" };
 
 // The mod types text as no terminal: env -u HC_TERMINAL_ID -u HC_SCOPE hc <args>, never with Herdr's inherited id.
@@ -20,33 +20,33 @@ const anonHc = (args, hc) => {
 
 function host() {
   const timers = [], tasks = [], calls = [], keys = [], execs = [], storage = {}, shared = {};
-  const files = { "/app/mods/director/lead/LEAD.md": "playbook",
-    "/app/mods/director/lead/lead-prompt.md": "Start {{PROJECT}} {{LEAD_MD}}", "/app/mods/director/activity.py": "monitor" };
+  const files = { "/app/mods/orbit/lead/LEAD.md": "playbook",
+    "/app/mods/orbit/lead/lead-prompt.md": "Start {{PROJECT}} {{LEAD_MD}}", "/app/mods/orbit/activity.py": "monitor" };
   const h = {
     now: 10000, calls, keys, execs, storage, timers, files, writes: [],
     spaces: [{ id: "s", active: true, folder: space.folder, tabs: [{ id: "tab", active: true }] }],
-    panes: [{ pane: "bar", tab: "tab", mod: "director" }], terms: [],
+    panes: [{ pane: "bar", tab: "tab", mod: "orbit" }], terms: [],
     async drain() { while (tasks.length) await tasks.shift(); },
     tick(ms) { for (const t of timers.filter((t) => t.ms === ms && !t.done)) t.fn(cx); },
     add(slot, program, argv) {
-      const pane = { pane: "p-" + slot, terminal: "t-" + slot, tab: "tab", program, name: slot === "feed" ? "Director" : undefined };
+      const pane = { pane: "p-" + slot, terminal: "t-" + slot, tab: "tab", program, name: slot === "feed" ? "Orbit" : undefined };
       const term = { address: pane.terminal, created_ms: h.now, state: "live", status: null, argv, labels: {},
         pid: 40, foreground: { pid: 40, argv: ["bash", "-c", "…"] } };
       h.panes.push(pane);
       h.terms.push(term);
       return { pane, term };
     },
-    // A tab built by Director: both terminals still carry the marker their split was given.
+    // A tab built by Orbit: both terminals still carry the marker their split was given.
     async built() {
-      const lead = h.add("lead", engine, ["bash", "-c", "launch", "director-lead-1"]);
-      const feed = h.add("feed", shell, ["bash", "-c", "idle", "director-feed-1"]);
-      h.panes.push({ pane: "hl", tab: "tab", mod: "director", name: "Tech lead" },
-        { pane: "hf", tab: "tab", mod: "director", name: "Dev team" },
-        { pane: "files", tab: "tab", mod: "director", name: "Director files" });
-      storage["director.layout"] = "director-8";
-      storage["director.panes"] = JSON.stringify({
-        lead: { tab: "tab", marker: "director-lead-1", pane: "p-lead", terminal: "t-lead", created: h.now },
-        feed: { tab: "tab", marker: "director-feed-1", pane: "p-feed", terminal: "t-feed", created: h.now },
+      const lead = h.add("lead", engine, ["bash", "-c", "launch", "orbit-lead-1"]);
+      const feed = h.add("feed", shell, ["bash", "-c", "idle", "orbit-feed-1"]);
+      h.panes.push({ pane: "hl", tab: "tab", mod: "orbit", name: "Tech lead" },
+        { pane: "hf", tab: "tab", mod: "orbit", name: "Dev team" },
+        { pane: "files", tab: "tab", mod: "orbit", name: "Orbit files" });
+      storage["orbit.layout"] = "orbit-8";
+      storage["orbit.panes"] = JSON.stringify({
+        lead: { tab: "tab", marker: "orbit-lead-1", pane: "p-lead", terminal: "t-lead", created: h.now },
+        feed: { tab: "tab", marker: "orbit-feed-1", pane: "p-feed", terminal: "t-feed", created: h.now },
       });
       const view = h.init(space);
       await h.drain();
@@ -90,7 +90,7 @@ function host() {
     spawn(fn) { tasks.push(Promise.resolve().then(() => fn(cx))); },
     async sleep(ms) { h.now += ms; },
   };
-  const { Director, FEED_ARGV, feedCommand } = vm.runInNewContext(source + "\n({ Director, FEED_ARGV, feedCommand })", {
+  const { Orbit, FEED_ARGV, feedCommand } = vm.runInNewContext(source + "\n({ Orbit, FEED_ARGV, feedCommand })", {
     paneHeader, View: class {}, checking: () => false, props: () => h.props,
     spaces: () => h.spaces, terminals: () => h.terms, panes: () => h.panes, focused: () => ({ pane: h.focus || "bar", tab: "tab" }),
     window: () => ({ visible: true }), Date: { now: () => h.now },
@@ -104,12 +104,12 @@ function host() {
       execs.push([cmd, ...args]);
       if (cmd === "env") return { code: 0, stdout: "/project/.git\n" };
       if (cmd === "python3" && args[0] === "-I") return { code: 0, stdout: JSON.stringify([["pi-bolt"], "", "bash"]) };
-      if (cmd === "python3" && args[0].endsWith("/director-status") && args[1] === "t-lead")
+      if (cmd === "python3" && args[0].endsWith("/orbit-status") && args[1] === "t-lead")
         return { code: 0, stdout: JSON.stringify({ "t-lead": h.status }) };
       if (cmd === "test" && args[1] === "-ef") return { code: (h.alias || args[0]) === args[2] ? 0 : 1 };
       if (cmd === "mktemp") {
         delete files[script]; // each launch gets a new empty directory
-        return { code: 0, stdout: "/tmp/director.0000000000" };
+        return { code: 0, stdout: "/tmp/orbit.0000000000" };
       }
       if (cmd === "hc" && args[0] === "label") {
         if (h.labelFails) return { code: 1 };
@@ -136,7 +136,7 @@ function host() {
   h.init = (props) => {
     for (const t of timers) t.done = true; // a reload replaces the previous copy
     h.props = props;
-    const view = new Director();
+    const view = new Orbit();
     view.init(props, h.cx);
     return view;
   };
@@ -175,10 +175,10 @@ test("after a reboot with empty storage the labelled login shells recover in pla
   for (let i = 0; i < 2; i++) {
     h.tick(1500);
     await h.drain();
-    const saved = JSON.parse(h.storage["director.panes"]);
+    const saved = JSON.parse(h.storage["orbit.panes"]);
     for (const [slot, { term, pane }] of Object.entries({ lead, feed })) {
       assert.deepEqual(saved[slot], { tab: "tab", pane: pane.pane, terminal: term.address, created: term.created_ms,
-        marker: term.labels["director.marker"], recovered: term.pid });
+        marker: term.labels["orbit.marker"], recovered: term.pid });
     }
     assert.equal(sends(h).length, 2);
     assert.match(sends(h).find((a) => a[1] === "t-lead")[2], /^bash -c .*source .*\/lead/);
@@ -214,7 +214,7 @@ test("a replacement terminal or unreadable session data starts fresh in place", 
       view.poll(h.cx);
       await h.drain();
       assert.equal(h.writes.length, 1);
-      if (change === "marker") lead.term.labels["director.marker"] = "director-lead-2";
+      if (change === "marker") lead.term.labels["orbit.marker"] = "orbit-lead-2";
       if (change === "created") lead.term.created_ms++;
       if (change === "corrupt") h.files[h.writes[0]] = "{";
     });
@@ -226,10 +226,10 @@ test("label adoption waits for a complete snapshot and refuses two matches even 
   for (const slot of ["lead", "feed"]) {
     const h = host(), { view } = await h.reboot();
     const other = h.add("other", shell, ["/bin/bash", "-l"]);
-    other.term.labels["director.marker"] = `director-${slot}-2`;
+    other.term.labels["orbit.marker"] = `orbit-${slot}-2`;
     h.terms.pop();
     view.ensure(false, h.cx);
-    assert.equal(h.storage["director.panes"], undefined);
+    assert.equal(h.storage["orbit.panes"], undefined);
     h.terms.push(other.term);
     view.ensure(true, h.cx);
     assert.match(view.notice, new RegExp(`Ambiguous ${slot}`));
@@ -251,15 +251,15 @@ test("the repair check copies each owned marker to a core label once, and retrie
   h.tick(1500);
   await h.drain();
   assert.deepEqual(labels(h).slice(2).map((c) => c.slice(2)),
-    [["t-lead", "director.marker=director-lead-1"], ["t-feed", "director.marker=director-feed-1"]]);
-  assert.equal(lead.term.labels["director.marker"], "director-lead-1");
-  assert.equal(feed.term.labels["director.marker"], "director-feed-1");
+    [["t-lead", "orbit.marker=orbit-lead-1"], ["t-feed", "orbit.marker=orbit-feed-1"]]);
+  assert.equal(lead.term.labels["orbit.marker"], "orbit-lead-1");
+  assert.equal(feed.term.labels["orbit.marker"], "orbit-feed-1");
   h.tick(1500);
   await h.drain();
   assert.equal(labels(h).length, 4);
 });
 
-test("after a core restart the labelled panes are still Director's: no Unverified notice, no new pane", async () => {
+test("after a core restart the labelled panes are still Orbit's: no Unverified notice, no new pane", async () => {
   const h = host(), { lead, feed } = await h.built();
   h.tick(1500);
   await h.drain();
@@ -303,12 +303,12 @@ test("an unlabelled shell, a reused address or a label alone cannot override a s
   // A label cannot claim a split still waiting for its pane: only the marker in argv does.
   const fresh = host();
   const user = fresh.add("user", shell, ["/bin/bash"]);
-  user.term.labels = { "director.marker": "director-lead-9" };
-  fresh.storage["director.panes"] = JSON.stringify({ lead: { tab: "tab", marker: "director-lead-9" } });
+  user.term.labels = { "orbit.marker": "orbit-lead-9" };
+  fresh.storage["orbit.panes"] = JSON.stringify({ lead: { tab: "tab", marker: "orbit-lead-9" } });
   const v = fresh.init(space);
   await fresh.drain();
   assert.equal(v.leadOf(v.inTab()), undefined);
-  assert.equal(JSON.parse(fresh.storage["director.panes"]).lead.pane, undefined);
+  assert.equal(JSON.parse(fresh.storage["orbit.panes"]).lead.pane, undefined);
 });
 
 test("a restarted lead shell starts the lead once per relaunched shell, with the verified send", async () => {
@@ -322,8 +322,8 @@ test("a restarted lead shell starts the lead once per relaunched shell, with the
   await h.drain();
   assert.equal(sends(h).length, 1);
   assert.equal(sends(h)[0][1], "t-lead");
-  assert.match(sends(h)[0][2], /^bash -c '\[\[ -O \/tmp\/director\.0000000000 && ! -L \/tmp\/director\.0000000000 \]\] && source /);
-  assert.equal(JSON.parse(h.storage["director.panes"]).lead.recovered, lead.term.pid);
+  assert.match(sends(h)[0][2], /^bash -c '\[\[ -O \/tmp\/orbit\.0000000000 && ! -L \/tmp\/orbit\.0000000000 \]\] && source /);
+  assert.equal(JSON.parse(h.storage["orbit.panes"]).lead.recovered, lead.term.pid);
   // The user quits the lead back to that same shell: no automatic start again, even after a reload.
   h.tick(1500);
   await h.drain();
@@ -442,14 +442,14 @@ async function oldFeed(kind = "idle") {
     feed.term.argv = h.idle;
   } else if (kind === "monitor") {
     feed.term.argv = ["bash", "-c", h.monitor(view, null), marker];
-    feed.term.status = { state: "working", app: "director" };
+    feed.term.status = { state: "working", app: "orbit" };
   } else feed.term.argv = [...h.idle, marker];
   feed.term.foreground.argv = [...feed.term.argv];
   h.focus = lead.pane.pane;
   h.install = argv => {
     const fresh = h.add("new-" + splits(h).length, shell, argv);
     fresh.term.foreground.argv = [...argv];
-    fresh.term.report = fresh.term.status = { state: "working", app: "director" };
+    fresh.term.report = fresh.term.status = { state: "working", app: "orbit" };
     h.focus = fresh.pane.pane;
     return fresh;
   };
@@ -471,7 +471,7 @@ test("upgrade only the old feed, once per monitor change, without a layout build
   for (const kind of ["legacy", "idle", "monitor"]) {
     const { h, view, feed, lead } = await oldFeed(kind);
     const user = h.add("user", shell, ["bash"]);
-    user.pane.name = "Director";
+    user.pane.name = "Orbit";
     view.feedPane = feed.pane.pane;
     view.feedSize = "overview";
     h.tick(1500); // overlapping repair callbacks
@@ -480,18 +480,18 @@ test("upgrade only the old feed, once per monitor change, without a layout build
     assert.equal(split[1].pane, feed.pane.pane);
     assert.equal(split[1].direction, "right");
     assert.equal(split[1].argv[2], h.monitor(view));
-    assert.match(split[1].argv[2], /activity\.py.*director-activity-[a-f0-9]+$/);
-    assert.match(split[1].argv[3], /^director-feed-/);
+    assert.match(split[1].argv[2], /activity\.py.*orbit-activity-[a-f0-9]+$/);
+    assert.match(split[1].argv[3], /^orbit-feed-/);
     assert.deepEqual(h.closed(), [feed.pane.pane]);
     assert.equal(view.feedSize, "overview");
     assert.equal(h.focus, lead.pane.pane);
     assert.equal(view.feedOf(view.inTab()).terminal, "t-new-1");
-    assert.equal(JSON.parse(h.storage["director.panes"]).feed.terminal, "t-new-1");
+    assert.equal(JSON.parse(h.storage["orbit.panes"]).feed.terminal, "t-new-1");
     h.init(space);
     await h.drain();
     await h.repair();
     assert.equal(splits(h).length, 1);
-    h.files["/app/mods/director/activity.py"] += " changed";
+    h.files["/app/mods/orbit/activity.py"] += " changed";
     h.init(space);
     await h.drain();
     await h.repair();
@@ -506,8 +506,8 @@ test("upgrade only the old feed, once per monitor change, without a layout build
 
 test("feed upgrade rejects conflicting identities, shell and dev processes, and lookalike commands", async () => {
   for (const change of [
-    t => { t.labels["director.role"] = "dev"; },
-    t => { t.labels["director.marker"] = "director-lead-2"; },
+    t => { t.labels["orbit.role"] = "dev"; },
+    t => { t.labels["orbit.marker"] = "orbit-lead-2"; },
     t => { t.labels["herdr.tab"] = "other"; },
     t => { t.created_ms++; },
     t => { t.machine = "remote"; },
@@ -516,7 +516,7 @@ test("feed upgrade rejects conflicting identities, shell and dev processes, and 
     t => { t.status = { state: "working", app: "codex" }; },
     t => { t.argv = t.foreground.argv = ["bash", "-c", "idle", t.argv[3]]; },
     t => { t.argv = t.foreground.argv = [...t.argv, "extra"]; },
-    t => { t.argv = t.foreground.argv = ["bash", "-c", t.argv[2] + " # director-activity-1", t.argv[3]]; },
+    t => { t.argv = t.foreground.argv = ["bash", "-c", t.argv[2] + " # orbit-activity-1", t.argv[3]]; },
   ]) {
     const { h, feed } = await oldFeed();
     change(feed.term);
@@ -564,7 +564,7 @@ test("a missing or delayed replacement never causes another split, even after re
   fresh.term.report = null;
   await h.repair();
   assert.deepEqual(h.closed(), []);
-  fresh.term.report = { app: "director" };
+  fresh.term.report = { app: "orbit" };
   await h.repair();
   await h.repair();
   assert.equal(splits(h).length, 1);
@@ -593,14 +593,14 @@ test("an exact saved launcher also upgrades when only its wrapper changes", asyn
   feed.term.argv = feed.term.foreground.argv = ["bash", "-c", id.monitor, id.marker];
   await h.repair();
   assert.equal(splits(h)[0][1].argv[2], h.monitor(view));
-  assert.equal(JSON.parse(h.storage["director.panes"]).feed.monitor, h.monitor(view));
+  assert.equal(JSON.parse(h.storage["orbit.panes"]).feed.monitor, h.monitor(view));
 });
 
 test("a selected dev stays in the same size feed after upgrade", async () => {
   const { h, view, feed } = await oldFeed();
   const dev = h.add("dev", engine, ["agent"]);
   h.panes.pop(); // a dev shown in the feed has no pane of its own
-  dev.term.labels = { "director.role": "dev", "director.project": "/project" };
+  dev.term.labels = { "orbit.role": "dev", "orbit.project": "/project" };
   view.pick = view.feedShows = dev.term.address;
   view.feedPane = feed.pane.pane;
   view.feedSize = "detail";

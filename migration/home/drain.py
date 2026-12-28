@@ -70,7 +70,7 @@ def gate(home: Path, *, project: Optional[Path], probe) -> None:
         cwd = _path(term["cwd"]) if term.get("cwd") is not None else None
         owners = {active[address]} if address in active else set()
         marked = False
-        for ns in ("claudex", "director"):
+        for ns in ("claudex", "director", "orbit"):
             if ns + ".project" in labels:
                 owners.add(_path(labels[ns + ".project"]))
             if ns + ".role" in labels:
@@ -89,10 +89,11 @@ def gate(home: Path, *, project: Optional[Path], probe) -> None:
         worktree = False
         if cwd:
             for parent in (cwd, *cwd.parents):
-                if parent.name in (".claudex", ".director"):
+                if parent.name in (".claudex", ".director", ".orbit"):
                     owners.add(parent.parent)
                     worktree = True
-            moving = (home / section / name for section in ("mods", "data") for name in ("claudex", "director"))
+            moving = (home / section / name for section in ("mods", "data")
+                      for name in ("claudex", "director", "orbit"))
             _require(not any(path == cwd or path in cwd.parents for path in moving), reason)
         _require(len(owners) <= 1, reason)
         owner = next(iter(owners), None)

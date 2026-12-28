@@ -7,7 +7,7 @@ import sys
 
 import pytest
 
-READER = Path(__file__).parents[1] / "mods/director/brief.py"
+READER = Path(__file__).parents[1] / "mods/orbit/brief.py"
 
 
 def brief(root, engine="pi-bolt", sid="test"):
@@ -41,9 +41,9 @@ def test_pi_bolt_text_only(tmp_path):
               {"type": "thinking", "text": "hidden"}, {"type": "text", "text": "I checked."},
               {"type": "tool_use", "input": {"text": "hidden"}}]),
           msg("user", [{"type": "tool_result", "content": "hidden"}]),
-          msg("user", "Director: the user answered D-1"),
-          msg("user", "Director: event — hidden"),
-          *(msg("user", f"You are the Director {intro} hidden") for intro in ("lead for", "tech lead of")),
+          msg("user", "Orbit: the user answered D-1"),
+          msg("user", "Orbit: event — hidden"),
+          *(msg("user", f"You are the Orbit {intro} hidden") for intro in ("lead for", "tech lead of")),
           msg("user", "Bearer hidden"),
           msg("assistant", "api_key=hidden"),
           {"type": "session", "id": "test", "cwd": str(tmp_path)})
@@ -92,7 +92,7 @@ def test_missing_invalid_huge_and_partial(tmp_path, engine):
 
 
 def test_handoff_and_latest_report_are_independent_and_bounded(tmp_path):
-    meta = tmp_path / ".director"
+    meta = tmp_path / ".orbit"
     for slug in ("old", "new"):
         path = meta / "runs" / slug / "report.json"
         path.parent.mkdir(parents=True)
@@ -112,7 +112,7 @@ def test_handoff_and_latest_report_are_independent_and_bounded(tmp_path):
 
 def test_never_follow_links_or_display_injected_prompts(tmp_path):
     path = log(tmp_path)
-    write(path, msg("user", "You are the Director lead for /repo."),
+    write(path, msg("user", "You are the Orbit lead for /repo."),
           msg("user", "<environment_context>hidden</environment_context>"),
           msg("assistant", "Access token is hidden"))
     assert not brief(tmp_path).get("turns")

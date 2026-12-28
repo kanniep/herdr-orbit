@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# A throwaway Herdr window with Director installed from this checkout, a fake project full of tickets and
-# fake devs, to look at and screenshot every Director screen without touching your own window.
+# A throwaway Herdr window with Orbit installed from this checkout, a fake project full of tickets and
+# fake devs, to look at and screenshot every Orbit screen without touching your own window.
 usage() {
   cat <<'EOF'
 Usage: scripts/ui-sandbox start [--no-devs] [--wide|--demo] [--up-to-date]
@@ -20,24 +20,24 @@ Usage: scripts/ui-sandbox start [--no-devs] [--wide|--demo] [--up-to-date]
        scripts/ui-sandbox env                      the environment the commands above use, as exports
        scripts/ui-sandbox stop                     close the window, end its core and delete the sandbox
 
-start   installs Director with ./install.sh --link --no-bin into a private HERDR_APP_HOME, makes a Git project
-        "acme-shop" with worktrees and ~26 tickets (through director-ticket), opens Herdr on its own
-        herdr-core (HC_SESSION) and opens the Director tab on the project. The lead (a short demo conversation)
+start   installs Orbit with ./install.sh --link --no-bin into a private HERDR_APP_HOME, makes a Git project
+        "acme-shop" with worktrees and ~26 tickets (through orbit-ticket), opens Herdr on its own
+        herdr-core (HC_SESSION) and opens the Orbit tab on the project. The lead (a short demo conversation)
         and four Pi-Bolt devs are stand-ins (scripts/ui-sandbox-lib/fake-agent): no model is called.
         --no-devs leaves the Devs list empty (start them later with `devs start`).
-        --wide / --demo start at that size. A newer Director release is published to the sandbox's update
+        --wide / --demo start at that size. A newer Orbit release is published to the sandbox's update
         source, so the bar shows "Update to v…"; --up-to-date publishes none (the bar shows Check for updates).
-view    what the Files column shows: Files, or Tickets as List or Board with these filters. Director reads its
+view    what the Files column shows: Files, or Tickets as List or Board with these filters. Orbit reads its
         stored view at start only, so the sandbox window is quit and reopened. After that reopen the bar may
         show "Unverified panes" for a while: for Tickets shots, `open tickets` avoids the restart.
-open    a view only a click reaches, through mods/director-uitest (sandbox only): Director's own code in a dialog.
+open    a view only a click reaches, through mods/orbit-uitest (sandbox only): Orbit's own code in a dialog.
         Settings (an agent's detail, the Changelog tab), the side panel's Tickets view with a ticket form open,
-        or the Director Board (Board or List, in a dialog: no tab is opened).
+        or the Orbit Board (Board or List, in a dialog: no tab is opened).
 size    narrow: a 1280x800 window at zoom 1. wide: the window maximized at zoom 0.56, laid out like a
         2560x1440 screen. demo: a 1240x775 (16:10) window at zoom 0.8, for the README pictures; reaching or
         leaving it reopens the window (terminals keep running). demo hides Herdr's sidebar.
-Sandbox folder: $DIRECTOR_UI_SANDBOX (default /tmp/director-ui-sandbox). Herdr shows it in paths, so keep it
-neutral (e.g. DIRECTOR_UI_SANDBOX=/tmp/acme for screenshots). Every command runs with HOME set to the sandbox's
+Sandbox folder: $ORBIT_UI_SANDBOX (default /tmp/orbit-ui-sandbox). Herdr shows it in paths, so keep it
+neutral (e.g. ORBIT_UI_SANDBOX=/tmp/acme for screenshots). Every command runs with HOME set to the sandbox's
 userhome/ and its stand-in pi-bolt first on PATH: your ~/.config/herdr-app, ~/.local/bin and
 herdr-core are never written, and your ~/.pi, ~/.config/herdr-app and keyring are never read.
 EOF
@@ -45,7 +45,7 @@ EOF
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 lib="$here/scripts/ui-sandbox-lib"
-sb="${DIRECTOR_UI_SANDBOX:-/tmp/director-ui-sandbox}"
+sb="${ORBIT_UI_SANDBOX:-/tmp/orbit-ui-sandbox}"
 mkdir -p "$(dirname "$sb")"
 sb="$(cd "$(dirname "$sb")" && pwd -P)/$(basename "$sb")"
 session=drui-sandbox
@@ -86,10 +86,10 @@ check_socket "$home/herdr-app.sock"
 # HOME is the sandbox's own: Pi-Bolt's folder (~/.pi/agent) is the fake one made below, and fakebin comes
 # first on PATH, so the stand-in pi-bolt runs instead of the real one. Nothing is read from the person's files.
 sxenv=(-u HC_TERMINAL_SOCKET -u HC_TERMINAL_ID -u HC_SCOPE -u HC_SOCKET
-  -u DIRECTOR_PI_BOLT -u PI_CODING_AGENT_DIR -u PI_CODING_AGENT_SESSION_DIR
+  -u ORBIT_PI_BOLT -u PI_CODING_AGENT_DIR -u PI_CODING_AGENT_SESSION_DIR
   -u XDG_CONFIG_HOME -u XDG_STATE_HOME -u XDG_DATA_HOME
   HOME="$userhome" PATH="$sb/fakebin:$PATH"
-  HERDR_APP_HOME="$home" HC_SESSION="$session" DIRECTOR_BIN="$sb/bin"
+  HERDR_APP_HOME="$home" HC_SESSION="$session" ORBIT_BIN="$sb/bin"
   XDG_RUNTIME_DIR="$runtime" XDG_CACHE_HOME="$sb/cache" HERDR_APP_NO_UPDATE=1 HERDR_APP_NO_SOUND=1)
 # On Linux, resolve a relative Wayland display before replacing XDG_RUNTIME_DIR.
 display=${WAYLAND_DISPLAY:-wayland-0}
@@ -110,9 +110,9 @@ make_project() {
   mkdir -p "$project/src/auth" "$project/src/search" "$project/docs"
   cd "$project"
   "${g[@]}" init -q .
-  printf '.director/\nnode_modules/\n' > .gitignore
+  printf '.orbit/\nnode_modules/\n' > .gitignore
   printf '{\n  "name": "acme-shop",\n  "private": true,\n  "scripts": {"test": "vitest"}\n}\n' > package.json
-  printf '# Acme shop\n\nA small web shop used to try Director.\n' > README.md
+  printf '# Acme shop\n\nA small web shop used to try Orbit.\n' > README.md
   printf 'export function start() {\n  return "acme";\n}\n' > src/app.ts
   printf 'export function readSession(cookie: string) {\n  return cookie.split("=")[1];\n}\n' > src/auth/session.ts
   printf 'export const products = [];\n' > src/search/products.ts
@@ -120,19 +120,19 @@ make_project() {
   "${g[@]}" add -A && "${g[@]}" commit -qm "Initial shop"
   local slug
   for slug in auth-refactor search-index docs-sweep billing-export; do
-    "${g[@]}" worktree add -q -b "director/$slug" ".director/worktrees/$slug"
+    "${g[@]}" worktree add -q -b "orbit/$slug" ".orbit/worktrees/$slug"
   done
-  cd "$project/.director/worktrees/auth-refactor"
+  cd "$project/.orbit/worktrees/auth-refactor"
   printf 'export class AuthService {\n  rotate(token: string) {\n    return token + "!";\n  }\n}\n' > src/auth/service.ts
   printf 'import { AuthService } from "./service";\nexport const auth = new AuthService();\n' >> src/auth/session.ts
   "${g[@]}" add -A && "${g[@]}" commit -qm "Add AuthService"
   printf '// TODO: revocation list\n' >> src/auth/service.ts
-  cd "$project/.director/worktrees/search-index"
+  cd "$project/.orbit/worktrees/search-index"
   printf 'export function buildIndex(items: string[]) {\n  return new Map(items.map((i) => [i, i]));\n}\n' > src/search/indexer.ts
   "${g[@]}" add -A && "${g[@]}" commit -qm "Index products"
-  cd "$project/.director/worktrees/docs-sweep"
+  cd "$project/.orbit/worktrees/docs-sweep"
   printf '# API\n\nGET /v2/products?page=1 returns a page of products.\n' > docs/api.md
-  cd "$project/.director/worktrees/billing-export"
+  cd "$project/.orbit/worktrees/billing-export"
   mkdir -p src/billing
   printf 'export function toCsv(rows: string[][]) {\n  return rows.map((r) => r.join(",")).join("\\n");\n}\n' > src/billing/export.ts
   "${g[@]}" add -A && "${g[@]}" commit -qm "Export invoices as CSV"
@@ -171,8 +171,8 @@ PY
   cd "$sb"
   rm -rf "$sb/release-work"
   fi
-  "${g[@]}" clone -q "$sb/origin.git" "$sb/director-clone"
-  python3 - "$home/data/director/install.json" "$sb/director-clone" <<'PY'
+  "${g[@]}" clone -q "$sb/origin.git" "$sb/orbit-clone"
+  python3 - "$home/data/orbit/install.json" "$sb/orbit-clone" <<'PY'
 import json, sys
 path, source = sys.argv[1:3]
 data = json.load(open(path))
@@ -185,7 +185,7 @@ make_fakes() {
   mkdir -p "$sb/fakebin" "$userhome/.pi/agent" "$sb/cache"
   cat > "$sb/fakebin/pi-bolt" <<EOF
 #!/usr/bin/env bash
-DIRECTOR_SANDBOX_ROOT=$(json_str "$sb") exec /bin/bash $(json_str "$lib/fake-agent") "\$@"
+ORBIT_SANDBOX_ROOT=$(json_str "$sb") exec /bin/bash $(json_str "$lib/fake-agent") "\$@"
 EOF
   chmod +x "$sb/fakebin/pi-bolt"
   cat > "$userhome/.pi/agent/models-store.json" <<'JSON'
@@ -198,14 +198,14 @@ EOF
 JSON
   printf '{"defaultProvider": "alibaba-maas", "defaultModel": "qwen3-coder-plus", "defaultThinkingLevel": "high"}\n' \
     > "$userhome/.pi/agent/settings.json"
-  mkdir -p "$home/data/director"
-  python3 - "$home/data/director/config.json" "$sb" <<'PY'
+  mkdir -p "$home/data/orbit"
+  python3 - "$home/data/orbit/config.json" "$sb" <<'PY'
 import json, sys
 path, sb = sys.argv[1:3]
 config = {"pi-bolt": f"{sb}/fakebin/pi-bolt", "roles": {"lead": "pi-bolt", "dev": "pi-bolt"}}
 open(path, "w").write(json.dumps(config, indent=2) + "\n")
 PY
-  python3 - "$home/data/director/state.json" "$sb" "$project" <<'PY'
+  python3 - "$home/data/orbit/state.json" "$sb" "$project" <<'PY'
 import json, sys
 path, sb, project = sys.argv[1:4]
 lead = {"engine": "pi-bolt", "model": "", "effort": ""}
@@ -235,7 +235,7 @@ set_size() { # narrow | wide | demo
   if [[ $want == demo || $was == demo ]]; then
     # window.maximize only toggles: another frame means reopening the window with a new window.json.
     quit_app; window_json "$want"; launch_app
-    sidebar "$([[ $want == demo ]] && echo hide || echo show)" # demo: room for the three Director columns
+    sidebar "$([[ $want == demo ]] && echo hide || echo show)" # demo: room for the three Orbit columns
   elif [[ $want == wide && $was != wide ]] || [[ $want == narrow && $was == wide ]]; then
     sx herdr-app do window.maximize >/dev/null
   fi
@@ -255,10 +255,10 @@ PY
 dev() { # number slug engine state task [say [engine flags...]]
   local number=$1 slug=$2 engine=$3 state=$4 task=$5 say=${6:-}
   shift $(( $# < 6 ? $# : 6 ))
-  sx hc run --bg --json --no-parent --name "dr-$slug" --cwd "$project/.director/worktrees/$slug" \
-    --label director.role=dev --label "director.engine=$engine" --label "director.task=$task" \
-    --label "director.slug=$slug" --label "director.number=$number" --label "director.instance=sandbox-$slug-$$" \
-    --label "director.project=$project" \
+  sx hc run --bg --json --no-parent --name "dr-$slug" --cwd "$project/.orbit/worktrees/$slug" \
+    --label orbit.role=dev --label "orbit.engine=$engine" --label "orbit.task=$task" \
+    --label "orbit.slug=$slug" --label "orbit.number=$number" --label "orbit.instance=sandbox-$slug-$$" \
+    --label "orbit.project=$project" \
     -- env "PI_CODING_AGENT_DIR=$userhome/.pi/agent" \
     "$sb/fakebin/pi-bolt" --state "$state" ${say:+--say "$say"} "$@" >/dev/null
 }
@@ -320,12 +320,12 @@ quit_app() {
   for _ in $(seq 1 10); do alive "$sb/app.pid" || break; sleep 0.5; done
 }
 
-install_harness() { # mods/director-uitest: copies of this checkout's Director modules + scripts/ui-sandbox-lib/uitest/main.js
+install_harness() { # mods/orbit-uitest: copies of this checkout's Orbit modules + scripts/ui-sandbox-lib/uitest/main.js
   # Herdr refuses imports that resolve outside a mod's folder, so the modules are copied, not linked.
-  local h="$home/mods/director-uitest" f
-  mkdir -p "$h" "$home/data/director-uitest"
-  for f in "$here"/mods/director/*.js; do
-    if [[ $(basename "$f") == main.js ]]; then cp "$f" "$h/director-main.js"; else cp "$f" "$h/$(basename "$f")"; fi
+  local h="$home/mods/orbit-uitest" f
+  mkdir -p "$h" "$home/data/orbit-uitest"
+  for f in "$here"/mods/orbit/*.js; do
+    if [[ $(basename "$f") == main.js ]]; then cp "$f" "$h/orbit-main.js"; else cp "$f" "$h/$(basename "$f")"; fi
   done
   cp "$lib/uitest/main.js" "$h/main.js"
   printf '{"place": "none", "overlay": {"width": 40, "height": 40}}\n' > "$h/mod.json"
@@ -334,7 +334,7 @@ install_harness() { # mods/director-uitest: copies of this checkout's Director m
 open_harness() { # settings [--agent KEY] [--changelog] | form T-n|new | tickets|board [--board|--list] [--done] [--set JSON]
   # [--width PX] [--height FRACTION]; --set passes a tickets view patch, e.g. '{"onlyNow": true}'.
   [[ -f $sb/space.id ]] || die "not started"
-  python3 - "$home/data/director-uitest/next.json" "$(cat "$sb/space.id")" "$project" "$@" <<'PY'
+  python3 - "$home/data/orbit-uitest/next.json" "$(cat "$sb/space.id")" "$project" "$@" <<'PY'
 import json, sys
 path, space, folder, what, *rest = sys.argv[1:]
 if what not in ("settings", "form", "tickets", "board", "gallery"):
@@ -361,11 +361,11 @@ while rest:
 open(path, "w").write(json.dumps(spec) + "\n")
 PY
   sx herdr-app do overlay.close >/dev/null 2>&1 || true
-  # A short-lived pane in the sandbox's Director tab opens the dialog; the dialog outlives it.
+  # A short-lived pane in the sandbox's Orbit tab opens the dialog; the dialog outlives it.
   local bar opener
-  bar=$(sx herdr-app ls | json 'next(t["terminals"][0]["pane"] for s in d["spaces"] for t in s["tabs"] if t["name"] == "Director")') \
-    || die "no Director tab in the sandbox"
-  opener=$(sx herdr-app do pane.split --direction down --pane "$bar" --mod director-uitest --props '{"opener": true}' | json 'd["pane"]') \
+  bar=$(sx herdr-app ls | json 'next(t["terminals"][0]["pane"] for s in d["spaces"] for t in s["tabs"] if t["name"] == "Orbit")') \
+    || die "no Orbit tab in the sandbox"
+  opener=$(sx herdr-app do pane.split --direction down --pane "$bar" --mod orbit-uitest --props '{"opener": true}' | json 'd["pane"]') \
     || die "could not open the harness"
   sleep 2
   sx herdr-app do pane.close --pane "$opener" >/dev/null || true
@@ -374,16 +374,16 @@ PY
 set_view() { # files|list|board [--done] [--columns a,b] [--owners a,b] [--only-now] [--hide-paused] [--hide-waiting]
   [[ -f $sb/space.id ]] || die "not started"
   quit_app
-  python3 - "$home/data/director" "$(cat "$sb/space.id")" "$project" "$@" <<'PY'
+  python3 - "$home/data/orbit" "$(cat "$sb/space.id")" "$project" "$@" <<'PY'
 import glob, json, os, sys
 folder, space, root, mode, *rest = sys.argv[1:]
 if mode not in ("files", "list", "board"):
     sys.exit("view: files, list or board")
 stores = glob.glob(os.path.join(folder, "store-*.json"))
 if len(stores) != 1:
-    sys.exit("view: expected one Director store in data/director")
+    sys.exit("view: expected one Orbit store in data/orbit")
 data = json.load(open(stores[0]))
-data[f"director.files.tab.{space}"] = "files" if mode == "files" else "tickets"
+data[f"orbit.files.tab.{space}"] = "files" if mode == "files" else "tickets"
 view = {"board": mode == "board", "showDone": False, "columnsVersion": 2,
         "columns": ["backlog", "todo", "doing", "blocked", "review"], "owners": ["lead", "dev", "user"],
         "onlyNow": False, "hidePaused": False, "hideWaiting": False}
@@ -396,12 +396,12 @@ while rest:
     elif flag == "--only-now": view["onlyNow"] = True
     elif flag == "--hide-paused": view["hidePaused"] = True
     elif flag == "--hide-waiting": view["hideWaiting"] = True
-    elif flag == "--worktree": files["sel"] = f"{root}/.director/worktrees/{rest.pop(0)}"
+    elif flag == "--worktree": files["sel"] = f"{root}/.orbit/worktrees/{rest.pop(0)}"
     elif flag == "--uncommitted": files["base"] = "head"
     elif flag == "--all-files": files["filter"] = "all"
     else: sys.exit(f"view: unknown option {flag}")
-data[f"director.tickets.view.{root}"] = json.dumps(view)
-data["director.files.view"] = json.dumps({root: files})
+data[f"orbit.tickets.view.{root}"] = json.dumps(view)
+data["orbit.files.view"] = json.dumps({root: files})
 open(stores[0], "w").write(json.dumps(data))
 PY
   launch_app
@@ -414,8 +414,8 @@ start() {
       *) usage >&2; exit 2 ;; esac
   done
   alive "$sb/app.pid" && die "already running (scripts/ui-sandbox stop first)"
-  [[ -e $sb ]] && die "$sb already exists; choose an unused DIRECTOR_UI_SANDBOX"
-  [[ -e "$(git -C "$here" rev-parse --absolute-git-dir)/director-install" ]] \
+  [[ -e $sb ]] && die "$sb already exists; choose an unused ORBIT_UI_SANDBOX"
+  [[ -e "$(git -C "$here" rev-parse --absolute-git-dir)/orbit-install" ]] \
     && die "auto-update hooks are on for this checkout; the sandbox install would rewrite their state. Run it from another worktree."
   mkdir -m 700 "$sb"
   # os.symlink fails atomically if the name is taken, even by a directory.
@@ -426,16 +426,16 @@ start() {
   set_zoom "$(zoom_of "$size")"
   window_json "$size"
   echo "$size" > "$sb/size"
-  echo "Installing Director (link mode) into the sandbox home…"
+  echo "Installing Orbit (link mode) into the sandbox home…"
   (cd "$here" && sx env GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/dev/null ./install.sh --link --no-bin) > "$sb/install.log" 2>&1 || { cat "$sb/install.log" >&2; die "install failed"; }
   [[ ! -e $sb/bin ]] || die "install wrote $sb/bin despite --no-bin"
   echo "Making the update source, the project and its tickets…"
   make_update_source "$newer" > "$sb/update-source.log" 2>&1 || { cat "$sb/update-source.log" >&2; die "update source failed"; }
   (make_project) > "$sb/project.log" 2>&1 || { cat "$sb/project.log" >&2; die "project setup failed"; }
-  sx python3 "$lib/seed-tickets" "$home/mods/director/bin/director-ticket" "$project" "$home/data/director/ticket-queue.json" \
+  sx python3 "$lib/seed-tickets" "$home/mods/orbit/bin/orbit-ticket" "$project" "$home/data/orbit/ticket-queue.json" \
     > "$sb/tickets.log" || die "ticket seeding failed (see $sb/tickets.log)"
   # Pi-Bolt's model labels, cached as Settings would ask for them (from the stand-in pi-bolt).
-  sx env XDG_CACHE_HOME="$sb/cache" python3 "$home/mods/director/bin/director-status" models --engine pi-bolt --json \
+  sx env XDG_CACHE_HOME="$sb/cache" python3 "$home/mods/orbit/bin/orbit-status" models --engine pi-bolt --json \
     > /dev/null 2>&1 || true
 
   # Skip Herdr's first-run welcome (it records the same key when closed).
@@ -450,7 +450,7 @@ start() {
   local space
   space=$(sx herdr-app do space.new --name acme-shop --folder "$project" | json 'd["space"]') || die "space.new failed"
   echo "$space" > "$sb/space.id"
-  sx herdr-app do tab.new --space "$space" --mod director --name Director >/dev/null || die "tab.new failed"
+  sx herdr-app do tab.new --space "$space" --mod orbit --name Orbit >/dev/null || die "tab.new failed"
   [[ $size == demo ]] && sidebar hide
   [[ $devs == yes ]] && { sleep 8; devs_start; }
   echo "Ready. Screenshot with: scripts/ui-sandbox shot /path/to/file.png"

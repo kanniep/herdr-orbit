@@ -31,7 +31,7 @@ jobs:
       # scripts/release requires a local main branch at the tested commit.
       - run: git switch -C main "$GITHUB_SHA"
 
-      - name: Check Director distribution
+      - name: Check Orbit distribution
         run: scripts/check-release
 
       - name: Prepare release

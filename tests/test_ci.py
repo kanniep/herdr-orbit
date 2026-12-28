@@ -10,7 +10,7 @@ from types import SimpleNamespace
 
 import pytest
 
-BIN = Path(__file__).resolve().parents[1] / "mods/director/bin"
+BIN = Path(__file__).resolve().parents[1] / "mods/orbit/bin"
 SHA, OTHER = "a" * 40, "b" * 40
 PR = "https://github.com/acme/shop/pull/42"
 LINK = "https://github.com/acme/shop/actions/runs/10/job/1"
@@ -23,7 +23,7 @@ def check(run=1, conclusion="failure", **fields):
 
 @pytest.fixture
 def ci(tmp_path, monkeypatch):
-    root, data = tmp_path / "project", tmp_path / "home/data/director"
+    root, data = tmp_path / "project", tmp_path / "home/data/orbit"
     root.mkdir()
     data.mkdir(parents=True)
     (tmp_path / "git").symlink_to(shutil.which("git"))
@@ -51,10 +51,10 @@ esac
     (root / "pull").write_text(json.dumps({"head": {"sha": SHA}}))
 
     def ticket(*args):
-        return subprocess.check_output([BIN / "director-ticket", "--root", root, *args], text=True)
+        return subprocess.check_output([BIN / "orbit-ticket", "--root", root, *args], text=True)
 
     def watch(cmd="ci", *args):
-        return json.loads(subprocess.check_output([BIN / "director-watch", cmd, "--root", root,
+        return json.loads(subprocess.check_output([BIN / "orbit-watch", cmd, "--root", root,
                                                    "--data", data, "--devs", "[]", *args], timeout=10))
 
     def settings(enabled=True, wake=True):
@@ -144,7 +144,7 @@ def test_stale_ticket_or_pr_and_in_flight_revision_change(ci):
     ci.watch()
     assert ci.show()["ci"]["final"] and not ci.watch("scan")["pending"]
     ci.ticket("ci", "T-1", "--revision", SHA)
-    (ci.root / "replace").write_text(f'"{BIN}/director-ticket" ci T-1 --revision {OTHER} >/dev/null')
+    (ci.root / "replace").write_text(f'"{BIN}/orbit-ticket" ci T-1 --revision {OTHER} >/dev/null')
     ci.watch()
     assert ci.show()["ci"]["revision"] == OTHER and ci.show()["ci"]["checked_at"] is None
     assert not ci.watch("scan")["pending"]
@@ -168,7 +168,7 @@ def test_backoff_auth_origin_expiry_and_stop(ci):
     subprocess.run(["git", "-C", ci.root, "remote", "set-url", "origin", "https://github.com.bad/owner/repo"], check=True)
     ci.watch()
     assert next(iter(ci.due().values()))["delay"] == 480
-    path = ci.root / ".director/tickets.json"
+    path = ci.root / ".orbit/tickets.json"
     store = json.loads(path.read_text())
     store["tickets"][0]["ci"]["started_at"] = "2024-01-01T00:00:00Z"
     path.write_text(json.dumps(store))
@@ -221,7 +221,7 @@ def test_disable_during_fetch_and_closed_ticket_reject_result(ci):
     assert ci.show()["ci"]["checked_at"] is None
     ci.settings()
     ci.due()
-    (ci.root / "replace").write_text(f'"{BIN}/director-ticket" done T-1')
+    (ci.root / "replace").write_text(f'"{BIN}/orbit-ticket" done T-1')
     ci.watch()
     assert ci.show()["ci"]["final"] and ci.show()["ci"]["checked_at"] is None
     assert not ci.watch("scan", "--claim")["pending"]

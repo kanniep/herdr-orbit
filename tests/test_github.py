@@ -10,10 +10,10 @@ import sys
 
 import pytest
 
-BIN = Path(__file__).parents[1] / "mods/director/bin"
+BIN = Path(__file__).parents[1] / "mods/orbit/bin"
 REPO = "sample/project"
 URL = f"https://github.com/{REPO}/issues/"
-LABEL = "🤖 Director (AI)"
+LABEL = "🤖 Orbit (AI)"
 SHA = "1234567890" * 4
 NOW = datetime.now(timezone.utc)
 FAKE = '''#!/usr/bin/env python3
@@ -54,7 +54,7 @@ if path == "graphql":
     assert v["owner"] + "/" + v["name"] == db.get("repo", "sample/project")
     repo = dict(defaultBranchRef=dict(target=dict(oid="f"*40)),
                 question=dict(name="question") if db.get("question") else None,
-                director=dict(name="🤖 Director (AI)") if db.get("label") else None)
+                orbit=dict(name="🤖 Orbit (AI)") if db.get("label") else None)
     if "state" in v:
         assert "issues(" in q and "UPDATED_AT" in q and "states: [$state]" in q
         rows = [issue(i) for i in db["issues"] if i["state"] == v["state"]]
@@ -97,7 +97,7 @@ def actor(login):
 
 
 def marker(stage):
-    return f"<!-- director:issue-reply stage={stage} -->"
+    return f"<!-- orbit:issue-reply stage={stage} -->"
 
 
 def comment(login="reporter", association="NONE", stage=None, days=2):
@@ -128,7 +128,7 @@ class Project:
         self.gh.chmod(0o700)
         self.body = path / "reply.md"
         self.body.write_text("Thanks!\n")
-        self.state = self.project / ".director/github.json"
+        self.state = self.project / ".orbit/github.json"
         self.calls = path / "calls"
         self.set(issue())
 
@@ -140,7 +140,7 @@ class Project:
         return [(path, body) for path, body in calls if path != "graphql" and body is not None]
 
     def run(self, *args, code=0, cwd=None, tool="github"):
-        result = subprocess.run([BIN / ("director-" + tool), *args], env=self.env, cwd=cwd or self.project,
+        result = subprocess.run([BIN / ("orbit-" + tool), *args], env=self.env, cwd=cwd or self.project,
                                 capture_output=True, text=True, timeout=20)
         if code is not None:
             assert result.returncode == code, result
@@ -280,7 +280,7 @@ def test_skip_shared_across_worktrees_until_fresh_activity(app):
     app.set(issue(1, comment()), issue(2, closed=1))
     app.run("skip", "1", cwd=other)
     app.run("skip", "2")
-    assert app.state.exists() and not (other / ".director").exists()
+    assert app.state.exists() and not (other / ".orbit").exists()
     assert not app.rows()
     app.set(issue(1, comment(), comment("robot"), comment("member", "MEMBER")), issue(2, closed=1))
     assert {r["status"] for r in app.rows("--all").values()} == {"skipped"}
@@ -328,8 +328,8 @@ def test_exact_dry_run_and_question_labels(app):
     app.set(issue(1, comment(stage="answer")), question=True)
     body = "Thanks! 👩‍💻\n\n\tExample"
     app.body.write_text(body + "\n")
-    director = "https://github.com/" + runpy.run_path(str(BIN / "director-issue"))["REPO"]
-    expected = (f"> [!IMPORTANT]\n> 🤖 **AI reply: written and posted by [Director]({director})**, "
+    orbit = "https://github.com/" + runpy.run_path(str(BIN / "orbit-issue"))["REPO"]
+    expected = (f"> [!IMPORTANT]\n> 🤖 **AI reply: written and posted by [Orbit]({orbit})**, "
                 f"an AI dev team, from @viewer's account.\n\n{body}\n\n{marker('question')}")
     result = app.reply("question", "--dry-run")
     assert result.stdout == expected + "\n"
@@ -416,7 +416,7 @@ def test_concurrent_replies_refetch_under_shared_lock(app):
 
 
 def test_invalid_inputs_and_gh_failures(app):
-    for body in (" ", "hello\033[31m", marker("answer"), "> [!IMPORTANT]\n> 🤖 **AI reply: written and posted by [Director]"):
+    for body in (" ", "hello\033[31m", marker("answer"), "> [!IMPORTANT]\n> 🤖 **AI reply: written and posted by [Orbit]"):
         app.body.write_text(body)
         app.reply("ack", code=1)
     assert not app.writes()

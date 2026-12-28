@@ -86,9 +86,9 @@ def rebind(document: dict, *, pane_ids: set) -> dict:
     blocks = _blocks(result["value"])
     for name in pane_ids:
         content = blocks.get(_id(name))
-        if not content or content.get("mod") not in ("claudex", "director"):
+        if not content or content.get("mod") not in ("claudex", "director", "orbit"):
             raise ValueError(f"Missing or foreign herdr-app pane {name}")
-        content["mod"] = "director"
+        content["mod"] = "orbit"
     if len(encode(result["value"])) > 1024 * 1024:
         raise ValueError("Oversized rebound herdr-app document")
     return result

@@ -8,8 +8,8 @@ import pytest
 
 
 def pytest_configure(config):
-    # director-dev binds its settings paths at import, before fixtures run.
-    home = tempfile.TemporaryDirectory(prefix="director-tests-")
+    # orbit-dev binds its settings paths at import, before fixtures run.
+    home = tempfile.TemporaryDirectory(prefix="orbit-tests-")
     config.add_cleanup(home.cleanup)
     env = pytest.MonkeyPatch()
     config.add_cleanup(env.undo)
@@ -19,10 +19,10 @@ def pytest_configure(config):
 @pytest.fixture(autouse=True)
 def _no_inherited_terminal(monkeypatch, tmp_path):
     monkeypatch.setenv("HERDR_APP_HOME", str(tmp_path / "herdr-test-home"))
-    # Run from a Director lead or dev terminal, these would make the tools label the real terminal through hc.
+    # Run from a Orbit lead or dev terminal, these would make the tools label the real terminal through hc.
     # Tests that need an identity set their own.
     for key in ("CLAUDE", "CODEX", "AGY", "BIN", "USER_STATUSLINE", "DEBUG", "NO_AUTO_UPDATE", "UI_SANDBOX"):
-        monkeypatch.delenv("DIRECTOR_" + key, raising=False)
+        monkeypatch.delenv("ORBIT_" + key, raising=False)
     for name in ("HC_TERMINAL_ID", "HC_SCOPE"):
         monkeypatch.delenv(name, raising=False)
 
@@ -33,10 +33,10 @@ def installed_runtime(monkeypatch, tmp_path_factory):
     app = tmp_path_factory.mktemp("upgraded").resolve()
     monkeypatch.setenv("HERDR_APP_HOME", str(app))
     data = app / "data"
-    shutil.copytree(Path(__file__).resolve().parents[1] / "migration", data / "director/migration",
+    shutil.copytree(Path(__file__).resolve().parents[1] / "migration", data / "orbit/migration",
                     ignore=shutil.ignore_patterns("__pycache__"))
-    (data / ".director-install.lock").touch()
-    state = data / ".director-migration"
+    (data / ".orbit-install.lock").touch()
+    state = data / ".orbit-migration"
     generation = "generation-" + "0" * 32
     (state / generation / "projects").mkdir(parents=True)
     info = app.stat()

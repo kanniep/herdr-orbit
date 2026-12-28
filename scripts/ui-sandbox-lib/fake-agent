@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
 # A stand-in for Pi-Bolt inside the UI sandbox (scripts/ui-sandbox).
 # It never calls a model: it reports an OSC 7501 state to herdr-core, prints a few plausible lines and
-# writes the Pi session JSONL that director-status reads under the sandbox's PI_CODING_AGENT_DIR.
+# writes the Pi session JSONL that orbit-status reads under the sandbox's PI_CODING_AGENT_DIR.
 #
-#   DIRECTOR_SANDBOX_ROOT=DIR fake-agent [--state working|idle|blocked] [--say TEXT] [ignored...]
-#   DIRECTOR_SANDBOX_ROOT=DIR fake-agent --list-models | --version
+#   ORBIT_SANDBOX_ROOT=DIR fake-agent [--state working|idle|blocked] [--say TEXT] [ignored...]
+#   ORBIT_SANDBOX_ROOT=DIR fake-agent --list-models | --version
 #
 # Without --state it acts as the lead: it shows a short demo conversation, then answers each line that arrives
 # (idle, then working for a few seconds).
 set -uo pipefail
 
-sandbox=${DIRECTOR_SANDBOX_ROOT:-} state= say= sub= session_id= model= thinking=
+sandbox=${ORBIT_SANDBOX_ROOT:-} state= say= sub= session_id= model= thinking=
 while (($#)); do
   case "$1" in
     --state) state=$2; shift 2 ;;
@@ -22,7 +22,7 @@ while (($#)); do
     *) shift ;;
   esac
 done
-[[ -n $sandbox && -d $sandbox ]] || { echo "fake-agent: DIRECTOR_SANDBOX_ROOT must name the sandbox folder" >&2; exit 2; }
+[[ -n $sandbox && -d $sandbox ]] || { echo "fake-agent: ORBIT_SANDBOX_ROOT must name the sandbox folder" >&2; exit 2; }
 
 if [[ -n $sub ]]; then
   case "$sub" in
@@ -75,11 +75,11 @@ lead_demo() { # a lead dispatching tickets to devs
   printf '%s> Ship the auth refactor and the search index today, and get %s\n' "$U" "$R"
   printf '%s  the docs examples fixed. Check the billing export too.     %s\n\n' "$U" "$R"
   printf '● Three tickets, three devs, one worktree each:\n\n'
-  printf '%s %sBash%s(director-dev run auth-refactor)\n' "$tool" "$B" "$R"
+  printf '%s %sBash%s(orbit-dev run auth-refactor)\n' "$tool" "$B" "$R"
   printf '  ⎿  Dev #1 · Pi-Bolt · qwen3-coder-plus\n'
-  printf '%s %sBash%s(director-dev run search-index)\n' "$tool" "$B" "$R"
+  printf '%s %sBash%s(orbit-dev run search-index)\n' "$tool" "$B" "$R"
   printf '  ⎿  Dev #2 · Pi-Bolt · thinking high\n'
-  printf '%s %sBash%s(director-dev run docs-sweep)\n' "$tool" "$B" "$R"
+  printf '%s %sBash%s(orbit-dev run docs-sweep)\n' "$tool" "$B" "$R"
   printf '  ⎿  Dev #3 · Pi-Bolt · qwen3-max\n\n'
   printf '● Dev #4 finished %sT-11 Export invoices as CSV%s. I read the\n' "$B" "$R"
   printf '  diff and reran the checks: %snpm test%s, 48 passed.\n\n' "$C" "$R"
@@ -90,7 +90,7 @@ lead_demo() { # a lead dispatching tickets to devs
   printf '  Nothing is merged. Say %smerge billing%s to merge T-11.\n\n' "$B" "$R"
 }
 
-if [[ -z $state ]]; then # the lead: a demo conversation, then answer each line Director or the user types
+if [[ -z $state ]]; then # the lead: a demo conversation, then answer each line Orbit or the user types
   stty -echo 2>/dev/null
   lead_demo
   report idle
@@ -115,7 +115,7 @@ case "$state" in
   working)
     printf '● Reading the brief\n● Editing src/%s\n  ⎿  +42 −7\n● Running the tests…\n' "${say:-app.ts}" ;;
   idle)
-    printf '● Done. Report written to .director/runs/report.json\n\n> ' ;;
+    printf '● Done. Report written to .orbit/runs/report.json\n\n> ' ;;
   blocked)
     printf '● %s\n\n  Allow this command?\n  ❯ 1. Yes\n    2. No, tell the lead what to do instead\n' "${say:-Needs approval to run: npm install sharp}" ;;
 esac

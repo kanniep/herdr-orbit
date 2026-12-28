@@ -7,7 +7,7 @@ import sys
 
 import pytest
 
-MOD_ROOT = Path(__file__).resolve().parents[1] / "mods" / "director"
+MOD_ROOT = Path(__file__).resolve().parents[1] / "mods" / "orbit"
 if str(MOD_ROOT) not in sys.path:
     sys.path.insert(0, str(MOD_ROOT))
 
@@ -176,7 +176,7 @@ def test_project_data_dir_lives_under_herdr_app_home_outside_repo(tmp_path):
     repo = _make_repo(tmp_path, VALID_TOML)
     data_dir = project_data_dir(repo)
     herdr_home = Path(os.environ["HERDR_APP_HOME"])
-    assert str(data_dir).startswith(str(herdr_home / "data" / "director" / "rsi"))
+    assert str(data_dir).startswith(str(herdr_home / "data" / "orbit" / "rsi"))
     assert repo not in data_dir.parents
 
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check the tracked Director distribution before preparing a release."""
+"""Check the tracked Orbit distribution before preparing a release."""
 import json
 from pathlib import Path
 import subprocess
@@ -20,21 +20,21 @@ def main():
 
     baseline = json.loads(Path("tests/migration/baseline/install.json").read_bytes())
     previous = next(label.split("/")[1] for label in baseline["labels"] if label.startswith("mods/"))
-    commands = {"mods/director/bin/director-" + name for name in
+    commands = {"mods/orbit/bin/orbit-" + name for name in
                 ("dev", "github", "issue", "open", "restart-lead", "rsi", "status", "ticket", "update", "watch")}
-    require({p for p in index if p.startswith("mods/director/bin/")} == commands, "unexpected tool inventory")
+    require({p for p in index if p.startswith("mods/orbit/bin/")} == commands, "unexpected tool inventory")
     for path in commands | {"install.sh", "scripts/ui-sandbox", "scripts/release", "scripts/check-release"}:
         require(index.get(path) == "100755", f"missing regular executable {path}")
-    for path in ("mods/director/lead/LEAD.md", "mods/director/lead/ISSUES.md",
-                 "mods/director/lead/lead-prompt.md", "migration/guide.py",
+    for path in ("mods/orbit/lead/LEAD.md", "mods/orbit/lead/ISSUES.md",
+                 "mods/orbit/lead/lead-prompt.md", "migration/guide.py",
                  "migration/upgrade.py", "migration/runtime.py", "migration/switch.py",
-                 "mods/director/brand/shield.svg", "mods/director/brand/merge.svg", "mods/director/brand/push.svg"):
+                 "mods/orbit/brand/shield.svg", "mods/orbit/brand/merge.svg", "mods/orbit/brand/push.svg"):
         require(index.get(path) in ("100644", "100755"), f"missing regular file {path}")
-    manifest = json.loads(Path("mods/director/mod.json").read_bytes())
-    require(manifest["id"] == "director" and manifest["title"] == "Director" and
-            [entry["args"]["mod"] for entry in manifest["palette"]] == ["director"], "unexpected launcher")
-    require(Path("mods/director/brand/Director-icon.svg").read_bytes() ==
-            Path("assets/brand/Director-icon.svg").read_bytes(), "launcher artwork differs from brand artwork")
+    manifest = json.loads(Path("mods/orbit/mod.json").read_bytes())
+    require(manifest["id"] == "orbit" and manifest["title"] == "Orbit" and
+            [entry["args"]["mod"] for entry in manifest["palette"]] == ["orbit"], "unexpected launcher")
+    require(Path("mods/orbit/brand/Orbit-icon.svg").read_bytes() ==
+            Path("assets/brand/Orbit-icon.svg").read_bytes(), "launcher artwork differs from brand artwork")
     # The source release's mod ID may appear in readers, compatibility tests,
     # historical notes and the one migration section, never in the runtime.
     for path in index:
@@ -50,7 +50,7 @@ def main():
         require(path == "CHANGELOG.md" or path.startswith(("migration/", "tests/migration/"))
                 or (path == "docs/UPGRADING.md" and first <= int(number) < end),
                 f"previous mod ID in {path} line {number}")
-    print("Director release tree verified.")
+    print("Orbit release tree verified.")
 
 
 if __name__ == "__main__":

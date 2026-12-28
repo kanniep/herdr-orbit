@@ -1,16 +1,16 @@
 // Run with node --test tests/editor_files.test.mjs. Filesystem and Git checks use temporary folders.
 import test from "node:test";
-import { directorHost } from "./director-host.js";
+import { orbitHost } from "./orbit-host.js";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import * as git from "../mods/director/gitstat.js";
-import * as terms from "../mods/director/terms.js";
+import * as git from "../mods/orbit/gitstat.js";
+import * as terms from "../mods/orbit/terms.js";
 
 // Inject Herdr's bare imports without installing packages or touching the live mod.
 function load(name, part, imports) {
-  const source = readFileSync(new URL("../mods/director/" + name + ".js", import.meta.url), "utf8");
+  const source = readFileSync(new URL("../mods/orbit/" + name + ".js", import.meta.url), "utf8");
   const body = source.replace(/^import {.*$/gm, "").replace(/^export /gm, "");
   return Function(...Object.keys(imports), body + "\nreturn " + part)(...Object.values(imports));
 }
@@ -52,13 +52,13 @@ function ui() {
       return element().id(id);
     },
     settings() { settingsCalls++; return { font_family: "Test", zoom: 1.5 }; },
-    ...directorHost(element), shared: () => false, home: () => "/home", props: () => ({}),
+    ...orbitHost(element), shared: () => false, home: () => "/home", props: () => ({}),
   };
   return { imports, icons, labels, clicks, keys, lists, heights, tooltips, loops, colors, transitions, fills, settingsCalls: () => settingsCalls };
 }
 
 function fixture(t) {
-  const dir = mkdtempSync(tmpdir() + "/director-test-"), file = dir + "/__proto__", drafts = dir + "/data/director/drafts";
+  const dir = mkdtempSync(tmpdir() + "/orbit-test-"), file = dir + "/__proto__", drafts = dir + "/data/orbit/drafts";
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   writeFileSync(file, "disk");
   const tasks = [], cx = { notify() {}, stop_propagation() {}, spawn(fn) { tasks.push(fn(cx)); } };
@@ -113,7 +113,7 @@ test("changing appearance recolors syntax without reopening the file or losing a
   editor.code.type("unsaved changes");
   editor.code.set_selected_range({ start: 2, end: 5 });
   const old = editor.code;
-  const light = view.imports.directorTheme({ theme: () => ({ appearance: "light" }) });
+  const light = view.imports.orbitTheme({ theme: () => ({ appearance: "light" }) });
   editor.applyPalette(light);
   assert.notEqual(old.syntax.keyword, editor.code.syntax.keyword);
   assert.equal(editor.code.syntax.keyword, light.review);
@@ -160,7 +160,7 @@ test("checkpoint while dirty, final edit on host close, recovery, failed save an
   assert.equal(read(file), "disk");
   await b.close(); // dismissing the prompt also preserves the draft
   const c = await open();
-  await click(c, "director-editor-recover");
+  await click(c, "orbit-editor-recover");
   assert.equal(c.code.value(), "latest");
   controls.beforeSave = () => { throw Error("Permission denied"); };
   c.save(cx);
@@ -186,13 +186,13 @@ test("changed disk on reopen requires explicit overwrite, even with Ctrl+S", asy
   await a.close();
   writeFileSync(file, "theirs");
   const b = await open();
-  await click(b, "director-editor-recover");
+  await click(b, "orbit-editor-recover");
   assert.equal(b.conflict, true);
   assert.equal(b.base, "disk");
   b.save(cx);
   await flush();
   assert.equal(read(file), "theirs");
-  await click(b, "director-editor-force");
+  await click(b, "orbit-editor-force");
   assert.equal(read(file), "mine");
   assert.deepEqual(names(), []);
 });
@@ -211,9 +211,9 @@ test("discard from prompt, pending switch, undo and confirmed Close clear only t
   await flush();
   assert.equal(names().length, 2);
   b.request(file, null, cx);
-  await click(b, "director-editor-pend-drop");
+  await click(b, "orbit-editor-pend-drop");
   assert.equal(names().length, 1);
-  await click(b, "director-editor-discard");
+  await click(b, "orbit-editor-discard");
   assert.equal(b.code.value(), "disk");
   assert.deepEqual(names(), []);
   b.code.type("temp");
@@ -243,7 +243,7 @@ test("edits during Save survive as a draft against the newly saved text, includi
   await flush();
   await a.close();
   const b = await open();
-  await click(b, "director-editor-recover");
+  await click(b, "orbit-editor-recover");
   assert.equal(b.conflict, false);
   assert.equal(b.code.value(), big + "2");
   assert.equal(b.base, big + "1");
@@ -261,7 +261,7 @@ test("a host close during an unfinished checkpoint keeps the newest revision", a
   resume();
   await flush();
   const b = await open();
-  await click(b, "director-editor-recover");
+  await click(b, "orbit-editor-recover");
   assert.equal(b.code.value(), "new");
 });
 
@@ -298,11 +298,11 @@ test("stale Save then open stays put until explicit reload and never writes the 
   await flush();
   writeFileSync(file, "external");
   a.request(other, null, cx);
-  await click(a, "director-editor-pend-save");
+  await click(a, "orbit-editor-pend-save");
   assert.equal(a.conflict, true);
   assert.equal(a.file, file);
   assert.equal(names().length, 1);
-  await click(a, "director-editor-reload");
+  await click(a, "orbit-editor-reload");
   assert.equal(a.code.value(), "external");
   assert.deepEqual(names(), []);
   assert.equal(read(other), "untouched");
@@ -318,7 +318,7 @@ test("dev startup expires two minutes from binding even with edits and no furthe
   part.lastAt = now;
   const render = () => {
     labels.length = tooltips.length = loops.length = 0;
-    part.render(imports.directorTheme(), imports.div, live);
+    part.render(imports.orbitTheme(), imports.div, live);
     return labels.filter(label => ["dev starting", "dev stopped"].includes(label));
   };
   assert.deepEqual(render(), ["dev starting"]);
@@ -351,7 +351,7 @@ test("queued requests and waits do not mask missing devs", () => {
   part.byId = new Map();
   const badges = changes => {
     labels.length = 0;
-    part.row(imports.directorTheme(), { ...ticket, ...changes }, new Map());
+    part.row(imports.orbitTheme(), { ...ticket, ...changes }, new Map());
     return labels.filter(label => ["queued", "dev starting", "dev stopped"].includes(label)).sort();
   };
   for (const notify_lead of ["new", "now", "reopen", "implement"]) {
@@ -380,7 +380,7 @@ function files(exec, store = new Map(), extra = {}) {
 
 // Drive the actual Files handlers against a temporary linked checkout and the real creation command.
 function newFileFixture(t) {
-  const main = mkdtempSync(tmpdir() + "/director-files-"), root = main + "/linked";
+  const main = mkdtempSync(tmpdir() + "/orbit-files-"), root = main + "/linked";
   mkdirSync(root);
   t.after(() => rmSync(main, { recursive: true, force: true }));
   const tasks = [], cx = { notify() {}, stop_propagation() {}, spawn(fn) { tasks.push(fn(cx)); } };
@@ -406,11 +406,11 @@ function newFileFixture(t) {
   part.view.folder = () => main;
   part.mainPath = main;
   part.sel = root;
-  part.worktrees = [{ path: main, branch: "main" }, { path: root, branch: "director/topic" }];
+  part.worktrees = [{ path: main, branch: "main" }, { path: root, branch: "orbit/topic" }];
   part.stats = { root, items: [], sum: git.totals([]) };
   part.refresh = cx => cx.spawn(() => part.loadTree(part.sel, cx));
   function draw() { clicks.clear(); view.labels.length = view.tooltips.length = 0; part.render(); }
-  function begin() { draw(); clicks.get("director-files-new")({}, cx); draw(); return part.newFile.input; }
+  function begin() { draw(); clicks.get("orbit-files-new")({}, cx); draw(); return part.newFile.input; }
   return { ...view, main, root, cx, controls, jumps, flush, draw, begin };
 }
 
@@ -434,8 +434,8 @@ test("Files + creates in the selected checkout, reveals the file in All and open
   assert.equal(opened.length, 3);
   assert.deepEqual([...part.folders], ["__proto__", "__proto__/more files"]);
   draw();
-  clicks.get("director-files-tree")("d__proto__/more files", cx);
-  clicks.get("director-files-tree")("d__proto__/more files", cx);
+  clicks.get("orbit-files-tree")("d__proto__/more files", cx);
+  clicks.get("orbit-files-tree")("d__proto__/more files", cx);
   await flush();
   const prefill = begin();
   assert.equal(prefill.value(), "__proto__/more files/");
@@ -445,13 +445,13 @@ test("Files + creates in the selected checkout, reveals the file in All and open
 test("Files + warns only for devs on this worktree and cancels on Escape, blur or checkout switch", async t => {
   const { part, root, main, begin, keys, cx, labels, tooltips, opened, flush } = newFileFixture(t);
   part.devs = () => [root + "/src", main].map((cwd, i) => ({
-    state: "live", cwd, address: "t" + i, labels: { "director.number": String(i + 1) },
+    state: "live", cwd, address: "t" + i, labels: { "orbit.number": String(i + 1) },
   }));
   const input = begin(), warning = "Dev #1 is working in this worktree";
   assert.ok(tooltips.includes("New file in topic\n" + warning));
   assert.ok(labels.includes(warning));
   input.type("cancel.txt");
-  keys.get("director-files-new-row")({ key: "escape" }, cx);
+  keys.get("orbit-files-new-row")({ key: "escape" }, cx);
   assert.equal(input.released, true);
   begin().blur();
   assert.equal(part.newFile, null);
@@ -497,7 +497,7 @@ test("Files + preserves a concurrent writer, offers Open for a file and rejects 
   await flush();
   draw();
   assert.ok(labels.includes("Already exists"));
-  assert.ok(!clicks.has("director-files-open-existing"));
+  assert.ok(!clicks.has("orbit-files-open-existing"));
   const file = root + "/src/config.json";
   controls.beforeCreate = () => writeFileSync(file, "dev edits", { flag: "wx" });
   input.type("src/config.json");
@@ -506,7 +506,7 @@ test("Files + preserves a concurrent writer, offers Open for a file and rejects 
   draw();
   assert.ok(labels.includes("Already exists"));
   assert.deepEqual(opened, []);
-  clicks.get("director-files-open-existing")({}, cx);
+  clicks.get("orbit-files-open-existing")({}, cx);
   assert.deepEqual(opened, [file]);
   assert.equal(readFileSync(file, "utf8"), "dev edits");
 });
@@ -524,41 +524,41 @@ test("Files puts the open count after Tickets and keeps loading, zero and error 
   }
   let selected;
   part.switchTab = tickets => { selected = tickets; };
-  clicks.get("director-files-tickets")({});
+  clicks.get("orbit-files-tickets")({});
   assert.equal(selected, true);
 });
 
 test("worktree chips show a branch with state dots, keeping dev and ticket details on hover", () => {
   const { part, icons, labels, tooltips, loops, clicks, imports } = files();
-  const path = "/repo/.director/worktrees/auth", task = "Refactor session handling into an auth service";
-  part.worktrees = [{ path: "/repo", branch: "main" }, { path, branch: "director/auth" }];
+  const path = "/repo/.orbit/worktrees/auth", task = "Refactor session handling into an auth service";
+  part.worktrees = [{ path: "/repo", branch: "main" }, { path, branch: "orbit/auth" }];
   part.view.engineName = () => "Pi-Bolt";
   part.devs = () => [
     { address: "t1", name: "dr-auth", state: "live", cwd: path + "/src", status: { state: "working" },
-      labels: { "director.role": "dev", "director.project": "/repo", "director.slug": "auth", "director.task": task, "director.engine": "pi-bolt" } },
+      labels: { "orbit.role": "dev", "orbit.project": "/repo", "orbit.slug": "auth", "orbit.task": task, "orbit.engine": "pi-bolt" } },
     { address: "t2", name: "dr-docs", foreground: { cwd: path }, status: "blocked" },
   ];
   part.tickets.open = [{ id: "T-6", dev: "auth", title: "Rotate refresh tokens" }];
-  part.selector(imports.directorTheme());
+  part.selector(imports.orbitTheme());
   assert.deepEqual(labels, ["main", "auth"]);
-  assert.deepEqual(icons, ["mods/director/brand/sparkle.svg", "mods/director/brand/grid.svg"]);
+  assert.deepEqual(icons, ["mods/orbit/brand/sparkle.svg", "mods/orbit/brand/grid.svg"]);
   assert.deepEqual(loops, ["opacity"]);
   assert.ok(tooltips.some(tip => tip.includes("Main checkout") && tip.includes("/repo")));
   const tip = tooltips.find(tip => tip.includes(path));
-  for (const text of ["director/auth", "dr-auth", "Pi-Bolt", "working", task, "T-6", "Rotate refresh tokens", "dr-docs", "blocked"])
+  for (const text of ["orbit/auth", "dr-auth", "Pi-Bolt", "working", task, "T-6", "Rotate refresh tokens", "dr-docs", "blocked"])
     assert.ok(tip.includes(text), text);
   let selected;
   part.select = value => { selected = value; };
-  clicks.get("director-files-wt-" + path)({});
+  clicks.get("orbit-files-wt-" + path)({});
   assert.equal(selected, path);
 });
 
 test("Files tracks live dev numbers in worktree tooltips and the Tickets map", () => {
   const { part, tooltips, imports } = files();
-  const labels = { "director.role": "dev", "director.project": "/repo", "director.number": "5", "director.slug": "auth", "director.task": "Fix login" };
+  const labels = { "orbit.role": "dev", "orbit.project": "/repo", "orbit.number": "5", "orbit.slug": "auth", "orbit.task": "Fix login" };
   part.devs = () => [{ address: "t1", name: "dr-auth", state: "live", cwd: "/repo", status: "working", labels }];
   part.tickets.open = [{ id: "T-1", dev: "auth", title: "Check sessions", dev_number: 2 }];
-  part.selector(imports.directorTheme());
+  part.selector(imports.orbitTheme());
   assert.equal(tooltips.filter(tip => tip.includes("Dev #5 · auth") && tip.includes("Fix login")
     && tip.includes("T-1 · Check sessions")).length, 2, "both dot and chip");
   part.showTickets = true;
@@ -569,36 +569,36 @@ test("Files tracks live dev numbers in worktree tooltips and the Tickets map", (
   assert.equal(live.task, "Fix login");
   assert.match(part.devTag({}, { ...part.devs()[0], status: null }).tip, / · unknown\n/);
   const sig = part.devSig();
-  labels["director.number"] = "2x";
+  labels["orbit.number"] = "2x";
   assert.notEqual(part.devSig(), sig);
   part.render();
   assert.equal(live.number, null);
   assert.match(part.devTag({}, part.devs()[0]).tip, /^Dev #2 · auth/);
   part.tickets.open[0].dev_instance = "first";
-  labels["director.instance"] = "replacement";
+  labels["orbit.instance"] = "replacement";
   assert.doesNotMatch(part.devTag({}, part.devs()[0]).tip, /T-1|Dev #2/);
   delete part.tickets.open[0].dev_instance;
-  delete labels["director.slug"];
+  delete labels["orbit.slug"];
   assert.doesNotMatch(part.devTag({}, part.devs()[0]).tip, /T-1|Dev #2/);
 });
 
 test("Files keeps the ticket's dev number for review cards after exit", async () => {
   const { part } = files();
-  part.worktrees.push({ branch: "director/auth" });
+  part.worktrees.push({ branch: "orbit/auth" });
   part.tickets.open = [{ id: "T-1", status: "review", dev: "auth", dev_number: 3, title: "Check sessions" }];
   const { reviews } = await part.constructor.devCards(part, "/repo");
   assert.equal(reviews[0].dev_number, 3);
 });
 
 test("Files restores the saved worktree on startup, even after a failed initial Git lookup", async () => {
-  const root = "/private/tmp/acme-shop", path = root + "/.director/worktrees/auth-refactor";
+  const root = "/private/tmp/acme-shop", path = root + "/.orbit/worktrees/auth-refactor";
   const saved = JSON.stringify({ [root]: { sel: path, filter: "changed", base: "head" } });
   const main = "worktree " + root + "\nbranch refs/heads/main\n\n";
-  const both = { code: 0, stdout: main + "worktree " + path + "\nbranch refs/heads/director/auth-refactor\n" };
+  const both = { code: 0, stdout: main + "worktree " + path + "\nbranch refs/heads/orbit/auth-refactor\n" };
   let result = both;
   const FilesPart = load("files", "FilesPart", {
     ...ui().imports, ...git, exec: async () => result,
-    localStorage: { getItem: key => key === "director.files.view" ? saved : null },
+    localStorage: { getItem: key => key === "orbit.files.view" ? saved : null },
     TicketsPart: class { constructor(root) { this.root = root; } poll() {} },
   });
   const tasks = [], cx = { focus_handle: () => ({ release() {} }), timer: { every() {} }, notify() {}, spawn(fn) { tasks.push(fn(cx)); } };
@@ -661,7 +661,7 @@ test("Changed draws only visible rows, uses one font lookup, ignores deleted and
   assert.equal(list.draw(1, 21).length, 20);
   assert.equal(settingsCalls(), 1);
   assert.ok(labels.includes("file20") && !labels.includes("file21"));
-  const click = clicks.get("director-files-changed");
+  const click = clicks.get("orbit-files-changed");
   click(list.key(0));
   click(list.key(17));
   part.mainPath = null; // a failed Git lookup keeps the selection but invalidates the displayed rows
@@ -687,10 +687,10 @@ test("All reuses flattened paths across redraws and refreshes on folder toggles 
   part.render();
   assert.equal(part.treeRowsCache, flat);
   assert.equal(lists[1].count, 5000);
-  assert.equal(heights.get("director-files-tree"), 400);
+  assert.equal(heights.get("orbit-files-tree"), 400);
   assert.equal(lists[1].draw(5, 15).length, 10);
   assert.equal(settingsCalls(), 2);
-  const click = clicks.get("director-files-tree");
+  const click = clicks.get("orbit-files-tree");
   click(lists[1].key(1));
   assert.deepEqual(opened, ["/repo/d0/f0"]);
   click(lists[1].key(0), { notify() {} });
@@ -703,7 +703,7 @@ test("All reuses flattened paths across redraws and refreshes on folder toggles 
 });
 
 test("All checks one batch per folder in the selected worktree without delaying the tree", async t => {
-  const home = mkdtempSync(tmpdir() + "/director-ignore-"), root = home + "/main", linked = home + "/linked";
+  const home = mkdtempSync(tmpdir() + "/orbit-ignore-"), root = home + "/main", linked = home + "/linked";
   t.after(() => rmSync(home, { recursive: true, force: true }));
   const env = { ...process.env, HOME: home, GIT_CONFIG_GLOBAL: home + "/.gitconfig", GIT_CONFIG_NOSYSTEM: "1" };
   const run = (...args) => execFileSync("git", args, { cwd: root, env });
@@ -746,7 +746,7 @@ test("All checks one batch per folder in the selected worktree without delaying 
     lists.length = 0;
     colors.clear();
     tooltips.length = 0;
-    part.render({ ...imports.directorTheme(), dim: "#888888", ansi2: "#00ff00" });
+    part.render({ ...imports.orbitTheme(), dim: "#888888", ansi2: "#00ff00" });
     const list = lists.at(-1);
     list.draw(0, list.count);
     return tooltips.filter(tip => tip === "Ignored by git").length;
@@ -798,8 +798,8 @@ test("Inspector keeps its magnifier in the pane and overlay while loading or edi
     for (const ready of [false, true]) {
       icons.length = labels.length = 0;
       part.ready = ready;
-      part.header(imports.directorTheme(), part.worktrees[0], null, ready);
-      assert.deepEqual(icons, ["mods/director/brand/inspector.svg"]);
+      part.header(imports.orbitTheme(), part.worktrees[0], null, ready);
+      assert.deepEqual(icons, ["mods/orbit/brand/inspector.svg"]);
       assert.equal(labels.includes("Inspector"), overlay);
     }
   }
@@ -808,36 +808,36 @@ test("Inspector keeps its magnifier in the pane and overlay while loading or edi
 test("Inspector follows the displayed dev once, switches branch and rows together and respects reduced motion", () => {
   const { part, imports, labels, lists, clicks, transitions, heights, icons } = files();
   const path = "/repo/auth", cx = { notify() {} };
-  part.worktrees.push({ path, branch: "director/auth" });
+  part.worktrees.push({ path, branch: "orbit/auth" });
   part.view.reviewState = () => ({});
   part.view.shownDev = () => "t2";
-  part.devs = () => [{ cwd: path + "/src", address: "t2", labels: { "director.number": "2" } }];
+  part.devs = () => [{ cwd: path + "/src", address: "t2", labels: { "orbit.number": "2" } }];
   part.stats = { root: part.sel, items: [{ rel: "old.txt" }], sum: git.totals([]) };
   part.refresh = () => { part.loading = true; };
   assert.equal(part.followReview(cx), true);
   assert.equal(part.sel, path);
   part.render();
-  assert.equal(heights.get("director-files-header"), imports.paneHeader.height);
-  assert.equal(icons[0], "mods/director/brand/inspector.svg");
-  assert.ok(!icons.some(path => path.includes("/Director")));
-  assert.ok(icons.includes("mods/director/brand/branch.svg"));
+  assert.equal(heights.get("orbit-files-header"), imports.paneHeader.height);
+  assert.equal(icons[0], "mods/orbit/brand/inspector.svg");
+  assert.ok(!icons.some(path => path.includes("/Orbit")));
+  assert.ok(icons.includes("mods/orbit/brand/branch.svg"));
   assert.ok(!labels.includes("Inspector"), "the native pane already shows the title");
   assert.ok(labels.includes("Dev 02") && labels.includes("auth"));
   assert.equal(lists.length, 0);
-  assert.ok(transitions.some(([id, prop, ms]) => id === "director-files-inspection" && prop === "opacity" && ms === 160));
+  assert.ok(transitions.some(([id, prop, ms]) => id === "orbit-files-inspection" && prop === "opacity" && ms === 160));
   transitions.length = 0;
   const items = [{ rel: "src/login.js", a: 12, d: 3, code: "M" }];
   part.stats = { root: path, items, sum: git.totals(items) };
-  part.render(imports.directorTheme(null, true));
+  part.render(imports.orbitTheme(null, true));
   lists.at(-1).draw(0, 1);
   for (const text of ["1 changed file", "src/login.js", "+12", "−3", "M"]) assert.ok(labels.includes(text), text);
   assert.deepEqual(transitions, []);
-  clicks.get("director-files-next")({}, cx);
+  clicks.get("orbit-files-next")({}, cx);
   assert.equal(part.sel, "/repo");
   assert.equal(part.followReview(cx), false, "manual selection sticks");
   clicks.clear();
   part.render();
-  clicks.get("director-files-prev")({}, cx);
+  clicks.get("orbit-files-prev")({}, cx);
   assert.equal(part.sel, path);
 });
 
@@ -845,9 +845,9 @@ test("Inspector opens the existing inbox and ticket for a verified dev and prese
   let overlay;
   const { part, labels, clicks } = files(undefined, new Map(), { openOverlay: spec => { overlay = spec; } });
   const path = "/repo/auth", ticket = { id: "T-9", dev: "auth", title: "Login", status: "review", dev_instance: "first", dev_number: 4 };
-  const dev = { address: "t2", state: "live", cwd: path, labels: { "director.role": "dev", "director.project": "/repo",
-    "director.number": "2", "director.slug": "auth", "director.task": ticket.title, "director.instance": "first" } };
-  part.worktrees.push({ path, branch: "director/auth" });
+  const dev = { address: "t2", state: "live", cwd: path, labels: { "orbit.role": "dev", "orbit.project": "/repo",
+    "orbit.number": "2", "orbit.slug": "auth", "orbit.task": ticket.title, "orbit.instance": "first" } };
+  part.worktrees.push({ path, branch: "orbit/auth" });
   part.sel = path;
   part.view.space = () => ({ id: "space" });
   part.devs = () => [dev];
@@ -855,9 +855,9 @@ test("Inspector opens the existing inbox and ticket for a verified dev and prese
   Object.assign(part.tickets, { open: [ticket], poll() {}, startForm(item) { this.form = { ticket: item }; } });
   draw();
   for (const text of ["Dev 02", "Notes", "T-9", "Open ticket T-9"]) assert.ok(labels.includes(text), text);
-  clicks.get("director-files-notes")();
+  clicks.get("orbit-files-notes")();
   assert.deepEqual(overlay.props, { part: "inbox", space: "space", folder: "/repo", slug: "auth", label: "Dev 02 · auth" });
-  const open = clicks.get("director-files-ticket"), cx = { notify() {} };
+  const open = clicks.get("orbit-files-ticket"), cx = { notify() {} };
   part.tickets.form = { ticket: { id: "T-5" } };
   open({}, cx);
   assert.equal(part.tickets.form.ticket.id, "T-5");
@@ -867,15 +867,15 @@ test("Inspector opens the existing inbox and ticket for a verified dev and prese
   assert.equal(part.tickets.form.ticket, ticket);
   part.tickets.form = null;
   part.showTickets = false;
-  dev.labels["director.instance"] = "replacement";
+  dev.labels["orbit.instance"] = "replacement";
   draw();
-  assert.ok(!labels.includes("T-9") && !clicks.has("director-files-ticket"));
+  assert.ok(!labels.includes("T-9") && !clicks.has("orbit-files-ticket"));
   part.devs = () => [];
   draw();
-  assert.ok(labels.includes("Dev 04") && labels.includes("Review") && clicks.has("director-files-ticket"));
+  assert.ok(labels.includes("Dev 04") && labels.includes("Review") && clicks.has("orbit-files-ticket"));
   part.tickets.error = "Cannot read the board";
   draw();
-  assert.ok(!clicks.has("director-files-ticket") && !clicks.has("director-files-notes"));
+  assert.ok(!clicks.has("orbit-files-ticket") && !clicks.has("orbit-files-notes"));
 });
 
 test("Hide Inspector only closes a unique Files pane on screen and protects ticket drafts", () => {
@@ -883,7 +883,7 @@ test("Hide Inspector only closes a unique Files pane on screen and protects tick
   const panes = [{ pane: "terminal" }, { pane: "inspector", files: true }];
   Object.assign(part.view, { onScreen: () => true, inTab: () => panes, filesOf: list => list.find(p => p.files) });
   part.render();
-  const hide = clicks.get("director-files-collapse");
+  const hide = clicks.get("orbit-files-collapse");
   part.tickets.form = {};
   hide();
   part.tickets.form = null;
@@ -902,21 +902,21 @@ test("Editor shows the full relative path and save state through editing, a fail
   editor.root = file.slice(0, file.lastIndexOf("/"));
   const draw = () => { view.labels.length = 0; view.clicks.clear(); editor.render(); };
   draw();
-  assert.deepEqual(view.icons, ["mods/director/brand/Director.svg", "mods/director/brand/file.svg"]);
+  assert.deepEqual(view.icons, ["mods/orbit/brand/Orbit.svg", "mods/orbit/brand/file.svg"]);
   assert.ok(view.labels.includes(file.split("/").slice(-2).join("/")) && view.labels.includes("✓ Saved"));
   editor.code.type("local edit");
   await flush();
   draw();
-  assert.ok(view.labels.includes("● Modified") && view.clicks.has("director-editor-save"));
+  assert.ok(view.labels.includes("● Modified") && view.clicks.has("orbit-editor-save"));
   controls.beforeSave = () => { throw Error("Read-only"); };
-  view.clicks.get("director-editor-save")({}, cx);
+  view.clicks.get("orbit-editor-save")({}, cx);
   draw();
   assert.ok(view.labels.includes("Saving…"));
   await flush();
   draw();
   assert.ok(view.labels.includes("! Save failed") && view.labels.some(s => s.includes("Read-only")));
   controls.beforeSave = null;
-  view.clicks.get("director-editor-save")({}, cx);
+  view.clicks.get("orbit-editor-save")({}, cx);
   await flush();
   draw();
   assert.ok(view.labels.some(s => s.startsWith("Saved at ")) && !view.labels.includes("! Save failed"));

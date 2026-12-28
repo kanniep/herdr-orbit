@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Install Director: the Herdr mod (with its tools and the lead playbooks), a New tab entry
-# (programs.json) and the editor keys (keys.json). What it installs is listed in data/director/install.json (the
+# Install Orbit: the Herdr mod (with its tools and the lead playbooks), a New tab entry
+# (programs.json) and the editor keys (keys.json). What it installs is listed in data/orbit/install.json (the
 # manifest): a reinstall replaces only what it installed, refuses paths it does not own, and backs up local changes.
 usage() {
   cat <<'EOF'
@@ -9,27 +9,27 @@ Usage: ./install.sh [--link] [--no-bin] [--hooks | --no-hooks] [--backup] [--wit
        ./install.sh --migrate --session NAME
        ./install.sh --check | --rollback | --uninstall | --help
 
-  (no option)     copy the mod, director-* tools and playbooks
+  (no option)     copy the mod, orbit-* tools and playbooks
   --link          symlink for development and install the clone's README commit-msg hook
-  --no-bin        skip the copies of the tools in ~/.local/bin (Director calls them from the mod folder;
+  --no-bin        skip the copies of the tools in ~/.local/bin (Orbit calls them from the mod folder;
                   they are only a convenience for your own shell)
-  --hooks         opt in to auto-update: Git pull/merge/checkout/rebase in this checkout reinstall Director
+  --hooks         opt in to auto-update: Git pull/merge/checkout/rebase in this checkout reinstall Orbit
   --no-hooks      turn auto-update off for this checkout (and restore the Git hooks it wrapped)
-  --backup        move existing paths Director did not install to data/director/backup/ instead of refusing
+  --backup        move existing paths Orbit did not install to data/orbit/backup/ instead of refusing
   --with-sawtooth install pi-sawtooth in Pi-Bolt, disable stock compaction, and run pi-bolt compile
-  --check         check the mod with herdr-app and verify the Director commands and playbooks
+  --check         check the mod with herdr-app and verify the Orbit commands and playbooks
   --upgrade     check the previous installation, show the plan and ask before migrating
   --rollback    restore the previous verified copy or undo the namespace migration
   --uninstall   remove what the manifest lists (settings and your changes are kept) and the hooks
 
-DIRECTOR_BIN selects the shell bin directory. Foreign director-* commands
+ORBIT_BIN selects the shell bin directory. Foreign orbit-* commands
 are skipped even with --backup.
 EOF
 }
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 herdr="${HERDR_APP_HOME:-$HOME/.config/herdr-app}"
-bin="${DIRECTOR_BIN-}"
+bin="${ORBIT_BIN-}"
 bin="${bin:-$HOME/.local/bin}"
 action=install mode=copy hooks=keep tools=yes backup=no sawtooth=no
 for arg in "$@"; do
@@ -66,11 +66,11 @@ if [[ $action = install || $action = check ]]; then need herdr-app "install Herd
 if [[ $action = install || $action = uninstall || $action = rollback ]]; then
   need python3 "Python 3.9 or newer"
   if command -v python3 >/dev/null 2>&1 && ! python3 -c 'import sys; sys.exit(sys.version_info < (3, 9))' 2>/dev/null; then
-    missing+=("python3: $(python3 -V 2>&1 || true) is too old, Director needs Python 3.9 or newer")
+    missing+=("python3: $(python3 -V 2>&1 || true) is too old, Orbit needs Python 3.9 or newer")
   fi
 fi
 if [[ $action = install || $action = upgrade || $action = migrate ]]; then
-  git_required="Director needs Git 2.31 or later"
+  git_required="Orbit needs Git 2.31 or later"
   need git "$git_required for Git worktrees"
   if command -v git >/dev/null 2>&1; then
     # Compare only major and minor, ignoring patch numbers and vendor suffixes.
@@ -120,31 +120,31 @@ if [ "$action" != check ]; then
   # Acquire both locks once and keep them through publication and the hook writes.
   # A previous updater may be holding only the movable lock. Never invert lock order.
   helper="$here/migration/upgrade.py"
-  if [[ -z ${_DIRECTOR_GATE_FD:-} || -z ${_DIRECTOR_LOCK_FD:-} ]]; then
+  if [[ -z ${_ORBIT_GATE_FD:-} || -z ${_ORBIT_LOCK_FD:-} ]]; then
     exec python3 -B "$helper" --installer "$action" "$herdr" "$@"
   fi
   python3 -B "$helper" --guard "$action" "$herdr"
 fi
 
 if [[ $action = install || $action = check ]]; then
-  herdr-app check "$here/mods/director"
+  herdr-app check "$here/mods/orbit"
   for cmd in dev github issue open restart-lead rsi status ticket update watch; do
-    tool="$here/mods/director/bin/director-$cmd"
+    tool="$here/mods/orbit/bin/orbit-$cmd"
     [[ -f $tool && -r $tool && ! -L $tool ]] || { echo "Missing, linked or unreadable tool: $tool" >&2; exit 1; }
   done
-  for doc in mods/director/lead/{LEAD,ISSUES}.md mods/director/lead/lead-prompt.md; do
+  for doc in mods/orbit/lead/{LEAD,ISSUES}.md mods/orbit/lead/lead-prompt.md; do
     path="$here/$doc"
     [[ -f $path && -r $path && ! -L $path ]] || { echo "Missing, linked or unreadable file: $path" >&2; exit 1; }
   done
   [ "$action" = check ] && exit 0
-  chmod +x "$here"/mods/director/bin/director-*
+  chmod +x "$here"/mods/orbit/bin/orbit-*
 fi
 
 # Older updaters pass only --link / --no-bin. Keep explicit overrides for manual moves.
-if [[ $action = install && -f $herdr/data/director/install.json ]]; then
+if [[ $action = install && -f $herdr/data/orbit/install.json ]]; then
   {
     IFS= read -r -d '' saved_bin || exit 1
-  } < <(python3 - "$herdr/data/director/install.json" <<'PY'
+  } < <(python3 - "$herdr/data/orbit/install.json" <<'PY'
 import json, os, sys
 from pathlib import Path
 try:
@@ -168,7 +168,7 @@ except (AttributeError, KeyError, TypeError, ValueError, OSError):
     sys.exit(f"{sys.argv[1]}: invalid manifest or conflicting destinations")
 PY
   )
-  if [[ ! ${DIRECTOR_BIN+x} && -n $saved_bin ]]; then bin="$saved_bin"; fi
+  if [[ ! ${ORBIT_BIN+x} && -n $saved_bin ]]; then bin="$saved_bin"; fi
 fi
 
 # Files and JSON entries, planned in full (ownership, collisions, JSON validity) before the first change.
@@ -178,18 +178,18 @@ from pathlib import Path
 
 action, here, herdr, bindir, mode, tools, backup = sys.argv[1:8]
 here, herdr, bindir = Path(here), Path(herdr), Path(bindir)
-data = herdr / "data/director"
+data = herdr / "data/orbit"
 manifest = data / "install.json"
 link = mode == "--link"
-MENU_RUN = [str(herdr / "mods/director/bin/director-open"), "--menu"]
+MENU_RUN = [str(herdr / "mods/orbit/bin/orbit-open"), "--menu"]
 # Herdr terminals do not inherit the window's HERDR_APP_HOME.
 home_args = [] if herdr == Path.home() / ".config/herdr-app" else ["--home", str(herdr)]
-PROGRAM = {"name": "Director", "icon": "mods/director/brand/Director-icon.svg", "tint": False,
+PROGRAM = {"name": "Orbit", "icon": "mods/orbit/brand/Orbit-icon.svg", "tint": False,
            "run": MENU_RUN + home_args}
 # Historical strings only, to recognize launcher entries written before the manifest.
-OLD_PROGRAM = {**PROGRAM, "name": "Director", "icon": "mods/director/director.svg", "run": ["director-open"]}
-KEYS = {"ctrl-s": "director.save", "ctrl-f": "director.find", "ctrl-g": "director.goto",
-        "f3": "director.find-next", "shift-f3": "director.find-prev"}
+OLD_PROGRAM = {**PROGRAM, "name": "Orbit", "icon": "mods/orbit/orbit.svg", "run": ["orbit-open"]}
+KEYS = {"ctrl-s": "orbit.save", "ctrl-f": "orbit.find", "ctrl-g": "orbit.goto",
+        "f3": "orbit.find-next", "shift-f3": "orbit.find-prev"}
 
 
 def fail(msg):
@@ -209,7 +209,7 @@ def unreadable(error):
 
 
 def fingerprint(p):
-    """What is at p, enough to tell whether it changed since Director put it there."""
+    """What is at p, enough to tell whether it changed since Orbit put it there."""
     if p.is_symlink():
         return {"kind": "link", "target": os.readlink(p)}
     if p.is_dir():
@@ -294,7 +294,7 @@ if data.is_dir():
     data_fd = os.open(data, os.O_RDONLY | os.O_DIRECTORY)
     fcntl.flock(data_fd, fcntl.LOCK_EX)
 
-# The previous install: its manifest says which paths and JSON entries are Director's.
+# The previous install: its manifest says which paths and JSON entries are Orbit's.
 try:
     old = json.loads(manifest.read_text())
 except FileNotFoundError:
@@ -303,7 +303,7 @@ except (OSError, ValueError):
     fail(f"{manifest} is not readable JSON: fix or remove it, then rerun (nothing was changed).")
 if old is not None and not isinstance(old, dict):
     fail(f"{manifest}: expected a JSON object (nothing was changed).")
-legacy = old is not None and "files" not in old  # installed before the manifest: its paths are Director's
+legacy = old is not None and "files" not in old  # installed before the manifest: its paths are Orbit's
 owned = {}
 for e in (old or {}).get("files", []):
     if not (isinstance(e, dict) and isinstance(e.get("path"), str) and os.path.isabs(e["path"])):
@@ -329,20 +329,20 @@ for path, entry in list(owned.items()):
     if entry.get("label", "").startswith("skills/") and Path(path).parent.is_symlink():
         del owned[path]
 if action == "install":
-    mod = here / "mods/director"
-    targets.append(("mods/director", herdr / "mods/director", mod))
-    targets.append(("data/director/migration", data / "migration", here / "migration"))
+    mod = here / "mods/orbit"
+    targets.append(("mods/orbit", herdr / "mods/orbit", mod))
+    targets.append(("data/orbit/migration", data / "migration", here / "migration"))
     if tools == "yes":
-        for tool in sorted((mod / "bin").glob("director-*")):
+        for tool in sorted((mod / "bin").glob("orbit-*")):
             targets.append((f"bin/{tool.name}", bindir / tool.name, tool))
-    targets.append(("data/director/lead", data / "lead", mod / "lead"))
+    targets.append(("data/orbit/lead", data / "lead", mod / "lead"))
 
 # Never write into the checkout itself, nor replace a folder that contains it.
 root = Path(os.path.realpath(here))
 for path in [d for _, d, _ in targets] + [Path(p) for p in owned]:
     real = Path(os.path.realpath(path.parent)) / path.name
     if real == root or root in real.parents or real in root.parents:
-        fail(f"{path} overlaps this checkout ({here}): point HERDR_APP_HOME and DIRECTOR_BIN "
+        fail(f"{path} overlaps this checkout ({here}): point HERDR_APP_HOME and ORBIT_BIN "
              f"elsewhere (nothing was changed).")
 
 
@@ -355,18 +355,18 @@ def wanted(src):
 plan, conflicts, observed = [], [], {}
 for label, dest, src in targets:
     rec = owned.get(str(dest))
-    if label.startswith("bin/director-") and os.path.lexists(dest) and (
+    if label.startswith("bin/orbit-") and os.path.lexists(dest) and (
             not rec or rec.get("label") != label or rec.get("fp") != fingerprint(dest)):
         print(f"  {dest} already exists or was edited: command skipped", file=sys.stderr)
         owned.pop(str(dest), None)
         continue
     cur, want = fingerprint(dest), wanted(src)
     observed[dest] = cur
-    if label == "mods/director" and cur and cur["kind"] == "dir":
+    if label == "mods/orbit" and cur and cur["kind"] == "dir":
         # The mod is installed as one directory. A foreign command here would shadow the lead's PATH.
         previous = (rec or {}).get("fp", {}).get("files", {})
         for name, value in cur["files"].items():
-            if name.startswith("bin/director-") and previous.get(name) != value:
+            if name.startswith("bin/orbit-") and previous.get(name) != value:
                 if (src / name).is_file() and value == digest(src / name):
                     continue  # The same bundled command in a gallery copy.
                 fail(f"{dest / name} is unmanaged. Skipping this install to keep the mod intact.")
@@ -379,13 +379,13 @@ for label, dest, src in targets:
     elif legacy and cur["kind"] == "link":
         step = "replace"
     elif rec is not None or legacy or backup == "yes":
-        step = "backup"  # changed since installed, or not Director's and --backup: moved aside, not deleted
+        step = "backup"  # changed since installed, or not Orbit's and --backup: moved aside, not deleted
     else:
         conflicts.append(dest)
         continue
     plan.append((label, dest, src, want, step))
 if conflicts:
-    fail("Nothing was changed: these paths exist and were not installed by Director:\n"
+    fail("Nothing was changed: these paths exist and were not installed by Orbit:\n"
          + "".join(f"  {p}\n" for p in conflicts)
          + "Move them away, or rerun with --backup to move them to " + str(data / "backup") + " first.")
 
@@ -397,7 +397,7 @@ for path, e in owned.items():
         if cur is not None:
             prune.append((Path(path), cur == e.get("fp")))
 
-# programs.json (New tab entry) and keys.json (editor keys): only Director's own keys, unchanged ones only.
+# programs.json (New tab entry) and keys.json (editor keys): only Orbit's own keys, unchanged ones only.
 json_plan = []  # (path, raw, new document or None to remove the file)
 json_rec = {}
 notes = []
@@ -408,9 +408,9 @@ for name, section, mine, before in (("programs.json", "programs", PROGRAM, OLD_P
     p = herdr / name
     raw, doc = load_json(p)
     new = json.loads(json.dumps(doc))
-    holder, key = new, "mod:director"
+    holder, key = new, "mod:orbit"
     if section:
-        holder, key = new.setdefault(section, {}), "director"
+        holder, key = new.setdefault(section, {}), "orbit"
         if not isinstance(holder, dict):
             fail(f'{p}: "{section}" is not an object (nothing was changed).')
     entry = holder.get(key)
@@ -434,7 +434,7 @@ for name, section, mine, before in (("programs.json", "programs", PROGRAM, OLD_P
                     entry[k] = written[k] = v
             if written != mine:
                 notes.append(f"  {p}: kept your changes to {key}")
-        else:  # the keys section as a whole, replaced only while it is the one Director wrote
+        else:  # the keys section as a whole, replaced only while it is the one Orbit wrote
             written = mine if not entry or entry == prev else {}
             if written:
                 entry = dict(mine)
@@ -448,7 +448,7 @@ for name, section, mine, before in (("programs.json", "programs", PROGRAM, OLD_P
         elif entry is not None:
             notes.append(f"  {p}: {key} has your changes; left in place")
         if section and not holder and (section not in doc or key in doc[section]):
-            del new[section]  # empty once Director's entry is gone (or only just added by setdefault)
+            del new[section]  # empty once Orbit's entry is gone (or only just added by setdefault)
         if not new and raw is not None and created.get(name) is True and not p.is_symlink():
             new = None
     if new != doc:
@@ -504,14 +504,14 @@ for path, unchanged in prune:
         plan.append((entry["label"], path, None, None, "prune"))
 
 # Try the directories first, so an unavailable swap can defer before touching any shell copies.
-plan.sort(key=lambda item: item[0] not in ("mods/director", "data/director/lead"))
+plan.sort(key=lambda item: item[0] not in ("mods/orbit", "data/orbit/lead"))
 staged = {}
 changes = []
 created_skills = set()
 transaction = None
 backups = None
 can_rollback = (action == "install" and not link and old and old.get("mode") == "copy"
-                and (observed.get(herdr / "mods/director") or {}).get("kind") == "dir")
+                and (observed.get(herdr / "mods/orbit") or {}).get("kind") == "dir")
 
 
 def verify(path, expected):
@@ -550,7 +550,7 @@ def exchange(a, b):
 def swap_directory(dest, new):
     if exchange(dest, new):
         return
-    idle = runpy.run_path(str(here / "mods/director/bin/director-update"))["require_idle"]
+    idle = runpy.run_path(str(here / "mods/orbit/bin/orbit-update"))["require_idle"]
     idle(data, no_sessions=True)
     displaced = new.with_name(new.name + ".displaced")
     os.rename(dest, displaced)
@@ -617,7 +617,7 @@ def prepare():
         before = observed[dest]
         directory = any(fp and fp["kind"] == "dir" for fp in (before, want))
         # Never stage a discoverable mod, even for an initial link install.
-        parent = transaction if directory or label == "mods/director" else dest.parent
+        parent = transaction if directory or label == "mods/orbit" else dest.parent
         if parent.stat().st_dev != dest.parent.stat().st_dev:
             raise RuntimeError(f"Cannot stage {dest} outside mods on the same filesystem")
         saved = transaction / str(len(changes))
@@ -730,7 +730,7 @@ def retire_previous(folder):
 try:
     prepare()
     if action == "uninstall" and (data / "layout.json").exists():
-        layout = runpy.run_path(str(here / "mods/director/layout.py"))
+        layout = runpy.run_path(str(here / "mods/orbit/layout.py"))
         result = layout["main"](herdr, "uninstall")
         if result.get("message"):
             print(result["message"])
@@ -742,7 +742,7 @@ try:
             remove(path)
             print(f"  removed {path}")
         else:
-            print(f"  {path} has your changes: left in place (no longer managed by Director)")
+            print(f"  {path} has your changes: left in place (no longer managed by Orbit)")
         state.pop(str(path), None)
     for path in [Path(p) for p in list(state) if p not in keep_paths and fingerprint(Path(p)) is None]:
         state.pop(str(path), None)
@@ -761,7 +761,7 @@ try:
         write_atomic(p, json.dumps(new, indent=2) + "\n", raw or b"")
         if raw is None:
             created[p.name] = True
-        print(f"  {p} ({'Director entry' if action == 'install' else 'Director entry removed'})")
+        print(f"  {p} ({'Orbit entry' if action == 'install' else 'Orbit entry removed'})")
     json_state.update(json_rec)
     for line in notes:
         print(line)
@@ -797,15 +797,15 @@ PY
 
 # Git shares hooks across worktrees. The README check applies to the whole clone, auto-update per checkout.
 [ "$action" != rollback ] || exit 0
-update_hooks=(hooks/auto-update '# Director auto-update hook' post-merge post-checkout post-rewrite)
-docs_hook=(hooks/commit-msg-docs '# Director README hook' commit-msg)
+update_hooks=(hooks/auto-update '# Orbit auto-update hook' post-merge post-checkout post-rewrite)
+docs_hook=(hooks/commit-msg-docs '# Orbit README hook' commit-msg)
 hooks_ctx() { # sets gitdir, common, dir, state; fails outside a Git checkout
   [ -e "$here/.git" ] && command -v git >/dev/null 2>&1 || return 1
   gitdir="$(git -C "$here" rev-parse --absolute-git-dir 2>/dev/null)" || return 1
   common="$(cd "$here" && cd "$(git rev-parse --git-common-dir)" && pwd -P)" || return 1
   dir="$(cd "$here" && git rev-parse --git-path hooks)"
   [[ $dir = /* ]] || dir="$here/$dir"
-  state="$gitdir/director-install"
+  state="$gitdir/orbit-install"
 }
 ours() { [ -f "$1" ] && [ ! -L "$1" ] && [ "$(sed -n '2p;2q' "$1")" = "$2" ]; }
 known_wrapper() { # any version of the wrapper this repository ever had, unchanged
@@ -818,7 +818,7 @@ disable_hooks() (
   had=no
   if [ -e "$state" ]; then had=yes; elif [ "${1:-}" != force ]; then exit 0; fi
   rm -f "$state"
-  for other in "$common/director-install" "$common"/worktrees/*/director-install; do
+  for other in "$common/orbit-install" "$common"/worktrees/*/orbit-install; do
     if [ -f "$other" ]; then
       [ "$had" = no ] || echo "  Auto-update off here; the Git hooks stay for another checkout that uses them."
       exit 0
@@ -833,7 +833,7 @@ restore_wrappers() (
     hook="$dir/$name"
     ours "$hook" "$marker" || continue
     if ! known_wrapper "$hook" "$source_path"; then echo "  $hook was edited: left in place." >&2; continue; fi
-    if [ -e "$hook.pre-director" ] || [ -L "$hook.pre-director" ]; then mv "$hook.pre-director" "$hook"; else rm -f "$hook"; fi
+    if [ -e "$hook.pre-orbit" ] || [ -L "$hook.pre-orbit" ]; then mv "$hook.pre-orbit" "$hook"; else rm -f "$hook"; fi
     echo "  $hook restored"
   done
 )
@@ -847,7 +847,7 @@ install_wrappers() (
     if ours "$hook" "$marker"; then
       if [ -x "$hook" ] && cmp -s "$here/$source_path" "$hook"; then continue; fi
       if ! known_wrapper "$hook" "$source_path"; then echo "  $hook was edited: left in place." >&2; continue; fi
-    elif [ -e "$hook.pre-director" ] || [ -L "$hook.pre-director" ] || [ -d "$hook" ]; then
+    elif [ -e "$hook.pre-orbit" ] || [ -L "$hook.pre-orbit" ] || [ -d "$hook" ]; then
       echo "  Cannot safely chain $hook; skipping it." >&2
       continue
     elif [ -e "$hook" ] || [ -L "$hook" ]; then
@@ -856,27 +856,27 @@ install_wrappers() (
     tmp="$(mktemp "$hook.XXXXXX")"
     cp "$here/$source_path" "$tmp"
     chmod +x "$tmp"
-    if [ "$chain" = yes ]; then mv "$hook" "$hook.pre-director"; fi
+    if [ "$chain" = yes ]; then mv "$hook" "$hook.pre-orbit"; fi
     mv "$tmp" "$hook"
   done
 )
 enable_hooks() (
   hooks_ctx || { echo "  Not a Git checkout: auto-update needs one." >&2; exit 0; }
   if git -C "$here" config --get core.hooksPath >/dev/null; then
-    echo "  core.hooksPath is set; skipping Director auto-update hooks." >&2
+    echo "  core.hooksPath is set; skipping Orbit auto-update hooks." >&2
     exit 0
   fi
   install_wrappers "${update_hooks[@]}"
   # The state is data, never shell code: format, last installed commit, options, destinations.
   tmp="$(mktemp "$state.XXXXXX")"
-  printf '%s\0' director-hooks-3 "$(git -C "$here" rev-parse HEAD)" "$mode" "$tools" "$herdr" "$bin" > "$tmp"
+  printf '%s\0' orbit-hooks-3 "$(git -C "$here" rev-parse HEAD)" "$mode" "$tools" "$herdr" "$bin" > "$tmp"
   mv "$tmp" "$state"
-  echo "  Auto-update on: Git updates of this checkout reinstall Director (./install.sh --no-hooks to stop)."
+  echo "  Auto-update on: Git updates of this checkout reinstall Orbit (./install.sh --no-hooks to stop)."
 )
 
 if [[ $action = uninstall || $mode = --link ]] && hooks_ctx; then
   if git -C "$here" config --get core.hooksPath >/dev/null; then
-    echo "  core.hooksPath is set; skipping Director README hook." >&2
+    echo "  core.hooksPath is set; skipping Orbit README hook." >&2
   elif [ "$action" = uninstall ]; then
     restore_wrappers "${docs_hook[@]}"
   else
@@ -886,7 +886,7 @@ fi
 
 if [ "$action" = uninstall ]; then
   disable_hooks force
-  echo "Director uninstalled. Settings in $herdr/data/director are kept."
+  echo "Orbit uninstalled. Settings in $herdr/data/orbit are kept."
   exit 0
 fi
 
@@ -896,7 +896,7 @@ case "$hooks" in
   keep)
     if hooks_ctx && [ -f "$state" ]; then
       IFS= read -r -d '' format < "$state" || format=
-      if [ "$format" = director-hooks-3 ]; then
+      if [ "$format" = orbit-hooks-3 ]; then
         enable_hooks
       else # turned on by default by older installers, without asking
         disable_hooks
@@ -907,7 +907,7 @@ case "$hooks" in
     fi ;;
 esac
 if [ "$tools" = yes ]; then
-  case ":$PATH:" in *":$bin:"*) ;; *) echo "Optional: add $bin to your PATH to run director-dev and the other tools from your shell." ;; esac
+  case ":$PATH:" in *":$bin:"*) ;; *) echo "Optional: add $bin to your PATH to run orbit-dev and the other tools from your shell." ;; esac
 fi
 if ! command -v pi-bolt >/dev/null; then
   echo "Warning: pi-bolt was not found on PATH. Install and sign in to Pi-Bolt before starting the lead." >&2
@@ -993,5 +993,5 @@ if not configured:
     print("Optional: run ./install.sh --with-sawtooth to configure pi-sawtooth compaction and memory in Pi-Bolt.")
 PY
 fi
-echo "Open it in Herdr: New tab -> Director (or search Director in the palette)."
-if [ "$mode" = --link ]; then touch -h "$herdr/mods/director"; fi
+echo "Open it in Herdr: New tab -> Orbit (or search Orbit in the palette)."
+if [ "$mode" = --link ]; then touch -h "$herdr/mods/orbit"; fi

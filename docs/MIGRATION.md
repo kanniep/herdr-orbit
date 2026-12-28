@@ -1,4 +1,4 @@
-# Director migration interfaces · T-109
+# Orbit migration interfaces · T-109
 
 See [Update](../README.md#update) for user instructions. The guide runs from a fetched
 revision or the installer. It stages the helper outside the installation clone. The helper
@@ -39,7 +39,7 @@ For example, 2B can test its own actions without importing 2A.
 ```python
 from migration import project
 
-ops = project.plan(lab.root, stage=lab.root / ".director-stage-test")
+ops = project.plan(lab.root, stage=lab.root / ".orbit-stage-test")
 handler = project.Adapter(lab.root)
 for action in ops:
     assert handler.inspect(action) == "before"
@@ -57,7 +57,7 @@ run(directory: Path, *, scope: str, root: Path, actions: list, inspect, apply,
 ```
 
 `directory` is the locked private journal directory, outside either renamed tree. For home use
-`H/data/.director-migration`, for a Git project use `<absolute-common-git-dir>/.director-migration`.
+`H/data/.orbit-migration`, for a Git project use `<absolute-common-git-dir>/.orbit-migration`.
 Bind to the canonical app home H or main worktree P respectively. Reject symlinks, foreign ownership,
 wrong scope, changed root identity and unknown versions. Keep one current `journal.json` per scope.
 Each rename records the exact source and destination and their before and after identities.
@@ -123,7 +123,7 @@ write_document(rpc, *, version: int, value: dict) -> int
 Plan read-only operations for moving the owned data directory and converting stores and shared settings.
 Use `home.*` action kinds. Fail on both directories or conflicting keys absent an existing journal.
 Preserve private queue, inbox, settings, account, draft and session contents. Keep store filenames and
-nested serialized values. Translate the layout stamp to `director-8`. Defer worktree path changes until
+nested serialized values. Translate the layout stamp to `orbit-8`. Defer worktree path changes until
 the corresponding project commits. Installer publication, hook migration and real discovery follow later.
 
 The injected `rpc(method, params)` returns the decoded JSON-RPC result or raises. Use `doc.get` and
@@ -189,8 +189,8 @@ untrusted ownership, blocked and incomplete observations, scoped deferral and no
 2B tests must cover dirty round trips, interrupted moves, ref/path collisions, unsafe report targets,
 locked trees, preserved user excludes and no-op retry. Run both complete suites before integration.
 
-Later commits use `dr-<slug>` with the entire raw slug, Director-only commands and no runtime aliases.
-Preserve the D in the launcher and Director-owned views. The optional personal Herdr layout is a
+Later commits use `dr-<slug>` with the entire raw slug, Orbit-only commands and no runtime aliases.
+Preserve the D in the launcher and Orbit-owned views. The optional personal Herdr layout is a
 separate ticket. The interface names above do not authorize any live migration.
 
 ## Runtime contract
@@ -201,52 +201,52 @@ revision checks.
 
 ### Paths and state
 
-- Use `director` for the mod, program and tab id, `mod:director` for the keys section and
-  `director.{save,find,goto,find-next,find-prev}` for editor actions. Keep the Inspector title.
-- H is `HERDR_APP_HOME` (default `~/.config/herdr-app`), D is `H/data/director`. Run tools
-  from `H/mods/director/bin/director-*`. Read the playbook and prompts from
-  `H/mods/director/lead/`, with the mirror in `D/lead/`. No skill is installed; the lead reads
+- Use `orbit` for the mod, program and tab id, `mod:orbit` for the keys section and
+  `orbit.{save,find,goto,find-next,find-prev}` for editor actions. Keep the Inspector title.
+- H is `HERDR_APP_HOME` (default `~/.config/herdr-app`), D is `H/data/orbit`. Run tools
+  from `H/mods/orbit/bin/orbit-*`. Read the playbook and prompts from
+  `H/mods/orbit/lead/`, with the mirror in `D/lead/`. No skill is installed; the lead reads
   `LEAD.md` and `ISSUES.md`.
 - P is the canonical main checkout. Resolve worktree registrations before using P as the
-  project key. Use `P/.director/{tickets.json,learned.md,lead-state.md,memory.md,dev-number.lock}`,
-  `P/.director/{runs,worktrees}/<slug>` and the local branch `director/<slug>`.
+  project key. Use `P/.orbit/{tickets.json,learned.md,lead-state.md,memory.md,dev-number.lock}`,
+  `P/.orbit/{runs,worktrees}/<slug>` and the local branch `orbit/<slug>`.
 - Python and JS share D's `config.json`, `state.json`, `agents.json`, `install.json`,
   `update.json`, `restart.json`, `leads.json`, `lead-sessions/<encoded-space>.json`,
   `ticket-queue.json`, `events/<root-hash>.json`, `inboxes/<root-hash>/<slug>.json`,
   `drafts/`, `rsi/<slug>-<sha256(P)[:12]>/` and `dev-sawtooth/`. Keep the SHA-256 of UTF-8 P for
   root hashes, with no trailing slash added.
   The UI passes D to private commands and D's queue path to ticket operations. Keep private
-  authority out of the checkout. The status cache root is `${XDG_CACHE_HOME:-~/.cache}/director`.
+  authority out of the checkout. The status cache root is `${XDG_CACHE_HOME:-~/.cache}/orbit`.
 - Only the UI writes Herdr localStorage during normal operation. Under D keep `store-*.json`
-  and use `director.panes`, `director.layout` (stamp `director-8`), `director.brief.<root>`,
-  `director.files`, `director.files.view`, `director.files.tab.<space-or-folder>` and
-  `director.tickets.view.<root>`. Shared keys are `director.rev`, `director.settings.rev`
-  and `director.editor.wrap`. Preserve serialized props, revisions and unknown fields.
+  and use `orbit.panes`, `orbit.layout` (stamp `orbit-8`), `orbit.brief.<root>`,
+  `orbit.files`, `orbit.files.view`, `orbit.files.tab.<space-or-folder>` and
+  `orbit.tickets.view.<root>`. Shared keys are `orbit.rev`, `orbit.settings.rev`
+  and `orbit.editor.wrap`. Preserve serialized props, revisions and unknown fields.
 
 ### Launch and delivery
 
 - A dev slug is 1–29 characters from `[a-z0-9_-]`, without outer hyphens. Accept raw slugs,
   including `dr-x`. The terminal name is exactly `dr-` plus that slug, so `dr-x` becomes
-  `dr-dr-x`. Read the complete slug from `director.slug`. Never strip a prefix from a slug.
-- Dev labels are `director.role=dev`, `director.engine`, `director.task`, `director.slug`,
-  `director.number`, `director.launch`, `director.instance`, `director.project` and
-  `director.lead` when the parent terminal is known. The project is P. The lead is the
+  `dr-dr-x`. Read the complete slug from `orbit.slug`. Never strip a prefix from a slug.
+- Dev labels are `orbit.role=dev`, `orbit.engine`, `orbit.task`, `orbit.slug`,
+  `orbit.number`, `orbit.launch`, `orbit.instance`, `orbit.project` and
+  `orbit.lead` when the parent terminal is known. The project is P. The lead is the
   parent's hc address. The launch fingerprint covers the effective launch and the instance
   distinguishes successive devs. Check ownership, address, project and instance before acting.
   A matching terminal name alone grants no authority.
-- Lead and feed markers use `director-lead-<time>-<random>` and `director-feed-<time>-<random>`
-  in argv and `director.marker`. Keep hc addresses, `herdr.*` labels and engine session IDs
+- Lead and feed markers use `orbit-lead-<time>-<random>` and `orbit-feed-<time>-<random>`
+  in argv and `orbit.marker`. Keep hc addresses, `herdr.*` labels and engine session IDs
   intact. Match space, project, shell and engine before resuming.
 - Keep `_lead start|resume|observe|notified|end` and `_feed`. Preserve the real read stamp in
   `resumed_from` until explicit acknowledgement. Read the full book, run
-  `director-dev lead-sync --ack`, then `director-dev context` before dispatch. Send at most
+  `orbit-dev lead-sync --ack`, then `orbit-dev context` before dispatch. Send at most
   one automatic idle reminder per playbook hash and launch. Pi-Bolt receives the minimal
   `lead-prompt.md` through `--append-system-prompt` with `{{PROJECT}}` and `{{LEAD_MD}}`
   expanded; the prompt tells the lead to read `LEAD.md` in full.
-- Use only `DIRECTOR_{PI_BOLT,BIN,DEBUG,NO_AUTO_UPDATE,UI_SANDBOX}` for product overrides.
+- Use only `ORBIT_{PI_BOLT,BIN,DEBUG,NO_AUTO_UPDATE,UI_SANDBOX}` for product overrides.
   Keep `PI_CODING_AGENT_DIR`, Herdr, hc and XDG variables unchanged.
-- Prefix all generated messages with `Director: `. A wake-up starts with `Director: event`
-  and grants no authorization. Explicit UI actions start with `Director: the user`. An inbox
-  wake-up starts with `Director: run director-dev inbox --mine`. Reminders use the same
+- Prefix all generated messages with `Orbit: `. A wake-up starts with `Orbit: event`
+  and grants no authorization. Explicit UI actions start with `Orbit: the user`. An inbox
+  wake-up starts with `Orbit: run orbit-dev inbox --mine`. Reminders use the same
   product prefix. Brief excludes generated messages and lead prompts from user turns.
   Preserve claims, turn guards, idempotency and pending work across restarts.

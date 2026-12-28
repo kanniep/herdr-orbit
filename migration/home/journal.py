@@ -28,7 +28,7 @@ def sync_directory(path):
 
 
 def atomic_write(path, data, mode, verify):
-    fd, name = tempfile.mkstemp(dir=path.parent, prefix=".director-")
+    fd, name = tempfile.mkstemp(dir=path.parent, prefix=".orbit-")
     try:
         with os.fdopen(fd, "wb") as stream:
             stream.write(data)
@@ -126,7 +126,8 @@ def run(directory: Path, *, scope: str, root: Path, actions: list, inspect, appl
     if not isinstance(directory, Path) or not directory.is_absolute() or directory.resolve() != directory:
         raise ValueError(f"Unsafe journal location: {directory}")
     if any(p == directory or p in directory.parents for p in
-           (root / ".claudex", root / ".director", root / "data/claudex", root / "data/director")):
+           (root / ".claudex", root / ".director", root / ".orbit",
+            root / "data/claudex", root / "data/director", root / "data/orbit")):
         raise ValueError(f"Journal inside a migration target: {directory}")
     path = directory / "journal.json"
     owner = None

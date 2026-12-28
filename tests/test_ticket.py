@@ -10,8 +10,8 @@ from pathlib import Path
 
 import pytest
 
-CLI = Path(__file__).resolve().parents[1] / "mods" / "director" / "bin" / "director-ticket"
-FILE = Path(".director/tickets.json")
+CLI = Path(__file__).resolve().parents[1] / "mods" / "orbit" / "bin" / "orbit-ticket"
+FILE = Path(".orbit/tickets.json")
 STAMP = r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z"
 
 
@@ -47,7 +47,7 @@ def test_empty_project_is_read_only(tmp_path):
     assert ticket(tmp_path, "learned") == ""
     for cmd in ("show", "set", "done"):
         ticket(tmp_path, cmd, "T-1", exit_code=3)
-    assert not (tmp_path / ".director").exists()
+    assert not (tmp_path / ".orbit").exists()
 
 
 def test_add_defaults_and_format(tmp_path):
@@ -202,8 +202,8 @@ def test_conditional_rework_rechecks_other_tickets(tmp_path):
 @pytest.mark.parametrize("name", ["long-dev-" + "x" * 20, "dr-x"])
 def test_set_dev_number_from_live_terminal(tmp_path, monkeypatch, isolate_terminal, name):
     term = "dr-" + name
-    labels = {"director.project": str(tmp_path.resolve()), "director.slug": name, "director.role": "dev",
-              "director.task": "Job", "director.number": "2"}
+    labels = {"orbit.project": str(tmp_path.resolve()), "orbit.slug": name, "orbit.role": "dev",
+              "orbit.task": "Job", "orbit.number": "2"}
     info = {"name": term, "state": "live", "labels": labels}
     ticket(tmp_path, "add", "Job")
     monkeypatch.setenv("HC_INFO", json.dumps(info))
@@ -214,7 +214,7 @@ def test_set_dev_number_from_live_terminal(tmp_path, monkeypatch, isolate_termin
         assert f"(Dev #2 · {name})" in ticket(tmp_path, *cmd)
     assert json.loads(ticket(tmp_path, "board"))["tickets"][0]["dev_number"] == 2
     assert not json.loads(ticket(tmp_path, "set", "T-1", "--dev", name, "--json"))["changed"]
-    labels["director.number"] = "3"
+    labels["orbit.number"] = "3"
     monkeypatch.setenv("HC_INFO", json.dumps(info))
     assert json.loads(ticket(tmp_path, "set", "T-1", "--dev", name, "--json"))["changed"]
     monkeypatch.setenv("HC_INFO", "")
@@ -228,16 +228,16 @@ def test_set_dev_number_from_live_terminal(tmp_path, monkeypatch, isolate_termin
     assert saved["dev"] is None and saved.get("dev_number") is None
 
 
-@pytest.mark.parametrize("bad", [{"state": "exited"}, {"name": "dr-other"}, {"director.project": "/other"},
-                                  {"director.role": "lead"}, {"director.slug": "other"}, {"director.number": "0"},
-                                  {"director.number": "x"}, {"director.number": True}, None])
+@pytest.mark.parametrize("bad", [{"state": "exited"}, {"name": "dr-other"}, {"orbit.project": "/other"},
+                                  {"orbit.role": "lead"}, {"orbit.slug": "other"}, {"orbit.number": "0"},
+                                  {"orbit.number": "x"}, {"orbit.number": True}, None])
 def test_reassignment_never_inherits_a_wrong_number(tmp_path, monkeypatch, bad):
     ticket(tmp_path, "add", "Job", "--dev", "before")
     data = json.loads((tmp_path / FILE).read_text())
     data["tickets"][0]["dev_number"] = 4
     (tmp_path / FILE).write_text(json.dumps(data))
-    labels = {"director.project": str(tmp_path.resolve()), "director.slug": "after", "director.role": "dev",
-              "director.task": "Job", "director.number": "2"}
+    labels = {"orbit.project": str(tmp_path.resolve()), "orbit.slug": "after", "orbit.role": "dev",
+              "orbit.task": "Job", "orbit.number": "2"}
     info = {"name": "dr-after", "state": "live", "labels": labels}
     if bad:
         (info if "state" in bad or "name" in bad else labels).update(bad)
@@ -448,7 +448,7 @@ def test_set_preserves_user_history_and_unknown_keys(tmp_path):
     assert first["assignee"] == "user" and first["status"] == "review"
     assert first["history"] == updated["history"] + [
         {"at": first["updated_at"], "by": "lead", "field": "dev", "from": "fix-1", "to": None}]
-    assert not (tmp_path / ".director/learned.md").exists()
+    assert not (tmp_path / ".orbit/learned.md").exists()
 
 
 def test_text_changes_update_time_without_history(tmp_path):
@@ -468,7 +468,7 @@ def test_text_changes_update_time_without_history(tmp_path):
 
 def test_worktree_and_root_share_main_checkout(tmp_path):
     main = tmp_path / "main checkout"
-    work = main / ".director/worktrees/dev"
+    work = main / ".orbit/worktrees/dev"
     subprocess.run(["git", "init", "-q", main], check=True)
     subprocess.run(["git", "-C", main, "-c", "user.name=Test", "-c", "user.email=test@example.org",
                     "commit", "-qm", "base", "--allow-empty"], check=True)
@@ -478,8 +478,8 @@ def test_worktree_and_root_share_main_checkout(tmp_path):
     ticket(tmp_path, "--root", main, "add", "Shared")
     ticket(sub, "set", "T-1", "--assignee", "dev")
     assert ticket(main, "list") == "T-1  todo    dev   Shared  time in doing 0m\n"
-    learned = '# What Director learned\n\n- 2026-12-17 · "Shared": lead → dev (set by the user)\n'
-    (main / ".director/learned.md").write_text(learned)
+    learned = '# What Orbit learned\n\n- 2026-12-17 · "Shared": lead → dev (set by the user)\n'
+    (main / ".orbit/learned.md").write_text(learned)
     assert ticket(tmp_path, "learned", "--root", sub) == learned
     assert ticket(tmp_path, "add", "Two", "--root", work) == "T-2\n"
     assert len(json.loads((main / FILE).read_text())["tickets"]) == 2
@@ -560,14 +560,14 @@ def test_linked_metadata_is_refused(tmp_path):
     (outside / "learned.md").write_text("secret")
     project = tmp_path / "project"
     project.mkdir()
-    (project / ".director").symlink_to(outside)
+    (project / ".orbit").symlink_to(outside)
     for args in (("add", "X"), ("list",), ("learned",), ("set", "T-1", "--status", "done"),
                  ("board",), ("next", "--queue", str(tmp_path / "q.json"))):
         ticket(project, *args, exit_code=1)
     assert sorted(p.name for p in outside.iterdir()) == ["learned.md"]
 
-    (project / ".director").unlink()
-    (project / ".director").mkdir()
+    (project / ".orbit").unlink()
+    (project / ".orbit").mkdir()
     ticket(project, "add", "Real")
     (outside / "tickets.json").write_text((project / FILE).read_text())
     (project / FILE).unlink()
@@ -576,7 +576,7 @@ def test_linked_metadata_is_refused(tmp_path):
     ticket(project, "set", "T-1", "--status", "done", exit_code=1)
     ticket(project, "list", exit_code=1)
     assert (outside / "tickets.json").read_text() == before
-    (project / ".director/learned.md").symlink_to(outside / "learned.md")
+    (project / ".orbit/learned.md").symlink_to(outside / "learned.md")
     ticket(project, "learned", exit_code=1)
 
 
@@ -626,7 +626,7 @@ def test_stats_empty_is_read_only(tmp_path):
     assert ticket(tmp_path, "stats").splitlines() == [
         "Count 0 · median ratio n/a · suggested multiplier 1.00",
         "Flow · no done tickets"]
-    assert not (tmp_path / ".director").exists()
+    assert not (tmp_path / ".orbit").exists()
 
 
 def test_time_in_doing_excludes_pauses_across_status_changes_and_stats(tmp_path):
@@ -774,7 +774,7 @@ def test_progress_from_worktree_updates_only_matching_doing_tickets(tmp_path, sl
     main, work = tmp_path / "main", tmp_path / "dev"
     git("init", "-q", main)
     git("-C", main, "commit", "-qm", "base", "--allow-empty")
-    git("-C", main, "worktree", "add", "-qb", f"director/{slug}", work)
+    git("-C", main, "worktree", "add", "-qb", f"orbit/{slug}", work)
     if slug == "dr-fix":
         git("-C", main, "worktree", "lock", work)  # No move or branch rename is needed.
     ticket(main, "progress", "50", exit_code=1)
@@ -852,7 +852,7 @@ def test_lead_writes_label_main_checkout_without_requiring_hc(tmp_path, monkeypa
     log = isolate_terminal
     ticket(repo, "add", "No terminal")
     monkeypatch.setenv("HC_TERMINAL_ID", "t7")
-    monkeypatch.setenv("HC_INFO", '{"labels":{"director.marker":"director-lead-1"}}')
+    monkeypatch.setenv("HC_INFO", '{"labels":{"orbit.marker":"orbit-lead-1"}}')
     ticket(work, "list")
     ticket(work, "board")
     ticket(work, "add", "View", "--by", "user")
@@ -863,10 +863,10 @@ def test_lead_writes_label_main_checkout_without_requiring_hc(tmp_path, monkeypa
     ticket(work, "set", "T-3", "--status", "doing")
     assert json.loads(ticket(repo, "done", "T-3", "--json"))["changed"]
     lookup = ["get", "t7", "--json"]
-    assert log.read_text().splitlines() == (lookup + ["label", "t7", f"director.project={repo.resolve()}"]) * 3
+    assert log.read_text().splitlines() == (lookup + ["label", "t7", f"orbit.project={repo.resolve()}"]) * 3
 
     log.unlink()
-    monkeypatch.setenv("HC_INFO", '{"labels":{"director.role":"dev","director.marker":"director-lead-1"}}')
+    monkeypatch.setenv("HC_INFO", '{"labels":{"orbit.role":"dev","orbit.marker":"orbit-lead-1"}}')
     assert ticket(tmp_path, "add", "Scratch", "--root", work) == "T-4\n"
     ticket(work, "progress", "50", "--ticket", "T-4")
     monkeypatch.setenv("HC_INFO", '{"labels":{}}')
@@ -892,7 +892,7 @@ def test_separate_git_dir_and_submodule_use_their_own_checkout(tmp_path):
     assert ticket(lib, "list") == "T-1  todo    lead  Lib  time in doing 0m\n"
     assert ticket(other, "list") == "T-1  todo    lead  Other  time in doing 0m\n"
     assert (lib / FILE).exists() and (other / FILE).exists()
-    assert not (main / ".git/modules/.director").exists() and not (main / FILE).exists()
+    assert not (main / ".git/modules/.orbit").exists() and not (main / FILE).exists()
     work = tmp_path / "lib-work"
     git("-C", lib, "worktree", "add", "-q", "--detach", work)
     assert ticket(work, "list") == "T-1  todo    lead  Lib  time in doing 0m\n"
@@ -1094,7 +1094,7 @@ def test_only_user_force_now_promotes_backlog(tmp_path):
 
 
 def test_view_add_is_delivered_once(tmp_path):
-    project, queue = tmp_path / "p", tmp_path / "app/data/director/ticket-queue.json"
+    project, queue = tmp_path / "p", tmp_path / "app/data/orbit/ticket-queue.json"
     project.mkdir()
     out = view(project, queue, "add", "  Fix it  ", "--assignee", "dev")
     assert out == {"id": "T-1", "root": str(project), "changed": True,
@@ -1272,8 +1272,8 @@ def test_view_rules_and_learned(tmp_path):
     saved = json.loads((project / FILE).read_text())["tickets"][0]
     assert [(e["by"], e["field"]) for e in saved["history"]] == [("user", "title"), ("user", "detail"),
                                                                  ("user", "assignee")]
-    assert (project / ".director/learned.md").read_text() == (
-        f'# What Director learned\n\n- {saved["updated_at"][:10]} · "Job 2": lead → dev (set by the user)\n')
+    assert (project / ".orbit/learned.md").read_text() == (
+        f'# What Orbit learned\n\n- {saved["updated_at"][:10]} · "Job 2": lead → dev (set by the user)\n')
     view(project, queue, "set", "T-1", "--title", "  ", exit_code=4)
     view(project, queue, "set", "T-1", "--paused", "yes")
     assert view(project, queue, "set", "T-1", "--status", "done")["notify"]["kind"] == "close"
@@ -1342,8 +1342,8 @@ Date.now = () => clock;
 globalThis.localStorage = { getItem: () => null, setItem() {} };
 const lead = { address: "t1", status: "idle", turn: 5, state: "live" };
 const dev = { address: "t2", name: "dr-worker", status: "working", state: "live",
-  labels: { "director.role": "dev", "director.project": process.env.ROOT, "director.slug": "worker",
-    "director.task": "Fix it", "director.instance": "launch-1" } };
+  labels: { "orbit.role": "dev", "orbit.project": process.env.ROOT, "orbit.slug": "worker",
+    "orbit.task": "Fix it", "orbit.instance": "launch-1" } };
 let list = [lead, dev];
 const sends = [], interrupts = [];
 const real = (cmd, args) => new Promise((resolve) => execFile(cmd, args, (e, stdout, stderr) =>
@@ -1358,8 +1358,8 @@ globalThis.H = {
   readTextFile: async (p) => { try { return (await import("node:fs")).readFileSync(p, "utf8"); } catch { return null; } },
 };
 const { saveTicket, devTerminal } = await import(`${mod}/tickets.js`);
-const { default: Director } = await import(`${mod}/main.js`);
-const view = Object.create(Director.prototype);
+const { default: Orbit } = await import(`${mod}/main.js`);
+const view = Object.create(Orbit.prototype);
 Object.assign(view, { ready: true, inTab: () => null, leadOf: () => ({ terminal: "t1", program: { key: "pi-bolt" } }),
   folder: () => process.env.ROOT, onScreen: () => true });
 const tasks = [];
@@ -1376,7 +1376,7 @@ lead.status = "idle"; await idle(6); step("added");
 await saveTicket(root, "T-1", { priority: "now" }, null, { run });
 await idle(10); step("no turn seen");
 lead.turn++; await idle(4); step("turn moved");
-await run("python3", [`${process.env.APP}/mods/director/bin/director-ticket`, "set", "T-2", "--dev", "worker", "--root", root]);
+await run("python3", [`${process.env.APP}/mods/orbit/bin/orbit-ticket`, "set", "T-2", "--dev", "worker", "--root", root]);
 await saveTicket(root, "T-2", { status: "backlog" }, null, { run });
 lead.turn++; await idle(4); step("parked");
 await saveTicket(root, "T-2", { status: "todo" }, null, { run });
@@ -1412,7 +1412,7 @@ def test_view_and_delivery_in_node(tmp_path):
         pytest.skip("node is not installed")
     app = tmp_path / "app"
     (app / "mods").mkdir(parents=True)
-    (app / "mods/director").symlink_to(MOD)
+    (app / "mods/orbit").symlink_to(MOD)
     root = tmp_path / "project"
     root.mkdir()
     ticket(root, "add", "Imported")
@@ -1431,26 +1431,26 @@ def test_view_and_delivery_in_node(tmp_path):
     steps = {s.pop("name", None) or "error": s for s in json.loads(res.stdout.splitlines()[-1])}
     assert steps["imported"] == {"sends": [], "interrupts": []}
     assert steps["blocked"]["sends"] == []
-    assert steps["added"]["sends"] == ['Director: the user added T-2: "Fix it" (assignee dev). '
-                                       'Check the assignment in director-ticket show T-2 before dispatch. Pick it up.']
+    assert steps["added"]["sends"] == ['Orbit: the user added T-2: "Fix it" (assignee dev). '
+                                       'Check the assignment in orbit-ticket show T-2 before dispatch. Pick it up.']
     assert steps["no turn seen"]["sends"] == []  # waits for the turn of the last message (30 s at most)
-    assert steps["turn moved"]["sends"] == ['Director: the user forced T-1 now: "Imported" (assignee lead). '
-                                            'Check the assignment in director-ticket show T-1 before dispatch. '
+    assert steps["turn moved"]["sends"] == ['Orbit: the user forced T-1 now: "Imported" (assignee lead). '
+                                            'Check the assignment in orbit-ticket show T-1 before dispatch. '
                                             'Do it before anything else.']
     assert steps["parked"]["interrupts"] == []
     assert "Its dev was not interrupted; leave the ticket and its dev alone" in steps["parked"]["sends"][0]
     assert steps["promoted"] == steps["added"]
     assert steps["pause interrupted"]["interrupts"] == [["interrupt", "t2"]]
     assert "Its dev was interrupted;" in steps["pause interrupted"]["sends"][0]
-    assert steps["resumed"]["sends"][0].startswith("Director: the user resumed T-2")
+    assert steps["resumed"]["sends"][0].startswith("Orbit: the user resumed T-2")
     assert steps["dev replaced"]["interrupts"] == []
     assert "No running dev was found for it;" in steps["dev replaced"]["sends"][0]
     assert "could not be verified" in steps["unverified"]["sends"][-1]
     assert steps["unverified"]["interrupts"] == []
     assert steps["error"]["error"] == "T-2 paused; its dev's terminal changed, so nothing was interrupted"
-    assert steps["sent, turn missed"]["sends"][0].startswith("Director: the user forced T-1 now")
+    assert steps["sent, turn missed"]["sends"][0].startswith("Orbit: the user forced T-1 now")
     assert steps["before 30 s"]["sends"] == []
-    assert steps["recovered"]["sends"] == ['Director: the user closed T-2: "Fix it". Stop working on it: stop its dev, '
+    assert steps["recovered"]["sends"] == ['Orbit: the user closed T-2: "Fix it". Stop working on it: stop its dev, '
                                            'remove its worktree once its work is merged; ask the user before dropping '
                                            'unmerged work.']
     assert steps["nothing left"] == {"sends": [], "interrupts": []}
@@ -1468,7 +1468,7 @@ def ask(root, *extra, exit_code=0):
 def decision_settings(tmp_path, monkeypatch):
     home = tmp_path / "app"
     monkeypatch.setenv("HERDR_APP_HOME", str(home))
-    state = home / "data/director/state.json"
+    state = home / "data/orbit/state.json"
     state.parent.mkdir(parents=True)
     ticket(tmp_path, "add", "Export")
 
@@ -1486,7 +1486,7 @@ def test_delegated_question_refuses_atomically_and_fails_safe(tmp_path, decision
     ask(tmp_path, "--wait", "--category", "product,public", exit_code=4)
     ask(tmp_path, "--wait", "--category", "typo", exit_code=1)
     ask(tmp_path, "--wait", "--category", "product,", exit_code=1)
-    groups = runpy.run_path(str(CLI.with_name("director-dev")))["DECISION_GROUPS"]
+    groups = runpy.run_path(str(CLI.with_name("orbit-dev")))["DECISION_GROUPS"]
     state = decision_settings("auto", **{k: True for group in groups.values() for k in group})
     for extra in [(), ("--category", "public"), ("--wait",), ("--wait", "--category", "git_history,public"),
                   ("--wait", "--category", "investigations"), ("--wait", "--category", "integration"),
@@ -1720,7 +1720,7 @@ def test_ticket_kind_legacy_and_edits(tmp_path):
 def investigation(tmp_path):
     ticket(tmp_path, "add", "Trace", "--kind", "investigation", "--dev", "trace",
            "--assignee", "dev", "--status", "review")
-    run = tmp_path / ".director/runs/trace"
+    run = tmp_path / ".orbit/runs/trace"
     run.mkdir(parents=True)
     path = run / "audit notes.md"
     path.write_text("# Evidence")

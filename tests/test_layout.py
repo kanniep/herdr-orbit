@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-spec = importlib.util.spec_from_file_location("layout", Path(__file__).parents[1] / "mods/director/layout.py")
+spec = importlib.util.spec_from_file_location("layout", Path(__file__).parents[1] / "mods/orbit/layout.py")
 layout = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(layout)
 TREE = json.dumps({"children": [
@@ -47,7 +47,7 @@ def host(tmp_path, monkeypatch):
         if args[0] == "--version":
             return "herdr-app " + h.version
         if args[0] == "status":
-            broken = h.fail == "verify" and h.active.startswith("director-")
+            broken = h.fail == "verify" and h.active.startswith("orbit-")
             return json.dumps(dict(layout=h.active, errors=["error"] if broken else []))
         assert args[0] == "do"
         cmd, arg = args[1], json.loads(args[2])
@@ -84,11 +84,11 @@ def test_color_hooks_wrap_only_exact_stock_image_builders():
     pane = (b"p.tint ? svg(p.icon).size(size).flex_none().text_color(color)"
             b" : image(p.icon).w(size).h(size).flex_none()")
     tabs = b"program.tint ? svg(program.icon).size(14).text_color(%s) : image(program.icon).size(14)"
-    assert b"p.directorIcon?.() ?? image(p.icon)" in layout.patch("pane", pane + PANE)
+    assert b"p.orbitIcon?.() ?? image(p.icon)" in layout.patch("pane", pane + PANE)
     patched = layout.patch("tabs", TABS + tabs % b"ink" + tabs % b"t.muted")
-    assert patched.count(b"program.directorIcon?.() ?? image(program.icon)") == 2
+    assert patched.count(b"program.orbitIcon?.() ?? image(program.icon)") == 2
     for kind, raw in [("pane", PANE + pane * 2), ("tabs", TABS + tabs % b"custom")]:
-        assert b".directorIcon" not in layout.patch(kind, raw)
+        assert b".orbitIcon" not in layout.patch(kind, raw)
 
 
 def test_round_trip_restart_and_uninstall(host):
@@ -99,7 +99,7 @@ def test_round_trip_restart_and_uninstall(host):
     paths = host.paths(record)
     assert record["name"] == host.active
     assert (paths["tabs"] / "accent.js").read_bytes() == Path(layout.__file__).with_name("accent.js").read_bytes()
-    assert paths["tabs"].joinpath("main.js").read_text().count("director.picture") == 2
+    assert paths["tabs"].joinpath("main.js").read_text().count("orbit.picture") == 2
     assert "label(tab, lead)" in paths["tabs"].joinpath("main.js").read_text()
     assert "const st = p.status;" in paths["pane"].joinpath("main.js").read_text()
     assert host.main.read_bytes() == TREE
@@ -122,7 +122,7 @@ def test_failed_clone_restores_main(host, fail):
         host.run("enable")
     assert host.active == "main" and not host.manifest.exists()
     assert json.loads(host.settings.read_text()) == before
-    assert not list(host.home.glob("*/director-*"))
+    assert not list(host.home.glob("*/orbit-*"))
 
 
 def test_personal_unknown_or_edited_layout_is_untouched(host):
@@ -180,15 +180,15 @@ def test_interrupted_switch_recovers_from_disk(host, monkeypatch):
         m.setattr(layout.time, "sleep", interrupt)
         with pytest.raises(KeyboardInterrupt):
             host.run("enable")
-    assert host.active.startswith("director-")
+    assert host.active.startswith("orbit-")
     assert not host.run("status")["enabled"]
     assert host.active == "main" and host.settings.read_bytes() == before
-    assert not host.manifest.exists() and not list(host.home.glob("*/director-*"))
+    assert not host.manifest.exists() and not list(host.home.glob("*/orbit-*"))
 
 
 def test_mod_props_only_in_the_correct_local_space(monkeypatch):
-    def block(pane, mod="director", **props):
-        return dict(id=pane, type="block", title="Director Board", content=dict(mod=mod, props=props))
+    def block(pane, mod="orbit", **props):
+        return dict(id=pane, type="block", title="Orbit Board", content=dict(mod=mod, props=props))
 
     root = dict(children=[block("bar", space="s"), block("panel", space="s", part="files"),
                           block("other", mod="terminal", space="s"), block("launcher"),
@@ -299,7 +299,7 @@ def test_deleted_original_requires_explicit_fallback(studio):
     assert h.run("status")["missing"]
     with pytest.raises(ValueError, match="deleted"):
         h.run("disable")
-    assert h.active.startswith("director-")
+    assert h.active.startswith("orbit-")
     h.run("disable-main")
     assert h.active == "main" and not h.manifest.exists()
 
@@ -327,7 +327,7 @@ def test_personal_rollback_and_uninstall(studio, monkeypatch):
     shared.write_text(json.dumps(dict(layout=h.active)))
     layout.main(h.home, "uninstall")
     assert json.loads(shared.read_text())["layout"] == "studio"
-    assert h.settings.read_bytes() == before and not list(h.home.glob("*/director-*"))
+    assert h.settings.read_bytes() == before and not list(h.home.glob("*/orbit-*"))
 
 
 def test_interrupted_personal_clone_with_deleted_source(studio, monkeypatch):
@@ -347,7 +347,7 @@ def test_interrupted_personal_clone_with_deleted_source(studio, monkeypatch):
     h.layout_path("studio").unlink()
     assert h.run("status")["missing"]
     h.run("disable-main")
-    assert h.active == "main" and not h.manifest.exists() and not list(h.home.glob("*/director-*"))
+    assert h.active == "main" and not h.manifest.exists() and not list(h.home.glob("*/orbit-*"))
 
 
 def test_edit_during_refresh_keeps_the_whole_previous_copy(studio, monkeypatch):

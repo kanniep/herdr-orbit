@@ -11,7 +11,7 @@ from migration.home import journal
 
 def transaction(lab, *, actions=None, **options):
     adapter = home.Adapter(lab.app)
-    return home.run(lab.data.parent / ".director-migration", scope="home", root=lab.app,
+    return home.run(lab.data.parent / ".orbit-migration", scope="home", root=lab.app,
                     actions=actions or [], inspect=adapter.inspect, apply=adapter.apply,
                     check=options.pop("check", lambda: None), **options)
 
@@ -21,7 +21,7 @@ def test_home_round_trip(lab):
     shared.write_text(' { "claudex.rev" : 8, "unknown" : "private test value", "claudex.editor.wrap": true }\n')
     store = next(lab.data.glob("store-*.json"))
     original = json.loads(store.read_text())
-    root = lab.data.parent / "director"
+    root = lab.data.parent / "orbit"
     before = lab.inventory(lab.app)
     inode = lab.data.stat().st_ino
     ops = home.plan(lab.app)
@@ -32,15 +32,15 @@ def test_home_round_trip(lab):
     assert record["phase"] == "committed"
     assert not lab.data.exists() and root.stat().st_ino == inode
     converted = json.loads((root / store.name).read_text())
-    assert converted["director.layout"] == "director-8"
-    assert converted["director.files.view"] == original["claudex.files.view"]
-    assert converted["director.panes"] == original["claudex.panes"]
-    assert converted["director.tickets.view." + str(lab.root)] == original["claudex.tickets.view." + str(lab.root)]
+    assert converted["orbit.layout"] == "orbit-8"
+    assert converted["orbit.files.view"] == original["claudex.files.view"]
+    assert converted["orbit.panes"] == original["claudex.panes"]
+    assert converted["orbit.tickets.view." + str(lab.root)] == original["claudex.tickets.view." + str(lab.root)]
     assert converted["unrelated"] == "claudex"
-    assert json.loads(shared.read_text()) == {"director.rev": 8, "unknown": "private test value",
-                                              "director.editor.wrap": True}
+    assert json.loads(shared.read_text()) == {"orbit.rev": 8, "unknown": "private test value",
+                                              "orbit.editor.wrap": True}
     assert home.plan(lab.app) == []
-    journal = root.parent / ".director-migration/journal.json"
+    journal = root.parent / ".orbit-migration/journal.json"
     assert stat.S_IMODE(journal.stat().st_mode) == 0o600
     assert stat.S_IMODE(journal.parent.stat().st_mode) == 0o700
     stamp = journal.stat().st_mtime_ns
@@ -49,7 +49,7 @@ def test_home_round_trip(lab):
     assert transaction(lab, reverse=True)["phase"] == "rolled_back"
     assert transaction(lab, reverse=True, check=lambda: pytest.fail("unexpected undo"))["phase"] == "rolled_back"
     restored = lab.inventory(lab.app)
-    assert {k: v for k, v in restored.items() if not k.startswith("data/.director-migration")} == before
+    assert {k: v for k, v in restored.items() if not k.startswith("data/.orbit-migration")} == before
 
 
 @pytest.mark.parametrize("point", ["intent", "applied", "done", "undo_intent", "undo_applied", "undone"])
@@ -94,7 +94,7 @@ def test_writer_appears_between_steps(lab):
 
     with pytest.raises(BlockingIOError):
         transaction(lab, actions=home.plan(lab.app), check=check)
-    store = next((lab.data.parent / "director").glob("store-*.json"))
+    store = next((lab.data.parent / "orbit").glob("store-*.json"))
     store.write_text('{"custom":true}')
     with pytest.raises(ValueError, match="conflict"):
         transaction(lab)
@@ -103,7 +103,7 @@ def test_writer_appears_between_steps(lab):
 
 def test_reject_bad_journal_and_changed_root(lab):
     record = transaction(lab, actions=home.plan(lab.app))
-    path = lab.data.parent / ".director-migration/journal.json"
+    path = lab.data.parent / ".orbit-migration/journal.json"
     with pytest.raises(ValueError):
         transaction(lab, actions=[record["steps"][0]["action"]])
     for change in ({"version": 2}, {"scope": "project"}, {"identity": {"dev": 1, "ino": 0}},
@@ -118,13 +118,13 @@ def test_reject_bad_journal_and_changed_root(lab):
 
 
 def test_conflicts_and_untrusted_paths(lab, monkeypatch):
-    dst = lab.data.parent / "director"
+    dst = lab.data.parent / "orbit"
     dst.mkdir()
     with pytest.raises(ValueError):
         home.plan(lab.app)
     dst.rmdir()
     shared = lab.app / "shared.json"
-    shared.write_text('{"director.rev":2,"claudex.rev":1}')
+    shared.write_text('{"orbit.rev":2,"claudex.rev":1}')
     with pytest.raises(ValueError):
         home.plan(lab.app)
     shared.unlink()
@@ -177,7 +177,7 @@ def test_gate_scopes_and_returned_shell(lab):
     {"complete": False}, {"complete": 1}, {"window_closed": False}, {"stale": True},
     {"leads": None}, {"terminals": [{}]}, {"blockers": [{}]},
     {"leads": {"t7": {"project": "/demo"}}},
-    {"terminals": [{"address": "t2", "state": "live", "labels": {"director.role": "dev"}}]},
+    {"terminals": [{"address": "t2", "state": "live", "labels": {"orbit.role": "dev"}}]},
 ])
 def test_gate_defers_unverified_home(tmp_path, fields):
     with pytest.raises(BlockingIOError):
@@ -219,7 +219,7 @@ def test_journal_never_replays_a_completed_prefix(lab):
             raise RuntimeError
 
     def run(**kwargs):
-        return home.run(lab.root / ".git/director-migration", root=lab.root, scope="project",
+        return home.run(lab.root / ".git/orbit-migration", root=lab.root, scope="project",
                         inspect=inspect, apply=apply, check=lambda: None, **kwargs)
 
     with pytest.raises(RuntimeError):
@@ -239,8 +239,8 @@ def test_preserve_json_bytes_and_reject_tampered_patch(lab):
     adapter = home.Adapter(lab.app)
     adapter.apply(operations[0], reverse=False)
     adapter.apply(operations[1], reverse=False)
-    moved = lab.data.parent / "director" / store.name
-    assert moved.read_bytes() == b' { "director.layout" : "director-8", "director.files" : "do not edit" }\n'
+    moved = lab.data.parent / "orbit" / store.name
+    assert moved.read_bytes() == b' { "orbit.layout" : "orbit-8", "orbit.files" : "do not edit" }\n'
     adapter.apply(operations[1], reverse=True)
     assert moved.read_bytes() == original
     operations[1]["args"]["changes"][0][2] = "YQ=="

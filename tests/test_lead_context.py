@@ -6,7 +6,7 @@ import subprocess
 import pytest
 
 
-BIN = Path(__file__).resolve().parents[1] / "mods/director/bin"
+BIN = Path(__file__).resolve().parents[1] / "mods/orbit/bin"
 
 
 def git(cwd, *args):
@@ -24,7 +24,7 @@ def project(tmp_path):
     git(root, "add", "README.md")
     git(root, "commit", "-qm", "init")
     home = tmp_path / "home"
-    (home / ".config/herdr-app/data/director").mkdir(parents=True)
+    (home / ".config/herdr-app/data/orbit").mkdir(parents=True)
     return type("Project", (), {"root": root, "home": home, "tmp": tmp_path})
 
 
@@ -33,7 +33,7 @@ def dev(project, *args, cwd=None, check=True, **extra):
     for name in ("PI_CODING_AGENT_DIR", "PI_SAWTOOTH_MEMORY_DIR", "PI_SAWTOOTH_MEMORY_DISABLE", "HC_TERMINAL_ID"):
         env.pop(name, None)
     env.update(extra)
-    res = subprocess.run(["python3", str(BIN / "director-dev"), *args], cwd=cwd or project.root,
+    res = subprocess.run(["python3", str(BIN / "orbit-dev"), *args], cwd=cwd or project.root,
                          env=env, text=True, capture_output=True)
     if check and res.returncode != 0:
         raise AssertionError(res.stderr or res.stdout)
@@ -46,8 +46,8 @@ def test_empty_context_does_not_create_metadata(project):
     assert data["state"] is None and data["memory"] is None
     assert data["instructions"] == data["pi_memory"] == []
     assert not data["instructions_truncated"]
-    assert "pi-sawtooth" in data["reminder"] and "director-ticket learned" in data["reminder"]
-    assert not (p.root / ".director").exists()
+    assert "pi-sawtooth" in data["reminder"] and "orbit-ticket learned" in data["reminder"]
+    assert not (p.root / ".orbit").exists()
 
 
 def test_context_discovers_sawtooth_memory_and_instructions_from_worktree(project):
@@ -64,7 +64,7 @@ def test_context_discovers_sawtooth_memory_and_instructions_from_worktree(projec
     (p.root / "AGENTS.md").write_text("repo agents\n")
     (p.root / "CLAUDE.md").write_text("repo claude\n")
     wt = p.tmp / "wt"
-    git(p.root, "worktree", "add", "-q", "-b", "director/wt", str(wt))
+    git(p.root, "worktree", "add", "-q", "-b", "orbit/wt", str(wt))
 
     data = json.loads(dev(p, "context", "--json", cwd=wt).stdout)
     assert [x["path"] for x in data["pi_memory"]] == [str(ledger), str(mem)]
@@ -84,7 +84,7 @@ def test_custom_shared_instructions_replace_defaults_and_cap_at_twelve(project):
         f = p.root / f"note-{i}.md"
         f.write_text(f"note {i}\n")
         files.append(f.name)
-    cfg = p.home / ".config/herdr-app/data/director/config.json"
+    cfg = p.home / ".config/herdr-app/data/orbit/config.json"
     cfg.write_text(json.dumps({"shared_instructions": files}))
 
     data = json.loads(dev(p, "context", "--json").stdout)
@@ -99,33 +99,33 @@ def test_custom_shared_instructions_replace_defaults_and_cap_at_twelve(project):
 def test_state_and_legacy_memory_readonly_with_private_gitignore(project):
     p = project
     assert dev(p, "state", "--show").stdout == ""
-    assert not (p.root / ".director").exists()
+    assert not (p.root / ".orbit").exists()
 
-    # Removed director-dev memory subcommand is rejected; durable facts live in pi-sawtooth.
+    # Removed orbit-dev memory subcommand is rejected; durable facts live in pi-sawtooth.
     assert dev(p, "memory", "show", check=False).returncode != 0
 
     handoff = p.tmp / "state.md"
     handoff.write_text("Active: t1\nNext: review\n")
-    leads = p.home / ".config/herdr-app/data/director/leads.json"
+    leads = p.home / ".config/herdr-app/data/orbit/leads.json"
     leads.write_text(json.dumps({"t9": {"root": str(p.root), "engine": "pi-bolt"}}))
     wt = p.tmp / "wt"
-    git(p.root, "worktree", "add", "-q", "-b", "director/wt", str(wt))
+    git(p.root, "worktree", "add", "-q", "-b", "orbit/wt", str(wt))
     dev(p, "state", "--file", str(handoff), cwd=wt, HC_TERMINAL_ID="t9")
 
-    # Pre-existing migrated .director/memory.md remains visible read-only in context.
-    legacy = p.root / ".director/memory.md"
+    # Pre-existing migrated .orbit/memory.md remains visible read-only in context.
+    legacy = p.root / ".orbit/memory.md"
     legacy.write_text("Migrated legacy preference\n")
 
     shown = dev(p, "state", "--show").stdout
     assert "engine: pi-bolt\n\nActive: t1\nNext: review\n" in shown
-    assert (p.root / ".director/lead-state.md").stat().st_mode & 0o777 == 0o600
+    assert (p.root / ".orbit/lead-state.md").stat().st_mode & 0o777 == 0o600
     assert git(p.root, "status", "--porcelain") == ""
 
     data = json.loads(dev(p, "context", "--json").stdout)
     assert "Active: t1" in data["state"]["text"]
     assert data["memory"]["text"] == "Migrated legacy preference\n"
     printed = dev(p, "context").stdout
-    assert "## Legacy .director/memory.md (read-only)" in printed
+    assert "## Legacy .orbit/memory.md (read-only)" in printed
 
 
 def test_context_truncates_and_rejects_symlinks_or_tracked_targets(project):
@@ -142,10 +142,10 @@ def test_context_truncates_and_rejects_symlinks_or_tracked_targets(project):
     too_big.write_text("x" * 8192)
     assert dev(p, "state", "--file", str(too_big), check=False).returncode == 1
 
-    tracked = p.root / ".director/lead-state.md"
+    tracked = p.root / ".orbit/lead-state.md"
     tracked.parent.mkdir(exist_ok=True)
     tracked.write_text("tracked\n")
-    git(p.root, "add", "-f", ".director/lead-state.md")
+    git(p.root, "add", "-f", ".orbit/lead-state.md")
     small = p.tmp / "ok.md"
     small.write_text("ok\n")
     res = dev(p, "state", "--file", str(small), check=False)
@@ -172,8 +172,8 @@ def test_context_excludes_session_snapshots_and_collapses_superseded_slots(proje
     for i in range(15):
         sess = slug_dir / f"20261228-12{i:04d}-sess.md"
         sess.write_text(
-            f"---\nid: s{i}\ntype: session\nbranch: director/dev-{i:02d}\ntags: [handoff, auto-handoff]\n"
-            f"title: Handoff (director/dev-{i:02d})\n---\n\nEphemeral dev trajectory {i}.\n"
+            f"---\nid: s{i}\ntype: session\nbranch: orbit/dev-{i:02d}\ntags: [handoff, auto-handoff]\n"
+            f"title: Handoff (orbit/dev-{i:02d})\n---\n\nEphemeral dev trajectory {i}.\n"
         )
 
     data = json.loads(dev(p, "context", "--json").stdout)
@@ -197,7 +197,7 @@ def test_dev_feed_isolates_sawtooth_overlay_and_seeds_only_durable_facts(project
         "---\nid: h1\ntype: session\nbranch: main\ntags: [handoff]\ntitle: Handoff (main)\n---\n\nLead baton.\n"
     )
     wt = p.tmp / "wt-dev1"
-    git(p.root, "worktree", "add", "-q", "-b", "director/dev1", str(wt))
+    git(p.root, "worktree", "add", "-q", "-b", "orbit/dev1", str(wt))
 
     probe = (
         "import json, os; print(json.dumps({"

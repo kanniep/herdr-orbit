@@ -6,9 +6,9 @@ import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
 import { test } from "node:test";
 
-const devTool = fileURLToPath(new URL("../mods/director/bin/director-dev", import.meta.url));
-const source = readFileSync(new URL("../mods/director/main.js", import.meta.url), "utf8")
-  .replace(/^import {.*$/gm, "").replace("export default class", "class") + "\nreturn { Director, live, engineIn };";
+const devTool = fileURLToPath(new URL("../mods/orbit/bin/orbit-dev", import.meta.url));
+const source = readFileSync(new URL("../mods/orbit/main.js", import.meta.url), "utf8")
+  .replace(/^import {.*$/gm, "").replace("export default class", "class") + "\nreturn { Orbit, live, engineIn };";
 const TRUE = ["/usr/bin/true", "/bin/true"].find(existsSync);
 
 // The mod types text as no terminal: env -u HC_TERMINAL_ID -u HC_SCOPE hc <args>, never with Herdr's inherited id.
@@ -21,12 +21,12 @@ function fixture(t) {
   const home = mkdtempSync(realpathSync(tmpdir()) + "/lead-");
   t.after(() => rmSync(home, { recursive: true, force: true }));
   const root = home + "/main repo", folder = home + "/other's tree/sub";
-  const app = home + "/app's home", data = app + "/data/director", mod = app + "/mods/director", bin = mod + "/bin";
+  const app = home + "/app's home", data = app + "/data/orbit", mod = app + "/mods/orbit", bin = mod + "/bin";
   const state = data + "/state.json", config = data + "/config.json", log = home + "/log";
   for (const dir of [root, bin, data + "/lead", mod + "/lead"]) mkdirSync(dir, { recursive: true });
   const env = { HOME: home, SHELL: TRUE, PATH: home + ":/usr/bin:/bin", HERDR_APP_HOME: app,
     GIT_CONFIG_NOSYSTEM: "1", LOG: log };
-  const sandbox = (s) => s.replaceAll("/tmp/director.", home + "/director.");
+  const sandbox = (s) => s.replaceAll("/tmp/orbit.", home + "/orbit.");
   const exec = (command, args) => {
     assert.notEqual(command, "hc");
     const result = spawnSync(command, args.map(sandbox), { env, cwd: home, encoding: "utf8" });
@@ -47,20 +47,20 @@ function fixture(t) {
   writeFileSync(home + "/pi-bolt", `#!/usr/bin/python3
 import json, os, sys, subprocess
 tools = [subprocess.check_output([name], text=True).strip() for name in
-         ["director-dev", "director-ticket", "director-restart-lead", "director-issue"]]
+         ["orbit-dev", "orbit-ticket", "orbit-restart-lead", "orbit-issue"]]
 with open(os.environ["LOG"], "a") as log:
     print(json.dumps(dict(args=sys.argv[1:], cwd=os.getcwd(), tools=tools, env=dict(os.environ))), file=log)
 sys.exit(1 if "--session" in sys.argv else 0)
 `, { mode: 0o700 });
-  writeFileSync(bin + "/director-dev", `import runpy
+  writeFileSync(bin + "/orbit-dev", `import runpy
 if __name__ == "__main__":
     print("dev")
 else:
     globals().update(runpy.run_path(${JSON.stringify(devTool)}))
 `);
   for (const name of ["ticket", "restart-lead", "issue"])
-    writeFileSync(bin + "/director-" + name, 'print("' + name + '")');
-  writeFileSync(bin + "/director-status", `import json, sys
+    writeFileSync(bin + "/orbit-" + name, 'print("' + name + '")');
+  writeFileSync(bin + "/orbit-status", `import json, sys
 print(json.dumps({"args":sys.argv[1:], "t":{"engine":"pi-bolt","session_id":"test-session"}}))
 `);
   const pane = { tab: "tab", pane: "p", terminal: "t", program: { shell: true } }, sent = [], pub = {};
@@ -76,7 +76,7 @@ print(json.dumps({"args":sys.argv[1:], "t":{"engine":"pi-bolt","session_id":"tes
       probe.afterKeys?.(term);
     } else {
       assert.match(args[2], /^bash -c '/);
-      const dir = sandbox(args[2].match(/\/tmp\/director\.\w+/)[0]);
+      const dir = sandbox(args[2].match(/\/tmp\/orbit\.\w+/)[0]);
       if (pane.failSend) return { code: 1 };
       if (pane.dropSend) return { code: 0 };
       ok("/bin/sh", "-c", args[2]);
@@ -106,11 +106,11 @@ print(json.dumps({"args":sys.argv[1:], "t":{"engine":"pi-bolt","session_id":"tes
     },
     shared: (key) => pub[key], setShared: (key, val) => { pub[key] = val; }, Date: { now: () => now },
     panes: () => [pane], terminals: () => [term], localStorage: { setItem() {} }, run() {} };
-  const { Director, live, engineIn } = Function(...Object.keys(stubs), source)(...Object.values(stubs));
+  const { Orbit, live, engineIn } = Function(...Object.keys(stubs), source)(...Object.values(stubs));
   const view = (part = "main") => {
     const data = { bar: { tab: "tab" } };
     if (part === "main") live.set("s", data);
-    return Object.assign(new Director(), { part, ready: true, folder: () => folder, live: data, spaceId: "s",
+    return Object.assign(new Orbit(), { part, ready: true, folder: () => folder, live: data, spaceId: "s",
       owned: { lead: { tab: "tab", pane: "p", terminal: "t", created: 1, marker: "lead-marker" } },
       inTab: () => [pane], onScreen: () => true, space: () => ({ id: "s" }), config: {}, stateFile: {} });
   };
@@ -189,10 +189,10 @@ test("Pi-Bolt base command follows env, project, longest rule and config precede
   writeFileSync(f.config, JSON.stringify({ "pi-bolt": "pi-bolt --config" }));
   assert.ok(await v.loadSettings(), v.settingsError);
   assert.deepEqual(v.leadBase.argv, ["pi-bolt", "--config"]);
-  f.env.DIRECTOR_PI_BOLT = "pi-bolt --from-env";
+  f.env.ORBIT_PI_BOLT = "pi-bolt --from-env";
   assert.ok(await v.loadSettings(), v.settingsError);
   assert.deepEqual(v.leadBase.argv, ["pi-bolt", "--from-env"]);
-  f.env.DIRECTOR_PI_BOLT = "";
+  f.env.ORBIT_PI_BOLT = "";
   assert.ok(await v.loadSettings(), v.settingsError);
   assert.deepEqual(v.leadBase.argv, ["pi-bolt", "--config"]);
 });
@@ -374,13 +374,13 @@ test("engineIn recognizes Herdr --herdr-pi app name and fresh launches never reu
   assert.notEqual(flagValue(first.args, "--session-id"), flagValue(second.args, "--session-id"));
 
   // env VAR=val pi-bolt is not flagged as a wrapper.
-  f.env.DIRECTOR_PI_BOLT = "FOO=1 pi-bolt";
+  f.env.ORBIT_PI_BOLT = "FOO=1 pi-bolt";
   assert.ok(await v.loadSettings(), v.settingsError);
   assert.doesNotMatch(v.leadCommand(v.roles(), null, true), /--wrapper/);
 });
 
 test("modelPicker respects per-model efforts and clears effort for non-reasoning models", async () => {
-  const { modelPicker } = await import("../mods/director/terms.js");
+  const { modelPicker } = await import("../mods/orbit/terms.js");
   const catalog = {
     models: [
       { id: "p/think", label: "Think", efforts: ["off", "low", "high"] },

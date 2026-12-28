@@ -19,7 +19,7 @@ def folder(lab):
 
 
 def plan(root):
-    return project.plan(root, stage=root / ".director-stage-test")
+    return project.plan(root, stage=root / ".orbit-stage-test")
 
 
 def token(meta):
@@ -31,7 +31,7 @@ def token(meta):
 
 
 def test_review_and_exact_undo(lab, folder):
-    old, new = folder / ".claudex", folder / ".director"
+    old, new = folder / ".claudex", folder / ".orbit"
     run = old / "runs/trace"
     report = run / "report.json"
     manifest = json.loads(report.read_bytes())
@@ -108,7 +108,7 @@ def test_late_changes_and_tampered_action(folder):
     adapter.apply(report, reverse=False)
     invalid = dict(tickets, args=dict(tickets["args"], file="../other"))
     assert adapter.inspect(invalid) == "conflict"
-    evidence = folder / ".director/runs/trace/audit notes.md"
+    evidence = folder / ".orbit/runs/trace/audit notes.md"
     evidence.write_text("changed after plan")
     for step, reverse in ((tickets, False), (report, True)):
         assert adapter.inspect(step) == "conflict"

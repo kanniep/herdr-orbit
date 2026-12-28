@@ -1,38 +1,38 @@
-// UI sandbox harness (scripts/ui-sandbox open …), installed only in the sandbox's HERDR_APP_HOME as mods/director-uitest.
-// Herdr has no command that clicks inside a mod, so this opens Director's own views (the real main.js, files.js and
+// UI sandbox harness (scripts/ui-sandbox open …), installed only in the sandbox's HERDR_APP_HOME as mods/orbit-uitest.
+// Herdr has no command that clicks inside a mod, so this opens Orbit's own views (the real main.js, files.js and
 // tickets.js, unchanged) in states that only a click reaches: a ticket form, an agent's detail, the Changelog, and
-// the Director Board (its own tab in Director, shown here in a dialog so no tab is opened).
+// the Orbit Board (its own tab in Orbit, shown here in a dialog so no tab is opened).
 // scripts/ui-sandbox splits a short-lived opener pane (props {opener: true}); the opener reads
-// data/director-uitest/next.json, opens the dialog it describes, and the script closes the opener pane.
+// data/orbit-uitest/next.json, opens the dialog it describes, and the script closes the opener pane.
 import { div, image } from "gpui-kit";
 import { props, readTextFile, appHome, openOverlay, closeOverlay, exec } from "herdr";
 import { h_flex, v_flex } from "gpui-base";
-import { directorTheme } from "./theme.js";
-import { radius, type } from "./director.js";
+import { orbitTheme } from "./theme.js";
+import { radius, type } from "./orbit.js";
 import { initControls, releaseControls, button, iconButton, navTab, badge, chip, countPill, statusPill, sectionLabel, card, panelHeader, progressBar, agentTile, emptyState, toast, data } from "./components.js";
-import Director from "./director-main.js";
+import Orbit from "./orbit-main.js";
 
-const updates = globalThis[Symbol.for("director.updates")] ??= {};
+const updates = globalThis[Symbol.for("orbit.updates")] ??= {};
 
-export default class UiTest extends Director {
+export default class UiTest extends Orbit {
   init(p, cx) {
     const P = props() || {};
     if (P.opener) {
       this.opener = true;
       cx.spawn(async () => {
         let next = {};
-        try { next = JSON.parse(await readTextFile(`${appHome()}/data/director-uitest/next.json`)) || {}; } catch {}
+        try { next = JSON.parse(await readTextFile(`${appHome()}/data/orbit-uitest/next.json`)) || {}; } catch {}
         const base = { space: next.space, folder: next.folder, uitest: next };
         if (next.view === "gallery") {
-          openOverlay({ mod: "director-uitest", kind: "dialog", width: 900, height: 0.88, props: { ...base, part: "gallery" } });
+          openOverlay({ mod: "orbit-uitest", kind: "dialog", width: 900, height: 0.88, props: { ...base, part: "gallery" } });
         } else if (next.view === "board") {
-          openOverlay({ mod: "director-uitest", kind: "dialog", width: next.width || 0.96, height: next.height || 0.94,
+          openOverlay({ mod: "orbit-uitest", kind: "dialog", width: next.width || 0.96, height: next.height || 0.94,
             props: { ...base, part: "board" } });
         } else if (next.view === "files") {
-          openOverlay({ mod: "director-uitest", kind: "dialog", width: next.width || 352, height: next.height || 0.9,
+          openOverlay({ mod: "orbit-uitest", kind: "dialog", width: next.width || 352, height: next.height || 0.9,
             props: { ...base, part: "files" } });
         } else {
-          openOverlay({ mod: "director-uitest", kind: "dialog", width: 0.9, height: 0.86, props: { ...base, part: "settings" } });
+          openOverlay({ mod: "orbit-uitest", kind: "dialog", width: 0.9, height: 0.86, props: { ...base, part: "settings" } });
         }
         if (P.overlay) closeOverlay(P.overlay);
       });
@@ -66,7 +66,7 @@ export default class UiTest extends Director {
         if (!updates.releases && !this.loadingNotes) {
           this.loadingNotes = true;
           cx.spawn(async (cx) => {
-            const r = await exec("python3", [`${appHome()}/mods/director/bin/director-update`, "changelog"], { timeout: 60000 });
+            const r = await exec("python3", [`${appHome()}/mods/orbit/bin/orbit-update`, "changelog"], { timeout: 60000 });
             try { updates.releases = JSON.parse(r.stdout).releases; } catch { updates.releases = []; }
             cx.notify();
           });
@@ -85,7 +85,7 @@ export default class UiTest extends Director {
       }
     }
     if (this.part === "board") {
-      // Director polls a Board only while its tab is visible: in a dialog, keep it mounted and polled here.
+      // Orbit polls a Board only while its tab is visible: in a dialog, keep it mounted and polled here.
       this.syncBoard(cx, true);
       const tickets = this.board;
       if (!tickets?.items) return;
@@ -123,13 +123,13 @@ export default class UiTest extends Director {
 
   render(cx) {
     if (!this.gallery) return this.opener ? div() : super.render(cx);
-    const t = directorTheme(cx, this.reduce);
+    const t = orbitTheme(cx, this.reduce);
     const row = () => h_flex().items_center().gap(12).flex_wrap();
     const toggle = (_, cx) => { this.reduce = !this.reduce; cx.notify(); };
     const activate = (_, cx) => { this.saved = !this.saved; cx.notify(); };
     const close = () => closeOverlay(props().overlay);
     return v_flex().size_full().p(24).gap(16).rounded(radius.dialog).bg(t.backdrop).text_color(t.text).font_family(t.type.ui)
-      .child(panelHeader(t, "Director", { icon: image("mods/director/brand/Director.svg").size(40),
+      .child(panelHeader(t, "Orbit", { icon: image("mods/orbit/brand/Orbit.svg").size(40),
         subtitle: "You direct. Your AI team delivers.", actions: [
           button(t, this, "motion", this.reduce ? "Reduced motion" : "Motion on", toggle),
           iconButton(t, this, "close", "×", "Close", close)] }))

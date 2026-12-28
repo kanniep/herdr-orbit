@@ -1,4 +1,4 @@
-# Director
+# Orbit
 
 A Herdr tab where Pi-Bolt leads and works for you. The lead runs in the left
 half and is the only one you talk to: it splits your request, hands each task to a dev (Pi-Bolt, each in its own Git worktree), answers their questions, reviews and
@@ -6,23 +6,23 @@ asks before merging by default. The right half lists the project's devs live, wi
 own terminal when you click it. A side panel on the far right shows what changed in each worktree and the project's tickets. A thin
 bar on top shows the project, notices and controls.
 
-## Director design system
+## Orbit design system
 
 **You direct. Your AI team delivers.** Keep the lead terminal available from the first prompt.
 Use the cue-frame mark (four viewfinder corners around a spark) at 16 px or larger with a quarter of its width clear on each side.
-Use `directorMark(t)` for the in-app mark. It tints the mono mask with the theme mark color by
+Use `orbitMark(t)` for the in-app mark. It tints the mono mask with the theme mark color by
 default, or draws the full-color SVG when tint is disabled. Keep the dark icon in New tab.
 Use the wordmark on dark backgrounds at 136 px or wider. The banner, icon, wordmark and presentation-only motion SVG live in
 `assets/brand/`. Reserve the dot grid and diagonal blocks for the banner and presentations. Keep reading surfaces plain.
 
 ### Choosing colors
 
-`mods/director/director.js` exports the two palettes, `palette(appearance, reducedMotion, accent)`,
+`mods/orbit/orbit.js` exports the two palettes, `palette(appearance, reducedMotion, accent)`,
 `agentIdentity`, `type`, `spacing`, `radius`, `motionMs` and `easing`. In a view, call
-`directorTheme(cx, reducedMotion)` from `theme.js` on every render and pass the result down as
+`orbitTheme(cx, reducedMotion)` from `theme.js` on every render and pass the result down as
 `t`. Most surfaces already receive it. Use the named roles below. The adapter follows
 `cx.theme().appearance` live and falls back to the terminal background on hosts without this field.
-Herdr draws native terminal contents and system controls. Director owns its panels and syntax colors.
+Herdr draws native terminal contents and system controls. Orbit owns its panels and syntax colors.
 GPUI fixes syntax at editor creation, so a change of appearance rebuilds the code control from
 the current buffer and selection. Its native undo history and scroll position may reset.
 
@@ -75,7 +75,7 @@ Truncate it if needed and keep the full installation details in its tooltip.
 Use the 4 px grid (4, 8, 12, 16, 24, 32). Use 8 px corners for controls, 12 for cards, 15 for
 panels and 20 for dialogs.
 
-Use `buttonSize` from `director.js` for controls. Default buttons and tabs are 28 px tall with
+Use `buttonSize` from `orbit.js` for controls. Default buttons and tabs are 28 px tall with
 8 px horizontal padding, a 4 px gap and 16 px icons. Small actions are 24 px tall with 5 px
 horizontal padding and 12 px labels. Keep the focus ring and the full hit area even for small glyphs.
 Let groups flow onto another row before splitting an action label.
@@ -107,7 +107,7 @@ return card(t).child(heading).child(data(t, ticket.id)).child(statusPill(t, "rev
   `iconButton(t, view, id, icon, tip, click)` needs a descriptive tooltip.
   `navTab(t, view, id, label, active, click, count)` underlines the active destination.
   Its optional final argument accepts `{ icon, compact, waiting }` for icon-only tabs and highlighted counts.
-  Use `directorIcon(t, name, color, size)` for the local masks in `brand/`.
+  Use `orbitIcon(t, name, color, size)` for the local masks in `brand/`.
 - Use `popoverTrigger(t, view, id, tip, toggle, icon, text)` inside a controlled Popover.
   The host handles pointer presses and dismissal. The trigger handles Enter and Space.
   Use `toggle(t, id, label, checked, change, disabled)` for native switches with a visible label.
@@ -140,24 +140,24 @@ position on a move. The design curve is cubic-bezier(0.2, 0.8, 0.2, 1). GPUI sup
 easings on opacity, width, height, left and top. Use ease-out for transitions and ease-in-out
 for loops. Native spring is available for those same properties.
 
-Set `"reduced_motion": true` in Herdr's `data/director/config.json` and reload Director for
+Set `"reduced_motion": true` in Herdr's `data/orbit/config.json` and reload Orbit for
 immediate end states and static signals. This GPUI version exposes no motion preference.
 Always keep labels and contrast. Test both appearances with `scripts/ui-sandbox open gallery`
 after starting the sandbox, then toggle **Motion on** to preview reduced motion.
-Run `node --test tests/director.test.mjs` to check contrast, symbols, typography and native policies.
+Run `node --test tests/orbit.test.mjs` to check contrast, symbols, typography and native policies.
 
 ## What you see
 
-The tab has four regions; every pane is a copy of the `director` mod except the two terminals.
+The tab has four regions; every pane is a copy of the `orbit` mod except the two terminals.
 
-1. **Bar** (full width, top, Herdr's minimum height + 110px). The first row shows the Director mark,
+1. **Bar** (full width, top, Herdr's minimum height + 110px). The first row shows the Orbit mark,
    installed version and project. The mark's tooltip includes the version, commit, date and install mode.
    An asterisk marks local changes at installation. **Overview** selects the terminal tab, **Board** opens
    the project Board, **Decisions** shows **To decide** and **RSI** opens the project RSI workbench.
    Each tab underlines the current destination.
    Board counts open tickets. Decisions highlights open questions and unreviewed lead choices in coral.
    A quiet **Check for updates** (**↻** in a bar under 1200px) runs a fresh check
-   (`director-update check --max-age 0`) and shows **Checking…**, then **✓ Up to date** or **Check failed** (reason
+   (`orbit-update check --max-age 0`) and shows **Checking…**, then **✓ Up to date** or **Check failed** (reason
    on hover) for 5 s. When a release is known, from that click or the hourly check, it becomes **Update to vX** in
    the accent color. Hover for release notes. Settings → Changelog shows the same button.
    **Lead outdated** appears when the lead's playbook is older or unknown. **Lead hasn't read the playbook**
@@ -187,10 +187,10 @@ The tab has four regions; every pane is a copy of the `director` mod except the 
    **Start lead** or **Start anyway**. The live dev count opens Settings. **New ticket** opens the Board's
    form and preserves an existing draft. Narrow panes collapse controls to icons with tooltips.
    During setup the bar shows a loader with
-   `brand/Director.svg` 40px, "Setting up Director…" 15px, a dim 12px phase and a 240×5px progress bar in the Director
-   accent. Below 140px high it switches to a row with a 16px icon, "Director" 13px, the same phase and a
+   `brand/Orbit.svg` 40px, "Setting up Orbit…" 15px, a dim 12px phase and a 240×5px progress bar in the Orbit
+   accent. Below 140px high it switches to a row with a 16px icon, "Orbit" 13px, the same phase and a
    120×5px progress bar. The phase reads "Starting…", "Creating panes…", "Sizing panes…" or "Balancing columns…".
-   While the window is hidden it reads "Waiting for this window to be on screen to set up Director…".
+   While the window is hidden it reads "Waiting for this window to be on screen to set up Orbit…".
 2. **Tech lead** (left half). The header pane named `Tech lead` sits above the native terminal.
    **Terminal** is the default. The segmented **Brief | Terminal** control remembers the view per project.
    Brief expands this header above the still-attached terminal. Returning restores the terminal and its focus.
@@ -218,18 +218,18 @@ The tab has four regions; every pane is a copy of the `director` mod except the 
      The ticket ID and title, worktree slug, reported progress and session figures follow.
      Hover over the identity for the engine and model. Select a branch in Files to highlight its card. Click a live card to watch its terminal unless it
      already has its own pane. **+ Note** opens the inbox without switching terminals.
-     Below the live cards, a review keeps its branch link while a worktree has `director/<slug>` checked out.
+     Below the live cards, a review keeps its branch link while a worktree has `orbit/<slug>` checked out.
      The saved number appears as **Last Dev 01**, for example. Click to open Files on that branch.
      Queued requests, starting devs and stopped assignments stay separate from the live count.
      An empty list invites the user to enter a first goal in the lead terminal.
    - **one dev** — The card has a **← Devs** button. The bottom pane shows the dev's live terminal under
-     `Director · Dev #N · <task>` or `Director · <task>` when unnumbered. With the list shown, that pane
+     `Orbit · Dev #N · <task>` or `Orbit · <task>` when unnumbered. With the list shown, that pane
      shrinks to its minimum, 12px above the window's bottom edge, and holds a blank, silent shell.
 4. **Side panel** (optional, far right, full height under the bar, minimum + 320px, pane `Inspector`). Herdr supplies the pane title. The Inspector fills the
    pane and shares the 52px header height with Tech lead and Dev team. The header shows the selected
    checkout or dev, branch and actions. **Files** and **Tickets** follow, with an open ticket count.
    - **Files** shows one chip per worktree (main branch first, then each linked branch without its
-     `director/` prefix). Each dev has an engine mark and a 6px state dot, mint while working. Hover over
+     `orbit/` prefix). Each dev has an engine mark and a 6px state dot, mint while working. Hover over
      the chip for the checkout path, branch and each dev's number, slug, task and open tickets. Hover over
      a dot for one dev's details. Below the chips are `Since <branch>` / `Uncommitted` for a dev worktree,
      `Changed` / `All` and **+** (New file), a total line
@@ -243,7 +243,7 @@ The tab has four regions; every pane is a copy of the `director` mod except the 
 
 
 
-The separate **Director Board** tab shows **Director Board**, the open count, a **Board | List | To decide** switch,
+The separate **Orbit Board** tab shows **Orbit Board**, the open count, a **Board | List | To decide** switch,
 **Filters · N**, **Show done** and **+ New ticket**. Each project remembers its last view.
 The **Default | Auto** switch, captioned **Board layout**, starts on **Auto**.
 **Auto** shares the space left by the drawer evenly between the visible columns, with no minimum
@@ -286,7 +286,7 @@ Both ticket views use attention for `blocked`, review for `review` and doing for
 The assignee remains the owner. Board, List, side rows and the editor's **Assign to** row show
 who is working alongside the owner. Hover for the owner, current activity, last dev, slug and task.
 
-- A working dev has a numbered tile and a pulsing dot. Director checks the local terminal's project and full slug,
+- A working dev has a numbered tile and a pulsing dot. Orbit checks the local terminal's project and full slug,
   plus the launch instance when known. The live number takes precedence over the saved number.
   Until a live terminal reports its state, the dot is dim, the card has no engine tint and the
   state reads **unknown**. A closed ticket or a ticket without a matching live dev shows its saved
@@ -297,13 +297,13 @@ who is working alongside the owner. Hover for the owner, current activity, last 
 - **Dev working on a Lead ticket** or **Dev working on a You ticket** flags a different owner.
   **still working** warns when the dev is active despite a pause, block, dependency or decision wait.
 
-Hover over a **CI** badge to see the short commit SHA and how long ago Director checked it.
+Hover over a **CI** badge to see the short commit SHA and how long ago Orbit checked it.
 Before the first check the tooltip gives the target and its registration age. In review it also
 explains whether the ticket awaits checks, failure verification, a manual check or final confirmation.
 
 A canceled dependency appears in red with
 instructions on hover. **Show done** includes done and canceled tickets with struck-through titles.
-Board filters also let you select these two statuses separately. The side panel and Director Board remember their
+Board filters also let you select these two statuses separately. The side panel and Orbit Board remember their
 settings independently for each project.
 
 **Settings** opens a dialog covering 90% of the window width up to 1100px and 86% of its height. The
@@ -332,7 +332,7 @@ The hint and **I'm away** point to **Decisions** for delegated actions.
 See [settings compatibility](CONTRACT.md#lead-decisions-per-project) for old values. The lead reads the
 choice before each integration without restarting.
 
-In **Devs**, Model and Effort set the default for every dev in this project (the lead may still pick per-task `--model` / `--effort` from Pi-Bolt's `enabledModels` using `director-status models --json --details --enabled`). Opening Settings refreshes the Pi-Bolt
+In **Devs**, Model and Effort set the default for every dev in this project (the lead may still pick per-task `--model` / `--effort` from Pi-Bolt's `enabledModels` using `orbit-status models --json --details --enabled`). Opening Settings refreshes the Pi-Bolt
 catalog in the background. The note below Model identifies the catalog or fallback. Configured IDs and
 `enabledModels` come after Default and before the remaining models. Saved IDs stay selectable.
 Effort follows the selected model, with Pi-Bolt's choices as a fallback (`off`, `minimal`, `low`, `medium`,
@@ -349,46 +349,46 @@ status bar with `Find  Ctrl+F`, `Line  Ctrl+G`, `Wrap`, the language name, and *
 ## How it behaves
 
 - **Agent states**, for the lead dot, dev cards and ticket rows: working = a mint dot pulsing opacity 0.4 → 1 every 1.2 s; blocked = an `ansi3` dot
-  with **Needs lead** on dev cards; idle and done = dim dot, `idle`. Headers refresh every 4 s from `director-status`.
+  with **Needs lead** on dev cards; idle and done = dim dot, `idle`. Headers refresh every 4 s from `orbit-status`.
 - **Model and effort** in the lead header and live dev cards preview the role's settings until the terminal
   reports its own values. The tag’s tooltip names the source of each value even when the visible
-  tag shrinks to the model alone. The **Start lead** tooltip also previews the selected model. Director looks up
-  defaults in the background with `director-status defaults` and reuses them for three minutes.
+  tag shrinks to the model alone. The **Start lead** tooltip also previews the selected model. Orbit looks up
+  defaults in the background with `orbit-status defaults` and reuses them for three minutes.
   Settings requests fresh defaults when opened.
-- **Opening**: palette → **Director**, or New tab → **Director**. One Director tab per space: opening it again
-  selects the existing tab. In a remote space it shows "Director needs a local space. Remote spaces are not
+- **Opening**: palette → **Orbit**, or New tab → **Orbit**. One Orbit tab per space: opening it again
+  selects the existing tab. In a remote space it shows "Orbit needs a local space. Remote spaces are not
   supported." The first open builds the layout (one pane action per 150 ms step) and focuses the lead.
 - **The lead pane** runs a shell that stays when the agent quits; the agent starts in the space's folder with
-  its role prompt passed through `--append-system-prompt` and `mods/director/bin` first on its PATH.
+  its role prompt passed through `--append-system-prompt` and `mods/orbit/bin` first on its PATH.
   **Start lead** types the lead command back into that shell. The prompt tells the lead to read `LEAD.md`
   and acknowledge it.
 - **Dev cards**: click a live one to show its terminal in the bottom-right pane; **← Devs**, picking another, or the
   dev exiting brings the list back. A dev already open in a pane of its own is not clickable.
 - **⋯ → Exit** opens a confirmation even with no agents running. It lists the lead and live devs
   (number, slug, state) and marks uncommitted and unmerged worktrees under **Worktrees kept**.
-  **Cancel** leaves everything running. **Exit Director** (`ansi3`) stops this project's devs and lead,
+  **Cancel** leaves everything running. **Exit Orbit** (`ansi3`) stops this project's devs and lead,
   ends polling and closes its panes. A warning toast lists failures. After reopening the same space
   and folder, **Start lead** tries the saved session in the same folder.
 - **Settings**: **Save** keeps the lead running; **Save and restart lead** restarts it once it has been idle for
   1.5 s, resuming its conversation (`--session <uuid>`) when the working folder is unchanged, else starting a new one.
   Devs take new settings at their next start.
-- **Director layout** in Settings starts off. Choose **Turn on**, check the active layout’s name and
+- **Orbit layout** in Settings starts off. Choose **Turn on**, check the active layout’s name and
   **Confirm switch** to use a copy across the window. It keeps your options and clicks and adds the D
-  to Director and Board tabs, including overflow, and Director pane strips. **Tabs only** keeps a
+  to Orbit and Board tabs, including overflow, and Orbit pane strips. **Tabs only** keeps a
   customised pane header. An incompatible tab renderer blocks the switch. This change is independent
   of **Save** and **⋯ → Layout**. Use **Refresh** and confirm to pick up later edits to the original.
   **Turn off** switches back. If the original is gone, **Turn off to main** returns to Herdr’s default.
-  Director keeps edited copies and stops automatic replacement.
+  Orbit keeps edited copies and stops automatic replacement.
 - **Side panel** toggles the right column (remembered per project). Closing its pane by hand also hides it.
   **⋯ → Layout** recreates missing panes and resets the sizes. A large change in window width or height resets
   the sizes automatically once the window settles. Dragging pane borders leaves your adjustments in place.
 - **Board** opens the Kanban in its own Herdr tab in the same space. Click again to select that tab.
   It follows the same project as the side panel, waiting for you to save or cancel any open edit before switching.
-  Closing Board leaves the Director layout intact.
-- **RSI** opens **Director RSI** in its own Herdr tab in the same space, for the same project. Without
+  Closing Board leaves the Orbit layout intact.
+- **RSI** opens **Orbit RSI** in its own Herdr tab in the same space, for the same project. Without
   `rsi.toml` or `rsi.json`, it shows **Recursive Self-Improvement (RSI)** with **Initialize rsi.toml**
-  (`director-rsi init`, never overwriting existing files). Otherwise it polls
-  `director-rsi dashboard --root <folder> --json` every 2.5 s. The header card shows the project,
+  (`orbit-rsi init`, never overwriting existing files). Otherwise it polls
+  `orbit-rsi dashboard --root <folder> --json` every 2.5 s. The header card shows the project,
   status pill, `search_mode · archive` badge, `Harness vNNN` badge, goal, **Budget spend** progress
   (danger color at 90% or more), **Iterations** and **Best Public Score**. While a run is running it
   offers **Stop gracefully** and **Kill now**; otherwise **Preflight** and **Start overnight run**.
@@ -443,17 +443,17 @@ status bar with `Find  Ctrl+F`, `Line  Ctrl+G`, `Wrap`, the language name, and *
 ## Built from
 
 For the guided upgrade and manual recovery steps, see [Update](README.md#update).
-Director checks project availability before building the layout, opening Files or delivering events.
-Only `Director: ` messages are sent. Preserved historical instructions can contain outdated commands.
+Orbit checks project availability before building the layout, opening Files or delivering events.
+Only `Orbit: ` messages are sent. Preserved historical instructions can contain outdated commands.
 
 ### Mod and tools
 
-The mod folder is `mods/director/` and is self-contained for the mod itself: its tools in `mods/director/bin/` are
-Python scripts called by absolute path (`python3 <appHome>/mods/director/bin/<tool>`), the lead gets that `bin/`
-first on its PATH, and `mods/director/lead/` holds `LEAD.md`, `ISSUES.md` and `lead-prompt.md`. A full install also needs `./install.sh` from the repository (see Watch out).
+The mod folder is `mods/orbit/` and is self-contained for the mod itself: its tools in `mods/orbit/bin/` are
+Python scripts called by absolute path (`python3 <appHome>/mods/orbit/bin/<tool>`), the lead gets that `bin/`
+first on its PATH, and `mods/orbit/lead/` holds `LEAD.md`, `ISSUES.md` and `lead-prompt.md`. A full install also needs `./install.sh` from the repository (see Watch out).
 
 - **Tab structure**: the mod builds its own tab with `pane.split` / `pane.swap` / `pane.resize` / `pane.rename`
-  from the bar pane, and recognises its panes by name (`Tech lead`, `Dev team`, `Inspector`, `Director Board`, `Director RSI`, including legacy titles)
+  from the bar pane, and recognises its panes by name (`Tech lead`, `Dev team`, `Inspector`, `Orbit Board`, `Orbit RSI`, including legacy titles)
   or, for the two terminals, by a unique marker passed as `bash -c`'s `$0`.
 - **Mod copies**, told apart by `props`: `{}` launcher (palette / New tab, opens or selects the real tab then
   closes itself); `{space, folder}` main (the bar, the layout, the 4 s status poll, ticket delivery);
@@ -462,52 +462,52 @@ first on its PATH, and `mods/director/lead/` holds `LEAD.md`, `ISSUES.md` and `l
   `{…, part: "board"}` the Board tab (`tickets.js`); `{…, part: "rsi"}` the RSI workbench
   (`rsi.js`, pure helpers in `rsi_logic.js`);
   `{…, part: "editor", file, root}` the editor window (`editor.js`). `terms.js` holds the Pi-Bolt wording.
-- **`mod.json`**: `place: "none"`, one palette entry → `tab.new {mod: "director", name: "Director"}`.
+- **`mod.json`**: `place: "none"`, one palette entry → `tab.new {mod: "orbit", name: "Orbit"}`.
 - **herdr functions**: `exec`, `hc`, `run`, `panes`, `spaces`, `terminals`, `focused`, `props`, `theme`,
   `readTextFile`, `writeTextFile` (expected-text guarded), `watchFolder`, `shared` / `setShared`,
   `openOverlay` / `closeOverlay`, `nextCommand`, `localStorage`.
 - **Commands**: `tab.new`, `tab.select`, `tab.close`, `pane.split`, `pane.swap`, `pane.resize`, `pane.rename`,
   `pane.focus`, `pane.zoom`, `pane.close`, `terminal.show`.
-- **Programs it runs**: `python3` (its tools: `director-status` for the headers, defaults and models,
-  `director-issue` for opt-in public reports, `director-ticket` for the Tickets view, `director-rsi`
+- **Programs it runs**: `python3` (its tools: `orbit-status` for the headers, defaults and models,
+  `orbit-issue` for opt-in public reports, `orbit-ticket` for the Tickets view, `orbit-rsi`
   for the RSI workbench and overnight supervisor),
   `git` (read-only), `sh`, `grep`, `test`, `mkdir`, `mktemp`, `bash`, `hc send` / `hc keys` / `hc interrupt` /
   `hc get`, `hc run --bg` for RSI daemons and workers, and `pi-bolt` in the lead pane. The lead itself
-  runs `director-dev` (starts devs as herdr-core terminals without a pane, labelled `director.role=dev`,
-  `director.task`, `director.engine`, `director.lead`, `director.project`), `director-ticket`,
-  `director-restart-lead`, `director-rsi` and, for GitHub issues, `director-github`.
-- **Files it reads and writes**: `<appHome>/data/director/` (`config.json`, `state.json`, `install.json`,
+  runs `orbit-dev` (starts devs as herdr-core terminals without a pane, labelled `orbit.role=dev`,
+  `orbit.task`, `orbit.engine`, `orbit.lead`, `orbit.project`), `orbit-ticket`,
+  `orbit-restart-lead`, `orbit-rsi` and, for GitHub issues, `orbit-github`.
+- **Files it reads and writes**: `<appHome>/data/orbit/` (`config.json`, `state.json`, `install.json`,
   `auto-issue.json`, `issue-queue.json`, `leads.json`, `restart.json`, `ticket-queue.json`,
   `rsi/<slug>-<hash>/` with `runs/`, `harnesses/` and `latest.json`, and `dev-sawtooth/<root>-<worktree>/`
   memory overlays), the project's
-  `.director/` (`tickets.json`, `learned.md`, `github.json`, `runs/`,
+  `.orbit/` (`tickets.json`, `learned.md`, `github.json`, `runs/`,
   `worktrees/`), project files through the editor, the project's `rsi.toml`/`rsi.json` and `referee/`
   for RSI, Pi-Bolt's agent folder (`$PI_CODING_AGENT_DIR` or
   `~/.pi/agent`: session JSONL under `sessions/`, `settings.json`, `models-store.json`, `AGENTS.md`; tokens are
-  never read out), and caches in `~/.cache/director/` (`pi-status-cache.json`, `pi-bolt-models.json`).
-- **Art**: `brand/Director.svg` (bar, loader, Settings), `brand/Director-icon.svg` (New tab).
-- **Keys**: the section `"mod:director": {"ctrl-s": "director.save", "ctrl-f": "director.find", "ctrl-g":
-  "director.goto", "f3": "director.find-next", "shift-f3": "director.find-prev"}`.
+  never read out), and caches in `~/.cache/orbit/` (`pi-status-cache.json`, `pi-bolt-models.json`).
+- **Art**: `brand/Orbit.svg` (bar, loader, Settings), `brand/Orbit-icon.svg` (New tab).
+- **Keys**: the section `"mod:orbit": {"ctrl-s": "orbit.save", "ctrl-f": "orbit.find", "ctrl-g":
+  "orbit.goto", "f3": "orbit.find-next", "shift-f3": "orbit.find-prev"}`.
 
 ## Watch out
 
 - **Tell the person before adding it**: it runs programs (`exec`, `hc`: Python tools, Git, the agents, typing
   into terminals), reads and writes files outside its folder (the project, Pi-Bolt's agent folder,
-  `data/director/`), and starts agents with no approvals and no sandbox. It checks for updates.
+  `data/orbit/`), and starts agents with no approvals and no sandbox. It checks for updates.
   Follow GitHub CI uses `gh` to read checks. When asked to handle GitHub issues, the lead uses
   `gh` to post AI-labelled replies from the user's account. Auto issue uses `gh` to publish public reports from the
   user’s GitHub account only for projects they enable.
-- **Copying `mods/director/` is not enough.** The gallery-installing agent must ALSO run `./install.sh` from a
-  clone of the repository: it adds the **New tab > Director** entry in `programs.json`, the `mod:director` keys in
+- **Copying `mods/orbit/` is not enough.** The gallery-installing agent must ALSO run `./install.sh` from a
+  clone of the repository: it adds the **New tab > Orbit** entry in `programs.json`, the `mod:orbit` keys in
   `keys.json`, and optional copies of the tools in `~/.local/bin` (`--no-bin` skips them). Auto-update Git hooks
-  are opt-in (`--hooks`). Everything it writes is listed in `data/director/install.json` and removed by
+  are opt-in (`--hooks`). Everything it writes is listed in `data/orbit/install.json` and removed by
   `./install.sh --uninstall` if unchanged. Legacy skill files and account links are retired.
 - **Requirements**: `git`, `python3` ≥ 3.9, Pi-Bolt (`pi-bolt`) installed and signed in,
   and `hc` (installed with Herdr). `install.sh` checks Herdr, `hc`, `git` and Python before it changes anything;
-  the bar names a missing Director tool or a `python3` that cannot run.
-- **Platforms**: macOS and Linux (`director-status` falls back to `ps` on macOS where Linux reads `/proc`).
+  the bar names a missing Orbit tool or a `python3` that cannot run.
+- **Platforms**: macOS and Linux (`orbit-status` falls back to `ps` on macOS where Linux reads `/proc`).
   Windows only through WSL, untested. **Local spaces only**: remote spaces are refused.
-- **Keep the folder name `mods/director/`.** Tool paths and the icon in `programs.json` depend on it.
+- **Keep the folder name `mods/orbit/`.** Tool paths and the icon in `programs.json` depend on it.
 - **Layout rules learnt the hard way**. One pane action per timer turn. `pane.resize` moves the *nearest* border,
   so sizing moves the bar's bottom edge, the lead and feed terminals' top edges, the side panel's left edge
   and the lead's right edge. Setup splits missing panes off a neighbour and swaps them into place as needed.
@@ -515,27 +515,27 @@ first on its PATH, and `mods/director/lead/` holds `LEAD.md`, `ISSUES.md` and `l
   also waits for a complete, unzoomed layout and any build to finish. It checks GPUI's window viewport against
   its size when sizing began (the first measurement on a restored tab). A change of at least 120 px on either
   axis or a change to the host zoom triggers another pass after 600 ms without a change.
-  The layout stamp in `localStorage` is `director-8`.
+  The layout stamp in `localStorage` is `orbit-8`.
   Changing the stamp in the mod reapplies the layout.
 - **After a core restart** (reboot, `hc server stop`, crash), Herdr relaunches the lead and feed terminals as
-  plain shells and their argv loses Director's split marker. Director finds them again through the
-  `director.marker` core label it writes on its own terminals, and starts the lead once in the restarted lead
+  plain shells and their argv loses Orbit's split marker. Orbit finds them again through the
+  `orbit.marker` core label it writes on its own terminals, and starts the lead once in the restarted lead
   shell. Panes made by a version without the label still show "Panes not verified" after a restart. Close them
   or use **⋯ → Layout** to create new ones.
 
 ## Done when
 
-- `herdr-app check mods/director` passes and `./install.sh` finishes with `data/director/install.json` written.
+- `herdr-app check mods/orbit` passes and `./install.sh` finishes with `data/orbit/install.json` written.
 - In a temporary clone with default Git hooks, `./install.sh --link` adds a `commit-msg` check across worktrees.
-  Changes under `mods/director/`, or to `install.sh`, require a staged `README.md` change or a
+  Changes under `mods/orbit/`, or to `install.sh`, require a staged `README.md` change or a
   `Docs: <reason>` trailer. Check that `--uninstall` restores any previous hook and a copy install adds none.
-- Palette → **Director** opens one tab per space; opening it again selects the same tab.
+- Palette → **Orbit** opens one tab per space; opening it again selects the same tab.
 - The bar, both headers, the lead terminal, the Devs list and the side panel appear; the lead pane starts
   Pi-Bolt and its header fills (model, effort, context, cost) within a few seconds.
-- `director-dev run demo --cwd <worktree> --file brief.md --task Demo` from the lead shows a Demo card with a
+- `orbit-dev run demo --cwd <worktree> --file brief.md --task Demo` from the lead shows a Demo card with a
   working signal; clicking it shows the dev's terminal; **← Devs** returns to the list.
 - **Integration** changes the level in the bar, Settings and **I'm away** without restarting the lead.
 - **Decisions** saves individual choices and all three presets for this project and updates the bar without restarting the lead.
 - Files lists a changed file with `+`/`−` counts; clicking it opens the editor; Ctrl+S saves it.
-- **+ New** in Tickets delivers `Director: the user added T-n: "…"` to the idle lead.
+- **+ New** in Tickets delivers `Orbit: the user added T-n: "…"` to the idle lead.
 - `python3 -m pytest -q -n auto tests` and `node --test tests/*.mjs` pass in the repository (run them concurrently).

@@ -19,7 +19,7 @@ def run(lab, command=BOOTSTRAP, *, answer="y", success=True):
 def test_before_pull_busy_decline_confirm_and_rollback(lab):
     old = lab.install("link")
     target = publish(lab, rename=True)
-    state = lab.app / "data/.director-migration"
+    state = lab.app / "data/.orbit-migration"
     original = lab.inventory(lab.data)
     terminals = lab.core / "terminals.json"
     terminals.write_text(json.dumps([dict(address="t9", state="live", cwd=str(lab.work),
@@ -34,9 +34,9 @@ def test_before_pull_busy_decline_confirm_and_rollback(lab):
         assert lab.git("rev-parse", "HEAD", cwd=lab.source).startswith(old["commit"])
         assert lab.inventory(lab.data) == original and not state.exists()
     lab.env["HC_SESSION"] = session
-    assert "Director installed" in run(lab)
+    assert "Orbit installed" in run(lab)
     assert lab.git("rev-parse", "HEAD", cwd=lab.source) == target
-    assert (lab.tools / "director-ticket").is_symlink()
+    assert (lab.tools / "orbit-ticket").is_symlink()
     assert not lab.data.exists()
     assert "already migrated" in run(lab, "./install.sh --upgrade")
     lab.run("./install.sh", "--rollback", cwd=lab.source)
@@ -47,7 +47,7 @@ def test_after_pull_conflict_prints_working_recovery_commands(lab):
     lab.install("copy")
     publish(lab, rename=True)
     lab.git("pull", "--ff-only", cwd=lab.source)
-    foreign = lab.app / "mods/director"
+    foreign = lab.app / "mods/orbit"
     foreign.mkdir()
     out = run(lab, "./install.sh --upgrade", success=False)
     assert "Occupied migration destination" in out
@@ -59,8 +59,8 @@ def test_after_pull_conflict_prints_working_recovery_commands(lab):
     out = run(lab, "./install.sh --upgrade", success=False)
     resume = out.split("Resume with\n  ")[1].splitlines()[0]
     foreign.rmdir()
-    assert "Director installed" in run(lab, resume)
-    assert not lab.data.exists() and (lab.tools / "director-dev").is_file()
+    assert "Orbit installed" in run(lab, resume)
+    assert not lab.data.exists() and (lab.tools / "orbit-dev").is_file()
 
 
 def test_guide_recovers_an_older_preparation_without_session_flag(lab):
@@ -74,5 +74,5 @@ def test_guide_recovers_an_older_preparation_without_session_flag(lab):
     resume = out.split("Resume with\n  ")[1].splitlines()[0]
     del lab.env["HERDR_APP_HOME"]
     del lab.env["HC_SESSION"]
-    assert "Director installed" in run(lab, resume)
-    assert (lab.tools / "director-dev").is_file() and not lab.data.exists()
+    assert "Orbit installed" in run(lab, resume)
+    assert (lab.tools / "orbit-dev").is_file() and not lab.data.exists()

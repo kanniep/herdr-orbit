@@ -45,7 +45,7 @@ class Lab:
         (self.bin / "herdr-app").chmod(0o700)
         self.env = dict(HOME=str(self.home), HERDR_APP_HOME=str(self.app), HC_SESSION="test-migration",
                         PATH=os.pathsep.join([str(self.bin), os.defpath]), MIGRATION_TEST_CORE=str(self.core),
-                        DIRECTOR_BIN=str(self.tools), CLAUDE_SKILLS=str(self.skills),
+                        ORBIT_BIN=str(self.tools), DIRECTOR_BIN=str(self.tools), CLAUDE_SKILLS=str(self.skills),
                         GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull, GIT_ALLOW_PROTOCOL="file",
                         GIT_TERMINAL_PROMPT="0", GIT_AUTHOR_NAME="Fixture", GIT_COMMITTER_NAME="Fixture",
                         GIT_AUTHOR_EMAIL="test@example.invalid", GIT_COMMITTER_EMAIL="test@example.invalid")
@@ -151,7 +151,7 @@ class Lab:
 def lab(tmp_path, monkeypatch):
     sandbox = Lab(tmp_path.resolve())
     for key in list(os.environ):
-        if key.startswith(("HC_", "GIT_", "HERDR_", "XDG_", "CLAUDE", "CODEX_", "DIRECTOR_", "_DIRECTOR_")):
+        if key.startswith(("HC_", "GIT_", "HERDR_", "XDG_", "CLAUDE", "CODEX_", "ORBIT_", "_ORBIT_")):
             monkeypatch.delenv(key)
     for key, value in sandbox.env.items():
         monkeypatch.setenv(key, value)

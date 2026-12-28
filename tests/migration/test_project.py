@@ -8,7 +8,7 @@ from migration import project
 
 
 def plan(lab):
-    return json.loads(json.dumps(project.plan(lab.root, stage=lab.root / ".director-stage-test")))
+    return json.loads(json.dumps(project.plan(lab.root, stage=lab.root / ".orbit-stage-test")))
 
 
 def run(lab, steps, *, reverse=False, check):
@@ -38,19 +38,19 @@ def test_dirty_roundtrip(lab):
     assert lab.inventory(lab.meta) == files
     assert len([a for a in ops if a["kind"] == "project.move"]) == 4
     run(lab, ops, check=quiet)
-    meta = lab.root / ".director"
+    meta = lab.root / ".orbit"
     work = meta / "worktrees/trace"
     assert meta.stat().st_ino == identity
     after = lab.git_inventory(work)
     assert lab.git("status", "--porcelain", "--ignored", cwd=work) == porcelain
-    lab.git("check-ignore", "-q", "--", ".director/lead-state.md")
+    lab.git("check-ignore", "-q", "--", ".orbit/lead-state.md")
     for key in ("head", "index", "status"):
         assert after[key] == before[key]
     assert set(after["status"].split("\0")) == {"MM file", "?? new", "?? symbolic", "!! local.ignored", ""}
-    assert after["branch"] == "director/trace"
-    assert after["refs"] == before["refs"].replace("claudex/", "director/")
-    assert after["worktrees"] == before["worktrees"].replace(".claudex/", ".director/").replace(
-        "refs/heads/claudex/", "refs/heads/director/")
+    assert after["branch"] == "orbit/trace"
+    assert sorted(after["refs"].splitlines()) == sorted(before["refs"].replace("claudex/", "orbit/").splitlines())
+    assert after["worktrees"] == before["worktrees"].replace(".claudex/", ".orbit/").replace(
+        "refs/heads/claudex/", "refs/heads/orbit/")
     migrated = lab.inventory(meta)
     for path, state in files.items():
         if path not in ("tickets.json", "runs/trace/report.json"):
@@ -59,9 +59,9 @@ def test_dirty_roundtrip(lab):
         path = meta / "worktrees" / slug
         admin = Path(lab.git("rev-parse", "--absolute-git-dir", cwd=path))
         assert (admin / "gitdir").read_text().strip() == str(path / ".git")
-    assert exclude.read_bytes() == original + b"\r\n/.director/\r\n"
+    assert exclude.read_bytes() == original + b"\r\n/.orbit/\r\n"
     assert exclude.stat().st_mode & 0o777 == 0o640
-    assert not (lab.root / ".director-stage-test").exists()
+    assert not (lab.root / ".orbit-stage-test").exists()
     assert plan(lab) == []
     run(lab, ops, reverse=True, check=quiet)
     assert lab.git_inventory(lab.work) == before
@@ -108,17 +108,17 @@ def test_gate_and_resume_move_intent(lab):
 def test_preflight_refuses_collisions_without_mutation(lab, case):
     admin = Path(lab.git("rev-parse", "--absolute-git-dir", cwd=lab.work))
     if case in ("leaf", "parent", "case"):
-        lab.git("branch", {"leaf": "director/trace", "parent": "director", "case": "Director/Trace"}[case])
+        lab.git("branch", {"leaf": "orbit/trace", "parent": "orbit", "case": "Orbit/Trace"}[case])
     elif case == "config":
-        lab.git("config", "branch.director/trace.description", "keep")
+        lab.git("config", "branch.orbit/trace.description", "keep")
     elif case == "directory":
-        (lab.root / ".director").mkdir()
+        (lab.root / ".orbit").mkdir()
     elif case == "stage":
-        (lab.root / ".director-stage-test").mkdir()
+        (lab.root / ".orbit-stage-test").mkdir()
     elif case == "tracked":
         lab.git("add", "-f", ".claudex/tickets.json")
     elif case == "link":
-        (lab.root / ".director").symlink_to("missing")
+        (lab.root / ".orbit").symlink_to("missing")
     elif case == "locked":
         lab.git("worktree", "lock", lab.work)
     elif case == "backlink":
@@ -148,11 +148,11 @@ def test_detached_custom_and_unchecked_out(lab):
     original = lab.git_inventory(lab.work)
     ops = plan(lab)
     run(lab, ops, check=quiet)
-    moved = lab.root / ".director/worktrees/trace"
+    moved = lab.root / ".orbit/worktrees/trace"
     assert lab.git("branch", "--show-current", cwd=moved) == ""
     assert lab.git("rev-parse", "HEAD", cwd=moved) == original["head"]
-    assert lab.git("branch", "--show-current", cwd=custom) == "director/dr-beta"
-    assert lab.git_inventory(moved)["refs"] == original["refs"].replace("claudex/", "director/")
+    assert lab.git("branch", "--show-current", cwd=custom) == "orbit/dr-beta"
+    assert lab.git_inventory(moved)["refs"] == "\n".join(sorted(original["refs"].replace("claudex/", "orbit/").splitlines()))
     run(lab, ops, reverse=True, check=quiet)
     assert lab.git_inventory(lab.work) == original
 
@@ -165,12 +165,12 @@ def test_separate_gitdir_missing_excludes(lab):
     lab.git("worktree", "add", "-qb", "claudex/abc", path, cwd=root)
     (common / "info/exclude").unlink(missing_ok=True)
     original = lab.git_inventory(path)
-    stage = root / ".director-stage-temp"
+    stage = root / ".orbit-stage-temp"
     adapter = project.Adapter(root)
     ops = project.plan(root, stage=stage)
     for action in ops:
         adapter.apply(action, reverse=False)
-    assert (common / "info/exclude").read_bytes() == b"/.director/\n"
+    assert (common / "info/exclude").read_bytes() == b"/.orbit/\n"
     assert project.plan(root, stage=stage) == []
     for action in reversed(ops):
         adapter.apply(action, reverse=True)
@@ -201,7 +201,7 @@ def test_no_git(lab):
     old = root / ".claudex"
     old.mkdir(parents=True)
     (old / "memory.md").write_text("plain")
-    stage = root / ".director-stage-test"
+    stage = root / ".orbit-stage-test"
     ops = project.plan(root, stage=stage)
     assert len(ops) == 1
     adapter = project.Adapter(root)
@@ -234,9 +234,9 @@ def test_branch_lock_and_late_exclude_edit(lab):
 
 def test_exclusive_rename_race(lab, monkeypatch):
     folder = lab.base / "plain"
-    old, new = folder / ".claudex", folder / ".director"
+    old, new = folder / ".claudex", folder / ".orbit"
     old.mkdir(parents=True)
-    action, = project.plan(folder, stage=folder / ".director-stage-test")
+    action, = project.plan(folder, stage=folder / ".orbit-stage-test")
     rename = project._exclusive_rename
 
     def race(src, dst):

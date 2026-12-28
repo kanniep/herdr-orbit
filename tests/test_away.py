@@ -8,18 +8,18 @@ from pathlib import Path
 
 import pytest
 
-BIN = Path(__file__).resolve().parents[1] / "mods/director/bin"
+BIN = Path(__file__).resolve().parents[1] / "mods/orbit/bin"
 
 
 @pytest.fixture
 def project(tmp_path):
     root, home = tmp_path / "project", tmp_path / "app"
     root.mkdir()
-    data = home / "data/director"
+    data = home / "data/orbit"
     queue = data / "ticket-queue.json"
 
     def run(*args, cwd=root, fail=False):
-        result = subprocess.run([BIN / ("director-" + args[0]), *args[1:]], cwd=cwd,
+        result = subprocess.run([BIN / ("orbit-" + args[0]), *args[1:]], cwd=cwd,
                                 env={**os.environ, "HERDR_APP_HOME": str(home)}, capture_output=True, text=True)
         assert bool(result.returncode) == fail, result
         assert "Traceback" not in result.stderr
@@ -63,7 +63,7 @@ def test_private_scope_snapshot_notices_and_summary(project):
     start("T-1", "--max-concurrent", "0", fail=True)
     ticket("set", "T-1", "--detail", "New scope")
     start("T-1", "--snapshots", ready[0]["snapshot"], fail=True)
-    store = root / ".director/tickets.json"
+    store = root / ".orbit/tickets.json"
     before = store.read_bytes()
     m = start("T-1,T-2")
     assert m["status"] == "active" and m["id"] == "M-1" and m["revision"] == 1
@@ -123,16 +123,16 @@ def test_private_project_isolation_and_concurrent_start(project):
     other = root.parent / "other"
     other.mkdir()
     with ThreadPoolExecutor(max_workers=2) as pool:
-        jobs = [pool.submit(subprocess.run, [BIN / "director-dev", "away", "start", "--tickets", "T-1",
+        jobs = [pool.submit(subprocess.run, [BIN / "orbit-dev", "away", "start", "--tickets", "T-1",
                 "--max-concurrent", "1", "--until", "4102444800"], cwd=root,
                 env={**os.environ, "HERDR_APP_HOME": str(queue.parents[2])}, capture_output=True) for _ in range(2)]
         assert sorted(job.result().returncode for job in jobs) == [0, 1]
     ticket("add", "Other", cwd=other)
-    (other / ".director/ticket-queue.json").write_bytes(queue.read_bytes())
+    (other / ".orbit/ticket-queue.json").write_bytes(queue.read_bytes())
     assert away("show", cwd=other)["mandates"] == []
     assert run("ticket", "next", "--queue", queue, cwd=other) is None
     start(cwd=other)
-    (root / ".director/tickets.json").write_text("broken")
+    (root / ".orbit/tickets.json").write_text("broken")
     assert away("show")["error"]
     away("stop", "M-1", "--revision", "1")
     assert run("ticket", "next", "--queue", queue)["kind"] == "back"

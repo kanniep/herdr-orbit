@@ -14,12 +14,17 @@ def git(*args):
     return subprocess.check_output(["git", *args], text=True, stdin=subprocess.DEVNULL).strip()
 
 
+def state_root(home):
+    return home / "data/.orbit-migration"
+
+
 def recovery_commands(home, source, session):
     """Report a pinned retry even if the checkout still contains the old installer."""
-    state = home / "data/.director-migration"
-    marker = state / "active"
-    if not os.path.lexists(marker):
+    roots = [state_root(home), home / "data/.claudex-migration", home / "data/.director-migration"]
+    state = next((root for root in roots if os.path.lexists(root / "active")), None)
+    if state is None:
         return False
+    marker = state / "active"
     info = marker.lstat()
     if (marker.resolve() != marker or not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
             or info.st_nlink != 1 or stat.S_IMODE(info.st_mode) != 0o600):
@@ -52,16 +57,16 @@ def recovery_commands(home, source, session):
 def guide(home, source, session, fetch):
     if recovery_commands(home, source, session):
         return 1
-    if (home / "data/.director-migration/current").exists():
-        print("Director is already migrated. Reopen Herdr.")
+    if (state_root(home) / "current").exists():
+        print("Orbit is already migrated. Reopen Herdr.")
         return
     if fetch:
         subprocess.run(["git", "fetch"], check=True)
     target = git("rev-parse", "--verify", "@{upstream}^{commit}")
-    print(f"Director target {target}\nInstallation {source}\nHerdr home {home}\nLocal session {session}", flush=True)
-    with tempfile.TemporaryDirectory(prefix="director-upgrade-") as tmp:
+    print(f"Orbit target {target}\nInstallation {source}\nHerdr home {home}\nLocal session {session}", flush=True)
+    with tempfile.TemporaryDirectory(prefix="orbit-upgrade-") as tmp:
         # Keep the running helper outside the linked checkout until the switch finishes.
-        tree = subprocess.check_output(["git", "archive", target, "migration", "mods/director/bin/director-update"])
+        tree = subprocess.check_output(["git", "archive", target, "migration", "mods/orbit/bin/orbit-update"])
         subprocess.run(["tar", "-xf", "-", "-C", tmp], input=tree, check=True)
         helper = [sys.executable, "-B", str(Path(tmp).resolve() / "migration/upgrade.py")]
         flags = ["--target", target, "--source", str(source), "--session", session]
@@ -96,7 +101,7 @@ def main():
         return guide(home, source, session, args.fetch)
     except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError, KeyboardInterrupt, EOFError) as error:
         if not isinstance(error, subprocess.CalledProcessError):
-            print(f"Director upgrade stopped. {error}", file=sys.stderr)
+            print(f"Orbit upgrade stopped. {error}", file=sys.stderr)
         try:
             if session and recovery_commands(home, source, session):
                 return 1

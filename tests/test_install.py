@@ -22,7 +22,7 @@ def clone(tmp_path):
     home = tmp_path / "home"
     home.mkdir()
     app, tools, skills = (home / name for name in ("herdr app", "my bin", "skills"))
-    data = app / "data/director"
+    data = app / "data/orbit"
     data.mkdir(parents=True)
     for name in ("config.json", "state.json"):
         (data / name).write_text('{"keep": true}')
@@ -44,7 +44,7 @@ def clone(tmp_path):
 
     def install(*flags, check=True, cwd=repo, **extra):
         # The next Git command won't inherit any of these overrides.
-        return run("./install.sh", *flags, cwd=cwd, check=check, HERDR_APP_HOME=str(app), DIRECTOR_BIN=str(tools),
+        return run("./install.sh", *flags, cwd=cwd, check=check, HERDR_APP_HOME=str(app), ORBIT_BIN=str(tools),
                    **extra)
 
     def git(*args, **kwargs):
@@ -61,9 +61,9 @@ def clone(tmp_path):
     # Do not hardlink loose objects while Git's background maintenance packs the seed.
     git("clone", "--no-local", "-q", seed, repo, cwd=tmp_path)
     git("checkout", "-qb", "next")
-    (repo / "mods/director/main.js").write_text("// updated")
-    (repo / "mods/director/lead/LEAD.md").write_text("new lead")
-    script(repo / "mods/director/bin/director-new", "echo updated")
+    (repo / "mods/orbit/main.js").write_text("// updated")
+    (repo / "mods/orbit/lead/LEAD.md").write_text("new lead")
+    script(repo / "mods/orbit/bin/orbit-new", "echo updated")
     git("add", ".")
     git("commit", "-qm", "update")
     git("checkout", "-q", "main")
@@ -94,7 +94,7 @@ def test_lead_version_after_checkout_changes(clone, mode):
     expected = "9.1.2" if linked else original
 
     def dev(*args):
-        return c.run(c.tools / "director-dev", *args, HERDR_APP_HOME=str(c.app), HC_TERMINAL_ID="t1").stdout
+        return c.run(c.tools / "orbit-dev", *args, HERDR_APP_HOME=str(c.app), HC_TERMINAL_ID="t1").stdout
 
     def entry():
         return json.loads((c.data / "leads.json").read_text())["t1"]
@@ -115,7 +115,7 @@ def test_lead_version_after_checkout_changes(clone, mode):
 def test_install_creates_no_skills_and_ignores_claude_skills_env(clone, flags):
     c = clone
     moved = c.home / "moved skills"
-    c.run("./install.sh", *flags, HERDR_APP_HOME=str(c.app), DIRECTOR_BIN=str(c.tools),
+    c.run("./install.sh", *flags, HERDR_APP_HOME=str(c.app), ORBIT_BIN=str(c.tools),
           CLAUDE_SKILLS=str(moved))
     assert not c.skills.exists() and not moved.exists()
     paths = {e["path"] for e in manifest(c)["files"]}
@@ -125,8 +125,8 @@ def test_install_creates_no_skills_and_ignores_claude_skills_env(clone, flags):
 
 # Contributor README check
 
-@pytest.mark.parametrize("path", ["install.sh", "mods/director/main.js", "mods/director/lead/LEAD.md",
-                                  "mods/director/bin/director-open", "mods/director/lead/lead-prompt.md"])
+@pytest.mark.parametrize("path", ["install.sh", "mods/orbit/main.js", "mods/orbit/lead/LEAD.md",
+                                  "mods/orbit/bin/orbit-open", "mods/orbit/lead/lead-prompt.md"])
 def test_docs_hook_requires_staged_readme_or_reason(clone, path):
     c = clone
     c.install("--link")
@@ -143,7 +143,7 @@ def test_docs_hook_requires_staged_readme_or_reason(clone, path):
 def test_docs_hook_checks_git_trailers_and_renames(clone):
     c = clone
     c.install("--link")
-    c.git("mv", "mods/director/lead/lead-prompt.md", "notes.md")
+    c.git("mv", "mods/orbit/lead/lead-prompt.md", "notes.md")
     for msg in ("Docs: as subject", "Move prompt\n\nDocs:  \t", "Move prompt\n\nDocs: example\n\nMore prose"):
         assert c.git("commit", "-qm", msg, check=False).returncode
     c.git("commit", "-qm", "Move prompt", "-m", "Docs: internal refactor\nAssisted-by: Claude-Code")
@@ -172,10 +172,10 @@ def test_docs_hook_skips_tests_releases_and_no_verify(clone):
     c.git("commit", "-qm", "Add tests")
     c.git("add", ".")
     c.git("commit", "-qm", "Update metadata and tooling")
-    (c.repo / "mods/director/main.js").write_text("release")
+    (c.repo / "mods/orbit/main.js").write_text("release")
     assert c.git("commit", "-qam", "Ordinary commit", check=False).returncode
     c.git("commit", "-qam", "release: v1.2.3")
-    c.git("rm", "mods/director/lead/lead-prompt.md")
+    c.git("rm", "mods/orbit/lead/lead-prompt.md")
     c.git("commit", "--no-verify", "-qm", "Bypass")
 
 
@@ -190,9 +190,9 @@ def test_link_chains_commit_msg_once_and_restores_it(clone):
     original = hook.read_bytes()
     c.install("--link")
     c.install("--link", "--no-hooks")
-    backup = hook.with_suffix(".pre-director")
+    backup = hook.with_suffix(".pre-orbit")
     assert backup.read_bytes() == original
-    c.git("rm", "mods/director/main.js")
+    c.git("rm", "mods/orbit/main.js")
     assert c.git("commit", "-qm", "Reject", "-m", "Docs: reason", check=False).returncode
     c.git("commit", "-qm", "Accept")
     assert (c.home / "log").read_text().splitlines() == ["Reject", "Accept"]
@@ -206,19 +206,19 @@ def test_link_chains_commit_msg_once_and_restores_it(clone):
 @pytest.mark.parametrize("linked", [False, True])
 def test_merge_updates_same_mode_and_destinations(clone, linked):
     c = clone
-    mod = c.app / "mods/director"
+    mod = c.app / "mods/orbit"
     c.install("--hooks", *(["--link"] if linked else []))
     assert (hook_dir(c) / "commit-msg").exists() == linked
     assert (mod / "main.js").read_text() != "// updated"
     result = c.git("merge", "-q", "next")
     assert result.stdout == ""
     # One line says what changed; the installer's own output is not shown.
-    assert result.stderr.startswith("Director: updating the install (") and len(result.stderr.splitlines()) == 1
-    assert "mods/director/bin/director-new, mods/director/lead/LEAD.md, mods/director/main.js" in result.stderr
+    assert result.stderr.startswith("Orbit: updating the install (") and len(result.stderr.splitlines()) == 1
+    assert "mods/orbit/bin/orbit-new, mods/orbit/lead/LEAD.md, mods/orbit/main.js" in result.stderr
     assert mod.is_symlink() == linked
     assert (mod / "main.js").read_text() == "// updated"
-    assert (c.tools / "director-new").is_symlink() == linked
-    assert os.access(c.tools / "director-new", os.X_OK)
+    assert (c.tools / "orbit-new").is_symlink() == linked
+    assert os.access(c.tools / "orbit-new", os.X_OK)
     assert not c.skills.exists()
     assert (c.data / "lead/LEAD.md").read_text() == "new lead"
     for name in ("config.json", "state.json"):
@@ -228,7 +228,7 @@ def test_merge_updates_same_mode_and_destinations(clone, linked):
     assert info["version"] == (ROOT / "VERSION").read_text().strip() and info["commit"] == head
     assert info["source"] == str(c.repo.resolve())
     assert info["mode"] == ("link" if linked else "copy")
-    assert str(c.tools / "director-new") in {e["path"] for e in info["files"]}
+    assert str(c.tools / "orbit-new") in {e["path"] for e in info["files"]}
     assert len((c.home / "checks").read_text().splitlines()) == 2
     if linked:
         assert (c.home / "touches").read_text().splitlines() == [f"-h {mod}"] * 2
@@ -242,16 +242,16 @@ def test_default_install_adds_no_hooks(clone):
     assert "--hooks" in result.stdout
     assert all(not (hook_dir(c) / name).exists() for name in (*HOOKS, "commit-msg"))
     c.git("merge", "-q", "next")
-    assert (c.app / "mods/director/main.js").read_text() != "// updated"
+    assert (c.app / "mods/orbit/main.js").read_text() != "// updated"
 
 
 def test_pull_new_tool_version(clone):
     c = clone
     c.install("--hooks")
-    script(c.seed / "mods/director/bin/director-open", "echo updated")
+    script(c.seed / "mods/orbit/bin/orbit-open", "echo updated")
     c.git("commit", "-qam", "update launcher", cwd=c.seed)
     c.git("pull", "-q", "--ff-only")
-    assert (c.tools / "director-open").read_bytes() == (c.seed / "mods/director/bin/director-open").read_bytes()
+    assert (c.tools / "orbit-open").read_bytes() == (c.seed / "mods/orbit/bin/orbit-open").read_bytes()
 
 
 def test_checkout_skip_and_retry(clone):
@@ -259,17 +259,17 @@ def test_checkout_skip_and_retry(clone):
     c.install("--hooks")
     checks = c.home / "checks"
     initial = checks.read_text()
-    c.git("checkout", "-q", "next", DIRECTOR_NO_AUTO_UPDATE="1")
-    c.git("checkout", "-q", "main", DIRECTOR_NO_AUTO_UPDATE="1")
-    c.git("checkout", "-q", "next", DIRECTOR_NO_AUTO_UPDATE="1")
-    c.git("checkout", "--", "mods/director/main.js")
+    c.git("checkout", "-q", "next", ORBIT_NO_AUTO_UPDATE="1")
+    c.git("checkout", "-q", "main", ORBIT_NO_AUTO_UPDATE="1")
+    c.git("checkout", "-q", "next", ORBIT_NO_AUTO_UPDATE="1")
+    c.git("checkout", "--", "mods/orbit/main.js")
     assert checks.read_text() == initial
     (c.home / "fail").touch()
     result = c.git("checkout", "-qb", "retry")
-    assert result.stderr.splitlines()[-1].startswith("Director: auto-update failed")
+    assert result.stderr.splitlines()[-1].startswith("Orbit: auto-update failed")
     (c.home / "fail").unlink()
     c.git("checkout", "-q", "next")
-    assert (c.app / "mods/director/main.js").read_text() == "// updated"
+    assert (c.app / "mods/orbit/main.js").read_text() == "// updated"
     before = checks.read_text()
     c.git("checkout", "-qb", "docs")
     (c.repo / "README.md").write_text("docs")
@@ -287,7 +287,7 @@ def test_changed_installer_is_not_run(clone):
     c.git("commit", "-qam", "changed installer")
     c.git("checkout", "-q", "main")
     c.install("--hooks")
-    mod = c.app / "mods/director/main.js"
+    mod = c.app / "mods/orbit/main.js"
     initial = mod.read_text()
     result = c.git("checkout", "-q", "evil")
     assert "install.sh or hooks/ changed" in result.stderr and "git diff" in result.stderr
@@ -299,7 +299,7 @@ def test_changed_installer_is_not_run(clone):
 def test_diff_error_does_not_install(clone):
     c = clone
     c.install("--hooks")
-    state = c.repo / ".git/director-install"
+    state = c.repo / ".git/orbit-install"
     fields = state.read_bytes().split(b"\0")
     fields[1] = b"0" * 40  # a commit that does not exist
     state.write_bytes(b"\0".join(fields))
@@ -316,24 +316,24 @@ def test_foreign_hooks_get_args_stdin_and_status(clone):
     c.install("--hooks")
     c.install("--hooks")
     # post-checkout's status is git checkout's status: the wrapper keeps it, with or without updates.
-    result = c.git("checkout", "-qb", "branch", check=False, DIRECTOR_NO_AUTO_UPDATE="1")
+    result = c.git("checkout", "-qb", "branch", check=False, ORBIT_NO_AUTO_UPDATE="1")
     assert result.returncode == 1  # git reports a failing post-checkout as 1
     c.git("merge", "-q", "next")
     before = c.git("rev-parse", "HEAD").stdout.strip()
-    (c.repo / "mods/director/main.js").write_text("// amended")
+    (c.repo / "mods/orbit/main.js").write_text("// amended")
     c.git("commit", "--amend", "-qam", "amended")
     after = c.git("rev-parse", "HEAD").stdout.strip()
     log = (c.home / "log").read_text().splitlines()
     assert log[0].startswith("post-checkout ") and log[0].endswith(" 1")
     assert log[1:] == ["post-merge 0", "post-rewrite amend", f"{before} {after}"]
-    assert (c.app / "mods/director/main.js").read_text() == "// amended"
+    assert (c.app / "mods/orbit/main.js").read_text() == "// amended"
     assert c.git("checkout", "-q", "main", check=False).returncode == 1
 
 
 def test_existing_backup_keeps_both_hooks_intact(clone):
     c = clone
     hook = hook_dir(c) / "post-merge"
-    backup = hook.with_suffix(".pre-director")
+    backup = hook.with_suffix(".pre-orbit")
     script(hook, "echo original")
     script(backup, "echo backup")
     original = hook.read_bytes(), backup.read_bytes()
@@ -347,10 +347,10 @@ def test_rebase_and_sibling_worktree(clone):
     initial = (c.home / "checks").read_text()
     c.git("worktree", "add", "-q", "--detach", c.home / "sibling", "next")
     assert (c.home / "checks").read_text() == initial
-    (c.repo / "mods/director/lead/LEAD.md").write_text("local lead")
+    (c.repo / "mods/orbit/lead/LEAD.md").write_text("local lead")
     c.git("commit", "-qam", "local")
     c.git("rebase", "-q", "next", "-X", "theirs")
-    assert (c.app / "mods/director/main.js").read_text() == "// updated"
+    assert (c.app / "mods/orbit/main.js").read_text() == "// updated"
     assert (c.data / "lead/LEAD.md").read_text() == "local lead"
 
 
@@ -361,18 +361,18 @@ def test_no_hooks_restores_wrapped_hooks(clone):
     script(hook_dir(c) / "post-merge", "echo original")
     original = (hook_dir(c) / "post-merge").read_bytes()
     c.install("--hooks", "--link")
-    assert (hook_dir(c) / "post-merge.pre-director").read_bytes() == original
+    assert (hook_dir(c) / "post-merge.pre-orbit").read_bytes() == original
     c.install("--no-hooks", "--link")
-    assert (c.app / "mods/director").is_symlink()
+    assert (c.app / "mods/orbit").is_symlink()
     assert (hook_dir(c) / "post-merge").read_bytes() == original
-    assert not (hook_dir(c) / "post-merge.pre-director").exists()
+    assert not (hook_dir(c) / "post-merge.pre-orbit").exists()
     assert all(not (hook_dir(c) / name).exists() for name in HOOKS if name != "post-merge")
-    assert not (c.repo / ".git/director-install").exists()
+    assert not (c.repo / ".git/orbit-install").exists()
     c.git("merge", "-q", "next")
-    assert (c.app / "mods/director/main.js").read_text() == "// updated"  # linked: the checkout itself
+    assert (c.app / "mods/orbit/main.js").read_text() == "// updated"  # linked: the checkout itself
     c.install()
     c.git("checkout", "-q", "main")
-    assert (c.app / "mods/director/main.js").read_text() == "// updated"  # copied, no hook: not reinstalled
+    assert (c.app / "mods/orbit/main.js").read_text() == "// updated"  # copied, no hook: not reinstalled
 
 
 def test_edited_wrapper_is_left_in_place(clone):
@@ -391,7 +391,7 @@ def test_shared_hooks_stay_while_a_sibling_uses_them(clone):
     c.git("worktree", "add", "-q", "--detach", sibling, "main")
     c.install("--hooks")
     c.install("--hooks", cwd=sibling)
-    assert (c.repo / ".git/director-install").exists()
+    assert (c.repo / ".git/orbit-install").exists()
     c.install("--no-hooks")
     assert all((hook_dir(c) / name).exists() for name in HOOKS)
     c.install("--no-hooks", cwd=sibling)
@@ -404,7 +404,7 @@ def test_hooks_from_older_installers_are_turned_off(clone):
     # state of five fields, written without asking.
     for name in HOOKS:
         shutil.copy2(c.repo / "hooks/auto-update", hook_dir(c) / name)
-    state = c.repo / ".git/director-install"
+    state = c.repo / ".git/orbit-install"
     head = c.git("rev-parse", "HEAD").stdout.strip()
     state.write_bytes(b"\0".join(x.encode() for x in (head, "copy", str(c.app), str(c.tools), str(c.skills))) + b"\0")
     result = c.install()
@@ -420,7 +420,7 @@ def test_custom_hooks_path(clone):
     assert "core.hooksPath" in result.stderr
     assert not (c.repo / "custom").exists()
     assert all(not (hook_dir(c) / name).exists() for name in (*HOOKS, "commit-msg"))
-    assert (c.app / "mods/director/main.js").is_file()
+    assert (c.app / "mods/orbit/main.js").is_file()
 
 
 # Ownership: the manifest, collisions, backups, pruning, uninstall
@@ -492,7 +492,7 @@ def test_missing_pi_bolt_warning_and_opening_instructions(clone):
     for tool in ("bash", "dirname", "chmod", "git", "python3"):
         (c.home / tool).symlink_to(shutil.which(tool))
     result = c.install(PATH=str(c.home))
-    assert result.stdout.splitlines()[-1] == "Open it in Herdr: New tab -> Director (or search Director in the palette)."
+    assert result.stdout.splitlines()[-1] == "Open it in Herdr: New tab -> Orbit (or search Orbit in the palette)."
     assert "Warning: pi-bolt was not found on PATH" in result.stderr
     script(c.home / "pi-bolt", "exit 1")
     result = c.install(PATH=str(c.home))
@@ -501,25 +501,25 @@ def test_missing_pi_bolt_warning_and_opening_instructions(clone):
 
 def test_unowned_paths_are_refused_or_backed_up(clone):
     c = clone
-    mine = c.app / "mods/director/notes.txt"
+    mine = c.app / "mods/orbit/notes.txt"
     mine.parent.mkdir(parents=True)
     mine.write_text("mine")
     c.tools.mkdir()
-    script(c.tools / "director-dev", "echo my own director-dev")
+    script(c.tools / "orbit-dev", "echo my own orbit-dev")
     result = c.install(check=False)
     assert result.returncode == 1
-    assert str(c.app / "mods/director") in result.stderr and str(c.tools / "director-dev") in result.stderr
+    assert str(c.app / "mods/orbit") in result.stderr and str(c.tools / "orbit-dev") in result.stderr
     assert "--backup" in result.stderr
-    assert mine.read_text() == "mine" and "my own" in (c.tools / "director-dev").read_text()
-    assert not (c.tools / "director-open").exists() and not (c.data / "install.json").exists()
+    assert mine.read_text() == "mine" and "my own" in (c.tools / "orbit-dev").read_text()
+    assert not (c.tools / "orbit-open").exists() and not (c.data / "install.json").exists()
     assert not (c.app / "programs.json").exists()
     c.install("--backup")
     saved = list((c.data / "backup").iterdir())
     assert len(saved) == 1
-    assert (saved[0] / "mods/director/notes.txt").read_text() == "mine"
-    assert "my own" in (c.tools / "director-dev").read_text()
-    assert str(c.tools / "director-dev") not in {e["path"] for e in manifest(c)["files"]}
-    assert (c.app / "mods/director/mod.json").is_file() and not mine.exists()
+    assert (saved[0] / "mods/orbit/notes.txt").read_text() == "mine"
+    assert "my own" in (c.tools / "orbit-dev").read_text()
+    assert str(c.tools / "orbit-dev") not in {e["path"] for e in manifest(c)["files"]}
+    assert (c.app / "mods/orbit/mod.json").is_file() and not mine.exists()
 
 
 def test_identical_unowned_paths_are_adopted(clone):
@@ -527,7 +527,7 @@ def test_identical_unowned_paths_are_adopted(clone):
     c.install("--link")
     (c.data / "install.json").unlink()
     c.install("--link")
-    assert str(c.app / "mods/director") in {e["path"] for e in manifest(c)["files"]}
+    assert str(c.app / "mods/orbit") in {e["path"] for e in manifest(c)["files"]}
 
 
 def test_changed_owned_file_is_backed_up(clone):
@@ -536,9 +536,9 @@ def test_changed_owned_file_is_backed_up(clone):
     playbook = c.data / "lead/LEAD.md"
     playbook.write_text("# my patch\n")
     c.install()
-    assert playbook.read_bytes() == (c.repo / "mods/director/lead/LEAD.md").read_bytes()
+    assert playbook.read_bytes() == (c.repo / "mods/orbit/lead/LEAD.md").read_bytes()
     saved = list((c.data / "backup").iterdir())
-    assert len(saved) == 1 and (saved[0] / "data/director/lead/LEAD.md").read_text() == "# my patch\n"
+    assert len(saved) == 1 and (saved[0] / "data/orbit/lead/LEAD.md").read_text() == "# my patch\n"
     assert not c.skills.exists()
 
 
@@ -548,30 +548,30 @@ def test_removed_tools_are_pruned(clone):
     c.install()
     c.git("checkout", "-q", "main")
     c.install()
-    assert not (c.tools / "director-new").exists()
-    assert str(c.tools / "director-new") not in {e["path"] for e in manifest(c)["files"]}
+    assert not (c.tools / "orbit-new").exists()
+    assert str(c.tools / "orbit-new") not in {e["path"] for e in manifest(c)["files"]}
     c.git("checkout", "-q", "next")
     c.install()
-    (c.tools / "director-new").write_text("# changed")
+    (c.tools / "orbit-new").write_text("# changed")
     c.git("checkout", "-q", "main")
     result = c.install()
-    assert (c.tools / "director-new").read_text() == "# changed" and "left in place" in result.stdout
+    assert (c.tools / "orbit-new").read_text() == "# changed" and "left in place" in result.stdout
 
 
 def test_no_bin(clone):
     c = clone
     c.install()
-    assert (c.tools / "director-dev").is_file()
+    assert (c.tools / "orbit-dev").is_file()
     c.install("--no-bin")
     assert not any(c.tools.iterdir())
     assert manifest(c)["options"] == {"bin": False}
-    assert (c.app / "mods/director/bin/director-dev").is_file()
-    assert all(p.name.startswith("director-") for p in (c.app / "mods/director/bin").iterdir() if p.is_file())
+    assert (c.app / "mods/orbit/bin/orbit-dev").is_file()
+    assert all(p.name.startswith("orbit-") for p in (c.app / "mods/orbit/bin").iterdir() if p.is_file())
 
 
 def test_overlapping_destination_is_refused(clone):
     c = clone
-    result = c.run("./install.sh", check=False, HERDR_APP_HOME=str(c.repo), DIRECTOR_BIN=str(c.tools))
+    result = c.run("./install.sh", check=False, HERDR_APP_HOME=str(c.repo), ORBIT_BIN=str(c.tools))
     assert result.returncode == 1 and "overlaps this checkout" in result.stderr
     assert c.git("status", "--porcelain").stdout == ""
 
@@ -583,7 +583,7 @@ def test_json_is_merged_atomically(clone):
     real.parent.mkdir()
     real.write_text(json.dumps({"theme": "dark", "programs": {
         "other": {"name": "Other", "run": ["x"]},
-        "director": {"name": "My Director", "tint": True, "pinned": True}}}))
+        "orbit": {"name": "My Orbit", "tint": True, "pinned": True}}}))
     real.chmod(0o600)
     (c.app / "programs.json").symlink_to(real)
     (c.app / "keys.json").write_text(json.dumps({"global": {"ctrl-q": "quit"}}))
@@ -591,12 +591,12 @@ def test_json_is_merged_atomically(clone):
     assert (c.app / "programs.json").is_symlink()
     data = json.loads(real.read_text())
     assert data["theme"] == "dark" and data["programs"]["other"] == {"name": "Other", "run": ["x"]}
-    entry = data["programs"]["director"]
-    assert entry["name"] == "My Director" and entry["tint"] is True and entry["pinned"] is True
-    assert entry["run"] == [str(c.app / "mods/director/bin/director-open"), "--menu", "--home", str(c.app)]
+    entry = data["programs"]["orbit"]
+    assert entry["name"] == "My Orbit" and entry["tint"] is True and entry["pinned"] is True
+    assert entry["run"] == [str(c.app / "mods/orbit/bin/orbit-open"), "--menu", "--home", str(c.app)]
     assert real.stat().st_mode & 0o777 == 0o600
     keys = json.loads((c.app / "keys.json").read_text())
-    assert keys["global"] == {"ctrl-q": "quit"} and keys["mod:director"]["ctrl-s"] == "director.save"
+    assert keys["global"] == {"ctrl-q": "quit"} and keys["mod:orbit"]["ctrl-s"] == "orbit.save"
     assert not [p for p in c.app.iterdir() if p.name.startswith(".")]  # no temp file left
 
 
@@ -615,14 +615,14 @@ def test_default_home_keeps_short_menu_command(clone):
     c = clone
     c.run("./install.sh")
     app = c.home / ".config/herdr-app"
-    run = json.loads((app / "programs.json").read_text())["programs"]["director"]["run"]
-    assert run == [str(app / "mods/director/bin/director-open"), "--menu"]
+    run = json.loads((app / "programs.json").read_text())["programs"]["orbit"]["run"]
+    assert run == [str(app / "mods/orbit/bin/orbit-open"), "--menu"]
 
 
 def test_menu_targets_installed_home_for_every_call(clone):
     c = clone
     c.install("--link", "--no-bin")
-    run = json.loads((c.app / "programs.json").read_text())["programs"]["director"]["run"]
+    run = json.loads((c.app / "programs.json").read_text())["programs"]["orbit"]["run"]
     script(c.home / "herdr-app", """
         echo "$HERDR_APP_HOME ${2:-$1}" >> "$HOME/calls"
         echo '{"spaces":[{"tabs":[{"id":"test","terminals":[{"terminal":"t4"}]}]}]}'
@@ -641,19 +641,19 @@ def test_older_install_without_manifest_is_adopted(clone, short):
     for key in ("files", "json", "options", "created"):
         del info[key]
     (c.data / "install.json").write_text(json.dumps(info))
-    (c.app / "mods/director/main.js").write_text("// older")
+    (c.app / "mods/orbit/main.js").write_text("// older")
     data = json.loads((c.app / "programs.json").read_text())
-    launcher = str(c.app / "mods/director/bin/director-open")
-    data["programs"]["director"].update(name="Director", icon="mods/director/director.svg")
-    data["programs"]["director"]["run"] = ["director-open"] if short else [launcher, "--menu"]
+    launcher = str(c.app / "mods/orbit/bin/orbit-open")
+    data["programs"]["orbit"].update(name="Orbit", icon="mods/orbit/orbit.svg")
+    data["programs"]["orbit"]["run"] = ["orbit-open"] if short else [launcher, "--menu"]
     (c.app / "programs.json").write_text(json.dumps(data))
     c.install()
-    assert (c.app / "mods/director/main.js").read_bytes() == (c.repo / "mods/director/main.js").read_bytes()
+    assert (c.app / "mods/orbit/main.js").read_bytes() == (c.repo / "mods/orbit/main.js").read_bytes()
     saved = list((c.data / "backup").iterdir())
-    assert (saved[0] / "mods/director/main.js").read_text() == "// older"
-    program = json.loads((c.app / "programs.json").read_text())["programs"]["director"]
-    assert program["name"] == "Director"
-    assert program["icon"] == "mods/director/brand/Director-icon.svg"
+    assert (saved[0] / "mods/orbit/main.js").read_text() == "// older"
+    program = json.loads((c.app / "programs.json").read_text())["programs"]["orbit"]
+    assert program["name"] == "Orbit"
+    assert program["icon"] == "mods/orbit/brand/Orbit-icon.svg"
     assert (c.app / program["icon"]).is_file()
     assert program["run"] == [launcher, "--menu", "--home", str(c.app)]
 
@@ -665,9 +665,9 @@ def test_previous_manifest_without_created_keeps_files(clone, upgrade):
     info = manifest(c)
     del info["created"]
     program = info["json"]["programs.json"]
-    program["run"] = [str(c.app / "mods/director/bin/director-open"), "--menu"]
+    program["run"] = [str(c.app / "mods/orbit/bin/orbit-open"), "--menu"]
     (c.data / "install.json").write_text(json.dumps(info))
-    (c.app / "programs.json").write_text(json.dumps({"programs": {"director": program}}))
+    (c.app / "programs.json").write_text(json.dumps({"programs": {"orbit": program}}))
     if upgrade:
         c.install()
         assert manifest(c)["json"]["programs.json"]["run"] == program["run"] + ["--home", str(c.app)]
@@ -709,7 +709,7 @@ def test_uninstall_keeps_user_additions_in_created_files(clone):
     (c.app / "keys.json").write_text("{}")
     c.install()
     programs = json.loads((c.app / "programs.json").read_text())
-    programs["programs"]["director"]["pinned"] = True
+    programs["programs"]["orbit"]["pinned"] = True
     (c.app / "programs.json").write_text(json.dumps(programs))
     keys = json.loads((c.app / "keys.json").read_text())
     keys["global"] = {"ctrl-q": "quit"}
@@ -729,8 +729,8 @@ def test_install_and_uninstall_write_through_symlinked_json_files(clone):
         path.symlink_to(target)
     c.install()
     assert manifest(c)["created"] == {"programs.json": False, "keys.json": False}
-    assert json.loads((c.home / "programs.json").read_text())["programs"]["director"]["name"] == "Director"
-    assert json.loads((c.home / "keys.json").read_text())["mod:director"]["ctrl-s"] == "director.save"
+    assert json.loads((c.home / "programs.json").read_text())["programs"]["orbit"]["name"] == "Orbit"
+    assert json.loads((c.home / "keys.json").read_text())["mod:orbit"]["ctrl-s"] == "orbit.save"
     for path in paths:
         assert path.readlink() == c.home / path.name
         assert path.stat().st_mode & 0o777 == 0o600
@@ -774,18 +774,18 @@ def test_uninstall_keeps_settings_and_changes(clone):
     c.app.mkdir(exist_ok=True)
     (c.app / "keys.json").write_text(json.dumps({"global": {"ctrl-q": "quit"}}))
     c.install("--hooks")
-    (c.skills / "director").mkdir(parents=True)
-    (c.skills / "director/LEAD.md").write_text("my notes")
+    (c.skills / "orbit").mkdir(parents=True)
+    (c.skills / "orbit/LEAD.md").write_text("my notes")
     result = c.install("--uninstall")
-    assert not (c.app / "mods/director").exists() and not any(c.tools.iterdir())
+    assert not (c.app / "mods/orbit").exists() and not any(c.tools.iterdir())
     assert not (c.data / "lead").exists() and not (c.data / "install.json").exists()
-    assert (c.skills / "director/LEAD.md").read_text() == "my notes"
+    assert (c.skills / "orbit/LEAD.md").read_text() == "my notes"
     for name in ("config.json", "state.json"):
         assert (c.data / name).read_text() == '{"keep": true}'
     assert json.loads((c.app / "keys.json").read_text()) == {"global": {"ctrl-q": "quit"}}
     assert not (c.app / "programs.json").exists()
     assert all(not (hook_dir(c) / name).exists() for name in HOOKS)
-    assert not (c.repo / ".git/director-install").exists()
+    assert not (c.repo / ".git/orbit-install").exists()
     assert "Nothing to uninstall" in c.install("--uninstall").stdout
 
 
@@ -793,10 +793,10 @@ def test_uninstall_keeps_a_changed_menu_entry(clone):
     c = clone
     c.install()
     data = json.loads((c.app / "programs.json").read_text())
-    data["programs"]["director"]["name"] = "Mine"
+    data["programs"]["orbit"]["name"] = "Mine"
     (c.app / "programs.json").write_text(json.dumps(data))
     result = c.install("--uninstall")
-    assert json.loads((c.app / "programs.json").read_text())["programs"]["director"]["name"] == "Mine"
+    assert json.loads((c.app / "programs.json").read_text())["programs"]["orbit"]["name"] == "Mine"
     assert "left in place" in result.stdout
 
 
@@ -804,7 +804,7 @@ TOOLS = ("dev", "github", "issue", "open", "restart-lead", "rsi", "status", "tic
 
 
 @pytest.mark.parametrize("flags", [[], ["--link"]])
-def test_director_commands_install_rerun_and_remove(clone, flags):
+def test_orbit_commands_install_rerun_and_remove(clone, flags):
     c = clone
     c.install("--check")
     assert not c.tools.exists()
@@ -813,25 +813,25 @@ def test_director_commands_install_rerun_and_remove(clone, flags):
     c.install(*flags)
     assert manifest(c)["files"] == first
     paths = {e["path"] for e in first}
-    for directory in (c.tools, c.app / "mods/director/bin"):
-        assert {p.name for p in directory.iterdir() if p.is_file()} == {"director-" + cmd for cmd in TOOLS}
+    for directory in (c.tools, c.app / "mods/orbit/bin"):
+        assert {p.name for p in directory.iterdir() if p.is_file()} == {"orbit-" + cmd for cmd in TOOLS}
         for cmd in TOOLS:
-            tool = directory / ("director-" + cmd)
+            tool = directory / ("orbit-" + cmd)
             assert os.access(tool, os.X_OK)
-            assert tool.read_bytes() == (c.repo / "mods/director/bin" / tool.name).read_bytes()
+            assert tool.read_bytes() == (c.repo / "mods/orbit/bin" / tool.name).read_bytes()
             assert str(c.tools / tool.name) in paths
     assert not c.skills.exists()
-    for folder in (c.data / "lead", c.app / "mods/director/lead"):
-        assert (folder / "LEAD.md").read_bytes() == (c.repo / "mods/director/lead/LEAD.md").read_bytes()
-        assert (folder / "lead-prompt.md").read_bytes() == (c.repo / "mods/director/lead/lead-prompt.md").read_bytes()
+    for folder in (c.data / "lead", c.app / "mods/orbit/lead"):
+        assert (folder / "LEAD.md").read_bytes() == (c.repo / "mods/orbit/lead/LEAD.md").read_bytes()
+        assert (folder / "lead-prompt.md").read_bytes() == (c.repo / "mods/orbit/lead/lead-prompt.md").read_bytes()
     c.install("--uninstall")
     assert not any(c.tools.iterdir()) and not c.skills.exists()
 
 
 def test_check_validates_bundled_commands_and_lead_files(clone):
-    for name in ("mods/director/bin/director-dev", "mods/director/bin/director-ticket",
-                 "mods/director/bin/director-issue", "mods/director/bin/director-github",
-                 "mods/director/lead/lead-prompt.md", "mods/director/lead/ISSUES.md"):
+    for name in ("mods/orbit/bin/orbit-dev", "mods/orbit/bin/orbit-ticket",
+                 "mods/orbit/bin/orbit-issue", "mods/orbit/bin/orbit-github",
+                 "mods/orbit/lead/lead-prompt.md", "mods/orbit/lead/ISSUES.md"):
         path = clone.repo / name
         path.rename(path.with_suffix(".missing"))
         result = clone.install("--check", check=False)
@@ -842,12 +842,12 @@ def test_check_validates_bundled_commands_and_lead_files(clone):
 @pytest.mark.parametrize("flags", [[], ["--link"]])
 def test_foreign_skills_and_account_links_are_left_alone(clone, flags):
     c = clone
-    primary = c.skills / "director"
+    primary = c.skills / "orbit"
     primary.mkdir(parents=True)
     (primary / "SKILL.md").write_text("mine")
     account = c.home / ".claude-team"
     (account / "skills").mkdir(parents=True)
-    link = account / "skills/director"
+    link = account / "skills/orbit"
     link.symlink_to(primary)
     c.install(*flags)
     paths = {e["path"] for e in manifest(c)["files"]}
@@ -860,7 +860,7 @@ def test_foreign_skills_and_account_links_are_left_alone(clone, flags):
 def test_foreign_command_inside_the_mod_is_not_overwritten(clone):
     c = clone
     c.install()
-    tool = c.app / "mods/director/bin/director-dev"
+    tool = c.app / "mods/orbit/bin/orbit-dev"
     tool.unlink()
     tool.write_text("foreign")
     result = c.install("--backup", check=False)
@@ -871,19 +871,19 @@ def test_bin_alias_conflict_and_foreign_paths(clone):
     c = clone
     alt = c.home / "alt bin"
     alt.mkdir()
-    foreign = alt / "director-ticket"
+    foreign = alt / "orbit-ticket"
     script(foreign, "echo mine")
-    equal = alt / "director-dev"
+    equal = alt / "orbit-dev"
     equal.symlink_to("custom-dev")
-    env = dict(HERDR_APP_HOME=str(c.app), DIRECTOR_BIN=str(alt))
+    env = dict(HERDR_APP_HOME=str(c.app), ORBIT_BIN=str(alt))
     for _ in range(2):
         result = c.run("./install.sh", "--backup", **env)
         assert str(foreign) in result.stderr
-        assert (alt / "director-update").is_file() and not c.tools.exists()
+        assert (alt / "orbit-update").is_file() and not c.tools.exists()
         assert not {str(equal), str(foreign)}.intersection(e["path"] for e in manifest(c)["files"])
     c.run("./install.sh", **env)
     assert not c.tools.exists()
-    edited = alt / "director-status"
+    edited = alt / "orbit-status"
     edited.unlink()
     edited.write_text("custom")
     c.run("./install.sh", "--backup", **env)
@@ -905,8 +905,8 @@ def test_live_exchange_rerun_and_rollback(clone):
     c = clone
     c.install()
     old = manifest(c)
-    mod = c.app / "mods/director"
-    paths = [mod / "main.js", mod / "mod.json", mod / "bin/director-dev",
+    mod = c.app / "mods/orbit"
+    paths = [mod / "main.js", mod / "mod.json", mod / "bin/orbit-dev",
              c.data / "lead/LEAD.md", mod / "lead/lead-prompt.md"]
     initial = [p.read_bytes() for p in paths]
     c.git("checkout", "-q", "next")
@@ -927,7 +927,7 @@ def test_live_exchange_rerun_and_rollback(clone):
         try:
             c.install()
             assert paths[0].read_text() == "// updated"
-            assert (c.tools / "director-new").exists()
+            assert (c.tools / "orbit-new").exists()
             retained = manifest(c)["rollback"]
             c.install()
             assert manifest(c)["rollback"] == retained
@@ -938,7 +938,7 @@ def test_live_exchange_rerun_and_rollback(clone):
         assert reads.result() > 0
     assert [p.read_bytes() for p in paths] == initial
     assert manifest(c)["commit"] == old["commit"]
-    assert not (c.tools / "director-new").exists()
+    assert not (c.tools / "orbit-new").exists()
     assert (c.data / "config.json").read_text() == '{"keep":"new"}'
     assert c.install("--rollback", check=False).returncode
     c.install()
@@ -949,7 +949,7 @@ def test_live_exchange_rerun_and_rollback(clone):
 def test_failed_exchange_keeps_previous_install(clone, when):
     c = clone
     c.install()
-    mod = c.app / "mods/director"
+    mod = c.app / "mods/orbit"
     original = (mod / "main.js").read_bytes()
     old = manifest(c)
     c.git("checkout", "-q", "next")
@@ -959,7 +959,7 @@ def test_failed_exchange_keeps_previous_install(clone, when):
     result = c.install(check=False)
     assert result.returncode and "injected" in result.stderr
     assert (mod / "main.js").read_bytes() == original
-    assert manifest(c) == old and not (c.tools / "director-new").exists()
+    assert manifest(c) == old and not (c.tools / "orbit-new").exists()
     assert (c.data / "lead/LEAD.md").read_bytes() == (mod / "lead/LEAD.md").read_bytes()
 
 
@@ -967,26 +967,26 @@ def test_failed_exchange_keeps_previous_install(clone, when):
 def test_retry_after_failed_update_adding_file(clone, when):
     c = clone
     c.install()
-    assert not (c.tools / "director-new").exists()
+    assert not (c.tools / "orbit-new").exists()
     c.git("checkout", "-q", "next")
     marker = "    publish()" if when == "before" else '    write_atomic(manifest, json.dumps(info, indent=2) + "\\n")'
     patch_installer(c, marker, '    raise OSError("injected")\n' + marker)
     assert "injected" in c.install(check=False).stderr
-    assert not (c.tools / "director-new").exists()
+    assert not (c.tools / "orbit-new").exists()
     c.git("restore", "install.sh")
     c.install()
-    assert (c.tools / "director-new").is_file()
+    assert (c.tools / "orbit-new").is_file()
 
 
 def test_unsupported_exchange_defers_even_if_idle_and_restores_failed_rename(clone):
     c = clone
     c.install()
     c.git("checkout", "-q", "next")
-    main = c.app / "mods/director/main.js"
+    main = c.app / "mods/orbit/main.js"
     old = main.read_bytes()
     patch_installer(c, "def exchange(a, b):", "def exchange(a, b):\n    return False")
     script(c.home / "hc", """if [ "$1" = ls ]; then echo '{"terminals":[{"address":"t1"}]}'
-else echo '{"address":"t1","state":"live","labels":{"director.role":"dev"},"status":{"state":"idle"}}'; fi""")
+else echo '{"address":"t1","state":"live","labels":{"orbit.role":"dev"},"status":{"state":"idle"}}'; fi""")
     result = c.install(check=False)
     assert result.returncode and "retry when idle" in result.stderr
     assert main.read_bytes() == old
@@ -1026,13 +1026,13 @@ def test_apply_inherits_lock_and_preserves_legacy_destinations(clone, linked):
     info = manifest(c)
     del info["destinations"]
     (c.data / "install.json").write_text(json.dumps(info))
-    (c.seed / "mods/director/main.js").write_text("// release")
+    (c.seed / "mods/orbit/main.js").write_text("// release")
     c.git("commit", "-qam", "release", cwd=c.seed)
-    result = c.run(c.tools / "director-update", "apply", HERDR_APP_HOME=str(c.app))
+    result = c.run(c.tools / "orbit-update", "apply", HERDR_APP_HOME=str(c.app))
     assert json.loads(result.stdout)["to"] == info["version"]
     assert manifest(c)["destinations"] == {"bin": str(c.tools)}
-    assert (c.app / "mods/director/main.js").read_text() == "// release"
-    assert (c.tools / "director-dev").is_file() and not c.skills.exists()
+    assert (c.app / "mods/orbit/main.js").read_text() == "// release"
+    assert (c.tools / "orbit-dev").is_file() and not c.skills.exists()
     assert not (c.home / ".local/bin").exists()
 
 
@@ -1041,10 +1041,10 @@ def test_rollback_verifies_both_copies_before_publishing(clone):
     c.install()
     c.git("checkout", "-q", "next")
     c.install()
-    mod = c.app / "mods/director/main.js"
+    mod = c.app / "mods/orbit/main.js"
     current = manifest(c)
     saved = c.data / current["rollback"]
-    lead = c.app / "mods/director/lead/LEAD.md"
+    lead = c.app / "mods/orbit/lead/LEAD.md"
     lead.write_text("my edits")
     assert c.install("--rollback", check=False).returncode
     assert lead.read_text() == "my edits" and mod.read_text() == "// updated"
@@ -1090,7 +1090,7 @@ PY""",
     r1 = c.install(PATH=str(c.home))
     assert not r1.stderr
     assert "Optional: run ./install.sh --with-sawtooth" in r1.stdout
-    assert r1.stdout.splitlines()[-1] == "Open it in Herdr: New tab -> Director (or search Director in the palette)."
+    assert r1.stdout.splitlines()[-1] == "Open it in Herdr: New tab -> Orbit (or search Orbit in the palette)."
 
     # Malformed existing settings.json fails --with-sawtooth before touching anything.
     agent.mkdir(parents=True, exist_ok=True)

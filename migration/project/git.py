@@ -100,7 +100,7 @@ def _refs(root):
     for line in run(root, "for-each-ref", "--format=%(refname:strip=2) %(objectname) %(symref)",
                     "refs/heads").decode().splitlines():
         name, oid, symbolic = line.split(" ", 2)
-        if symbolic and name.startswith(("claudex/", "director/")):
+        if symbolic and name.startswith(("claudex/", "director/", "orbit/")):
             raise ValueError(f"symbolic branch in {root}: {name}")
         refs[name] = oid
     # Keep upstream and other branch settings bound without journaling their values.
@@ -146,7 +146,7 @@ class Repo:
         dot = root / ".git"
         common = dot if stat.S_ISDIR(dot.lstat().st_mode) else _pointer(dot, "gitdir: ")
         if common.resolve() != common or any(common.is_relative_to(root / name)
-                                             for name in (".claudex", ".director")):
+                                             for name in (".claudex", ".director", ".orbit")):
             raise ValueError(f"unsafe Git directory: {common}")
         self.common = common
         self.identity = identity(common)
@@ -162,7 +162,7 @@ class Repo:
                 owned(self.exclude)
 
     def untracked(self, stage=None):
-        names = [".claudex", ".director"]
+        names = [".claudex", ".director", ".orbit"]
         if stage:
             names.append(stage.name.casefold())
         tracked = run(self.root, "ls-files", "-z", "--", *[":(icase,literal)" + name for name in names])
@@ -177,12 +177,12 @@ class Repo:
         self.untracked()
         existing = []
         refs = run(self.root, "for-each-ref", "--format=%(refname:strip=2)",
-                   "refs/heads/claudex/", "refs/heads/director/")
+                   "refs/heads/claudex/", "refs/heads/director/", "refs/heads/orbit/")
         for name in os.fsdecode(refs).splitlines():
             prefix, _, slug = name.partition("/")
             if not slug_ok(slug):
                 continue
-            if prefix == "claudex":
+            if prefix in ("claudex", "director"):
                 raise ValueError(f"orphan branch {name} in {self.root}")
             existing.append(name)
         return existing
@@ -260,12 +260,12 @@ class Repo:
         return {"head": fields["HEAD"], "branch": name, "tip": self._tip(name) if name else None,
                 "snapshot": _snapshot(path, admin), "gitfile": (path / ".git").read_text()}
 
-    def plan(self, meta, stage, *, downgrade=False, preserve_branches=()):
+    def plan(self, meta, stage, *, downgrade=False, preserve_branches=(), legacy=".claudex"):
         self.inventory()
         self.untracked(stage)
         has_metadata = exists(meta)
-        old = self.root / ".claudex"
-        new = self.root / ".director"
+        old = self.root / legacy
+        new = self.root / ".orbit"
         if downgrade:
             old, new = new, old
         prefix = meta.name[1:] + "/"
@@ -313,12 +313,12 @@ class Repo:
                              "before": before, "after": dict(before, name=target)})
         return paths, moves, returns, branches
 
-    def branch(self, action, downgrade=False):
+    def branch(self, action, downgrade=False, legacy=".claudex"):
         slug = action["args"]["slug"]
         if not slug_ok(slug):
             raise ValueError(f"invalid branch slug in {self.root}")
         self.inventory()
-        old, new = "claudex/" + slug, "director/" + slug
+        old, new = legacy[1:] + "/" + slug, "orbit/" + slug
         if downgrade:
             old, new = new, old
         reverse = new in self.refs
@@ -330,8 +330,8 @@ class Repo:
         owner = self.owners.get(name)
         return current, lambda: run(owner or self.root, "branch", "-m", name, target)
 
-    def move(self, action, stage, downgrade=False):
-        origin, target_meta = ((".director", ".claudex") if downgrade else (".claudex", ".director"))
+    def move(self, action, stage, downgrade=False, legacy=".claudex"):
+        origin, target_meta = ((".orbit", legacy) if downgrade else (legacy, ".orbit"))
         args = action["args"]
         src, dst, slug = Path(args["src"]), Path(args["dst"]), args["slug"]
         if not slug_ok(slug) or (src, dst) not in (
@@ -345,7 +345,7 @@ class Repo:
             raise ValueError(f"ambiguous move: {src} -> {dst}")
         path = src if exists(src) else dst
         self.untracked(stage)
-        self.ignored([stage.name, ".claudex", ".director"])
+        self.ignored([stage.name, legacy, ".orbit"])
         raw = _records(self.root, self.common)
         if (src in raw) == (dst in raw):
             raise ValueError(f"ambiguous registrations: {src}, {dst}")

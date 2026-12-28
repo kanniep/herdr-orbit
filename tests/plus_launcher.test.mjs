@@ -1,35 +1,35 @@
-// node --test tests/plus_launcher.test.mjs: New tab "+" -> Director opens a launcher copy, which opens the real tab and
-// closes itself. Herdr can publish the real tab after the main copy's init, when the launcher's pane is the only Director
+// node --test tests/plus_launcher.test.mjs: New tab "+" -> Orbit opens a launcher copy, which opens the real tab and
+// closes itself. Herdr can publish the real tab after the main copy's init, when the launcher's pane is the only Orbit
 // pane of the space: the main copy must not take it as its bar. Real mod callbacks, a fake clock, no Herdr process.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
 
-const source = readFileSync(new URL("../mods/director/main.js", import.meta.url), "utf8")
+const source = readFileSync(new URL("../mods/orbit/main.js", import.meta.url), "utf8")
   .replace(/^import .*$/gm, "").replace("export default class", "class");
 const space = { space: "s", folder: "/project" };
 
-test("the palette opens a single Director tab under the installed mod id", () => {
-  const manifest = JSON.parse(readFileSync(new URL("../mods/director/mod.json", import.meta.url), "utf8"));
-  assert.equal(manifest.id, "director");
-  assert.equal(manifest.title, "Director");
+test("the palette opens a single Orbit tab under the installed mod id", () => {
+  const manifest = JSON.parse(readFileSync(new URL("../mods/orbit/mod.json", import.meta.url), "utf8"));
+  assert.equal(manifest.id, "orbit");
+  assert.equal(manifest.title, "Orbit");
   assert.equal(manifest.palette.length, 1);
   const [entry] = manifest.palette;
   assert.equal(entry.title, manifest.title);
   assert.equal(entry.command, "tab.new");
   assert.deepEqual(entry.args, { mod: manifest.id, name: manifest.title });
-  assert.deepEqual(entry.words.split(" "), ["director", "pi-bolt", "lead", "dev", "agents", "feed", "live", "pair"]);
+  assert.deepEqual(entry.words.split(" "), ["orbit", "pi-bolt", "lead", "dev", "agents", "feed", "live", "pair"]);
 });
 
 function host() {
   const timers = [], tasks = [], calls = [], storage = {}, shared = {};
-  const files = { "/app/mods/director/lead/LEAD.md": "playbook" };
+  const files = { "/app/mods/orbit/lead/LEAD.md": "playbook" };
   const h = {
     now: 10000, calls, timers, props: {},
     // The "+" launcher tab: the launcher copy alone in it.
     spaces: [{ id: "s", active: true, folder: space.folder, tabs: [{ id: "launch", active: true, panes: 1 }] }],
-    panes: [{ pane: "lp", tab: "launch", mod: "director" }],
+    panes: [{ pane: "lp", tab: "launch", mod: "orbit" }],
     focus: { pane: "lp", tab: "launch" },
     async drain() { while (tasks.length) await tasks.shift(); },
     tick(ms) { for (const t of timers.filter((t) => t.ms === ms && !t.done)) t.fn(cx); },
@@ -37,7 +37,7 @@ function host() {
     publish() {
       h.spaces[0].tabs.push({ id: "tab", active: true, panes: 1 });
       h.spaces[0].tabs[0].active = false;
-      h.panes.push({ pane: "bar", tab: "tab", mod: "director" });
+      h.panes.push({ pane: "bar", tab: "tab", mod: "orbit" });
       h.focus = { pane: "bar", tab: "tab" };
     },
     async closeLauncher(view) {
@@ -57,7 +57,7 @@ function host() {
     spawn(fn) { tasks.push(Promise.resolve().then(() => fn(cx))); },
     async sleep(ms) { h.now += ms; },
   };
-  const { Director } = vm.runInNewContext(source + "\n({ Director })", {
+  const { Orbit } = vm.runInNewContext(source + "\n({ Orbit })", {
     View: class {}, checking: () => false, props: () => h.props,
     spaces: () => h.spaces, terminals: () => [], panes: () => h.panes, focused: () => h.focus,
     window: () => ({ visible: true }), Date: { now: () => h.now }, redraw() {},
@@ -69,7 +69,7 @@ function host() {
     async exec(cmd, args) {
       if (cmd === "env") return { code: 0, stdout: "/project/.git\n" };
       if (cmd === "python3" && args[0] === "-I") return { code: 0, stdout: JSON.stringify([[args[4]], "", []]) };
-      if (cmd === "mktemp") return { code: 0, stdout: "/tmp/director.0000000000" };
+      if (cmd === "mktemp") return { code: 0, stdout: "/tmp/orbit.0000000000" };
       return { code: 0, stdout: "{}" };
     },
     async readTextFile(path) { return files[path] ?? null; },
@@ -77,7 +77,7 @@ function host() {
   });
   h.init = (props) => {
     h.props = props;
-    const view = new Director();
+    const view = new Orbit();
     view.init(props, h.cx);
     return view;
   };
@@ -106,7 +106,7 @@ test("a main copy born before its tab is published never takes the launcher's pa
 
 test("a bar whose pane has gone is forgotten, and the tab's own pane is found again", async () => {
   const h = host();
-  // Another Director pane, not a registered launcher, is the only one when the main copy starts.
+  // Another Orbit pane, not a registered launcher, is the only one when the main copy starts.
   const main = h.init(space);
   assert.equal(main.mine()?.pane, "lp");
   h.publish();
@@ -132,7 +132,7 @@ test("+ passes the space folder to the main copy, which keeps it when the space 
   assert.equal(main.folder(), "/home/max");
 });
 
-test("+ opens Director in the folder of the tab it was opened from, like a new Claude or zsh tab", async () => {
+test("+ opens Orbit in the folder of the tab it was opened from, like a new Claude or zsh tab", async () => {
   const h = host();
   h.focus = { space: "s", pane: "t1", tab: "other", cwd: "/home/max/Dev/babytrack/" };
   h.init({});
@@ -140,7 +140,7 @@ test("+ opens Director in the folder of the tab it was opened from, like a new C
   assert.equal(h.calls.find(([cmd]) => cmd === "tab.new")[1].props.folder, "/home/max/Dev/babytrack");
 });
 
-test("director-open's folder wins over the focus, and a focus in another space is ignored", async () => {
+test("orbit-open's folder wins over the focus, and a focus in another space is ignored", async () => {
   let h = host();
   h.focus = { space: "s", pane: "lp", tab: "launch", cwd: null };
   h.init({ from: "/home/max/Dev/app" });

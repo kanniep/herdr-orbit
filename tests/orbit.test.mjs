@@ -1,0 +1,221 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
+import { agentIdentity, buttonSize, dark, light, palette, resolveType, type } from "../mods/orbit/orbit.js";
+import { accentHSV, accentHex, mix, presets } from "../mods/orbit/accent.js";
+import { orbitHost } from "./orbit-host.js";
+
+function contrast(first, second) {
+  function luminance(hex) {
+    const [r, g, b] = hex.slice(1).match(/../g).map(pair => parseInt(pair, 16) / 255)
+      .map(x => x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4);
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  }
+  const a = luminance(first), b = luminance(second);
+  return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+}
+
+test("the same mounted view follows GPUI appearance and ignores host accent overrides", () => {
+  const { orbitTheme } = orbitHost();
+  const theme = { appearance: "dark", colors: { accent: "#123456" } };
+  const cx = { theme: () => theme };
+  const night = orbitTheme(cx);
+  assert.equal(night.action, "#FF7952");
+  assert.equal(night.backdrop, "#0E1013");
+  theme.appearance = "light";
+  const day = orbitTheme(cx);
+  assert.equal(day.action, light.action);
+  assert.equal(day.background, light.backdrop);
+  assert.equal(day.ansi2, light.working);
+  assert.equal(orbitTheme(cx, true).reducedMotion, true);
+  assert.equal(day.reducedMotion, false);
+  theme.appearance = "dark";
+  assert.equal(orbitTheme(cx), night);
+  assert.equal(palette({ background: "#ffffff" }).appearance, "light");
+  assert.equal(palette({ background: "#141414" }).appearance, "dark");
+  assert.equal(palette().appearance, "dark");
+});
+
+test("AA ink on every reading surface, including hover and selection, with documented light minima", () => {
+  const minimum = { text: "13.36", secondary: "7.82", muted: "5.39", action: "5.29", attention: "5.54",
+    working: "5.60", doing: "5.44", review: "6.11", danger: "5.38" };
+  for (const mode of ["dark", "light"]) {
+    const t = palette(mode);
+    for (const [role, min] of Object.entries(minimum)) {
+      const ratios = ["backdrop", "tile", "panel", "hover", "selected"].map(bg => contrast(t[role], t[bg]));
+      assert.ok(Math.min(...ratios) >= 4.5, mode + " " + role);
+      if (mode === "light") assert.equal(Math.min(...ratios).toFixed(2), min, role);
+    }
+    assert.equal(contrast(t.ink, t.primary).toFixed(2), "7.36");
+    assert.equal(contrast(t.ink, t.primaryHover).toFixed(2), "9.15");
+  }
+});
+
+test("picker coordinates round-trip RGB and retain hue and saturation at the achromatic edges", () => {
+  for (const hex of [...presets.map(([, color]) => color), "#FFFFFF", "#123456", "#000001", "#FEA702", "#ABABAB"]) {
+    assert.equal(accentHex(accentHSV(hex)), hex);
+  }
+  for (const [i, hex] of ["#FF0000", "#FFFF00", "#00FF00", "#00FFFF", "#0000FF", "#FF00FF", "#FF0000"].entries())
+    assert.equal(accentHex({ h: i * 60, s: 1, v: 1 }), hex);
+  const blue = accentHSV("#0000FF");
+  assert.deepEqual(accentHSV("#888888", blue), { h: 240, s: 0, v: 136 / 255 });
+  assert.deepEqual(accentHSV("#000000", blue), { h: 240, s: 1, v: 0 });
+});
+
+test("custom accents preserve AA contrast, semantic colors and the original orange reset", () => {
+  const semantic = ["working", "attention", "doing", "review", "danger"];
+  for (const mode of ["dark", "light"]) {
+    const base = palette(mode);
+    for (const value of ["#ff7952", null, 123, ["#abcdef"], "invalid", "#bad", "#abcdefff"])
+      assert.equal(palette(mode, false, value), base);
+    const values = [...presets.slice(1).map(([, hex]) => hex), ...semantic.map(role => base[role])];
+    for (let i = 0; i < 512; i++) {
+      values.push("#" + [0, 3, 6].map(shift => Math.round(((i >> shift) & 7) * 255 / 7)
+        .toString(16).padStart(2, "0")).join("").toUpperCase());
+    }
+    for (const hex of values) {
+      const t = palette(mode, false, hex);
+      assert.equal(t.swatch, hex);
+      assert.equal(t.action, t.accent);
+      assert.equal(t.mark, t.action);
+      assert.equal(t.scrim, base.scrim);
+      assert.notEqual(t.primaryHover, t.primary);
+      assert.notEqual(t.hover, t.selected);
+      for (const role of semantic) {
+        assert.equal(t[role], base[role]);
+        assert.notEqual(t.action, t[role]);
+      }
+      for (const engine of ["claude", "codex", "agy", "other"])
+        assert.equal(agentIdentity(t, engine).color, agentIdentity(base, engine).color);
+      for (const fill of [t.primary, t.primaryHover]) assert.ok(contrast(fill, t.ink) >= 4.5);
+      for (const bg of [t.panel, t.tile, t.backdrop, t.hover, t.selected]) {
+        for (const role of ["action", "text", "secondary", "muted", ...semantic])
+          assert.ok(contrast(bg, t[role]) >= 4.5, [hex, mode, role, bg].join(" "));
+        assert.ok(contrast(mix(bg, t.action, 0x22 / 255), t.action) >= 4.5, [hex, mode, bg, t.action].join(" "));
+      }
+    }
+  }
+});
+
+test("font stacks resolve to one installed family in order", () => {
+  assert.equal(type.title, 25);
+  assert.equal(resolveType(["Arial", "Helvetica", "Helvetica Neue"]).ui, "Helvetica Neue");
+  assert.equal(resolveType(["Arial", "Helvetica"]).ui, "Helvetica");
+  assert.equal(resolveType(["Arial"]).ui, "Arial");
+  assert.equal(resolveType(["Consolas", "Menlo"]).data, "Menlo");
+  assert.equal(resolveType(["Consolas"]).data, "Consolas");
+  assert.equal(resolveType([], { font_family: "Local mono" }).data, "Local mono");
+});
+
+test("dev marks and accents follow the engine in both appearances", () => {
+  for (const mode of ["dark", "light"]) {
+    const t = palette(mode), c = mode === "dark" ? dark : light;
+    for (const [engine, symbol, color] of [
+      ["pi-bolt", "sparkle", c.action],
+      ["claude", "grid", c.review], ["__proto__", "grid", c.review], [undefined, "grid", c.review],
+    ]) {
+      const identity = agentIdentity(t, engine);
+      assert.equal(identity.symbol, symbol);
+      assert.equal(identity.color, color);
+      assert.ok(existsSync(new URL("../mods/orbit/brand/" + symbol + ".svg", import.meta.url)));
+    }
+  }
+});
+
+test("popup lists keep whole rows and frame margins in short and zoomed windows", () => {
+  function element() {
+    const attrs = {};
+    const el = new Proxy({ attrs }, { get: (node, key) => node[key] ?? (value => {
+      attrs[key] = value ?? true;
+      return el;
+    }) });
+    return el;
+  }
+  const viewport = { height: 320, zoom: 1 };
+  const { menuList } = orbitHost(element, undefined, viewport);
+  assert.equal(menuList("models", 4, 50).attrs.h, 200);
+  assert.equal(menuList("accounts", 2, 50).attrs.h, 100);
+  viewport.zoom = 2;
+  for (const [rows, height] of [[4, 50], [7, 28]]) {
+    const list = menuList("options", rows, height).attrs;
+    assert.equal(list.overflow_y_scrollbar, true);
+    assert.equal(list.h % height, 0);
+    assert.ok(list.h >= height && list.h + 48 <= viewport.height / viewport.zoom);
+  }
+  const wrapping = menuList("decisions").attrs;
+  assert.equal(wrapping.overflow_y_scroll, true);
+  assert.equal(wrapping.max_h, 112);
+});
+
+test("compact buttons, tabs and popover triggers share desktop sizes and focus rings", () => {
+  assert.deepEqual(buttonSize, { height: 28, small: 24, padding: 8, smallPadding: 5, gap: 4, icon: 16 });
+  assert.equal(type.control, 13);
+  function element() {
+    const el = new Proxy({ attrs: {} }, { get: (node, key) => node[key] ?? ((value, apply) => {
+      if (key === "when" && value) apply(el);
+      else node.attrs[key] = value ?? true;
+      return el;
+    }) });
+    return el;
+  }
+  const { button, smallButton, iconButton, navTab, popoverTrigger, orbitIcon } = orbitHost(element);
+  const t = palette("dark"), click = () => {}, icon = orbitIcon(t, "plus");
+  assert.equal(icon.attrs.size, buttonSize.icon);
+  for (const control of [button(t, null, "new", "New ticket", click), iconButton(t, null, "add", icon, "Add", click),
+    navTab(t, null, "board", "Board", true, click), popoverTrigger(t, null, "more", "More", click, icon)]) {
+    assert.equal(control.attrs.h, buttonSize.height);
+    assert.equal(control.attrs.text_size, type.control);
+    assert.equal(typeof control.attrs.focus, "function");
+  }
+  const small = smallButton(t, null, "brief", "Brief", click);
+  assert.equal(small.attrs.h, buttonSize.small);
+  assert.equal(small.attrs.px, buttonSize.smallPadding);
+  assert.equal(typeof small.attrs.focus, "function");
+});
+
+test("activity and hover use native timing only while enabled, focus stays immediate", () => {
+  const calls = [];
+  function element() {
+    const el = new Proxy({}, { get: (_, method) => (...args) => {
+      calls.push([method, ...args]);
+      if (method === "when" && args[0]) args[1](el);
+      return el;
+    } });
+    return el;
+  }
+  const { initControls, releaseControls, activitySignal, button, orbitTheme, agentTile } = orbitHost(element);
+  for (const reduced of [false, true]) {
+    const t = orbitTheme(null, reduced);
+    for (const state of ["working", "doing", "waiting", "idle", "done"]) {
+      calls.length = 0;
+      activitySignal(t, state);
+      const active = state === "working" || state === "doing";
+      assert.deepEqual(calls.filter(([m]) => m === "bg").map(([, color]) => color), Array(6).fill(active ? t[state] : t.muted));
+      const loops = calls.filter(([m]) => m === "loop");
+      assert.equal(loops.length, active && !reduced ? 6 : 0);
+      assert.ok(loops.every(([, property, policy]) => property === "height" && policy.period === 1650));
+    }
+    const view = {};
+    let clicks = 0, releases = 0;
+    const handle = { release: () => releases++ };
+    initControls(view, { focus_handle: () => handle }, ["go"]);
+    button(t, view, "go", "Go", () => clicks++, "primary");
+    assert.ok(calls.some(([m]) => m === "focus"));
+    assert.ok(calls.some(([m, h]) => m === "track_focus" && h === handle));
+    const transitions = calls.filter(([m]) => m === "transition");
+    assert.equal(transitions.length, reduced ? 0 : 1);
+    if (!reduced) {
+      assert.equal(transitions[0][2].duration, 120);
+      calls.find(([m]) => m === "on_hover")[1](true, { notify() {} });
+      assert.equal(view.orbitHover, "go");
+    }
+    const key = calls.find(([m]) => m === "on_key_down")[1];
+    for (const keystroke of ["enter", "space", "a"]) key({ keystroke }, { stop_propagation() {} });
+    key({ keystroke: "enter", is_held: true }, { stop_propagation() {} });
+    assert.equal(clicks, 2);
+    releaseControls(view);
+    assert.equal(releases, 1);
+    agentTile(t, 5);
+    assert.ok(calls.some(([method, text]) => method === "child" && text === "Dev 05"));
+  }
+});

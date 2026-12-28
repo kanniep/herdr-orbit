@@ -8,7 +8,7 @@ SCRIPT = Path(__file__).resolve().parents[1] / "scripts/ui-sandbox"
 
 
 def sandbox_env(folder):
-    env = dict(os.environ, DIRECTOR_UI_SANDBOX=str(folder), HC_SESSION="inherited",
+    env = dict(os.environ, ORBIT_UI_SANDBOX=str(folder), HC_SESSION="inherited",
                HC_TERMINAL_SOCKET="/inherited/socket", XDG_RUNTIME_DIR="/inherited/run")
     exports = subprocess.check_output([SCRIPT, "env"], env=env, text=True)
     values = subprocess.check_output(["bash", "-c", exports + """
@@ -37,7 +37,7 @@ def test_long_sandbox_socket_paths(tmp_path):
 def test_stop_only_removes_matching_link(tmp_path):
     folder = tmp_path / "sandbox"
     link = sandbox_env(folder)[2].parent
-    env = dict(os.environ, DIRECTOR_UI_SANDBOX=str(folder))
+    env = dict(os.environ, ORBIT_UI_SANDBOX=str(folder))
     folder.mkdir()
     link.symlink_to(tmp_path)
     try:
@@ -52,9 +52,9 @@ def test_stop_only_removes_matching_link(tmp_path):
         link.unlink(missing_ok=True)
 
 
-def test_director_sandbox_env(tmp_path):
+def test_orbit_sandbox_env(tmp_path):
     new = tmp_path / "new"
-    env = dict(os.environ, DIRECTOR_UI_SANDBOX=str(new), DIRECTOR_PI_BOLT="wrong", DIRECTOR_BIN="/wrong")
+    env = dict(os.environ, ORBIT_UI_SANDBOX=str(new), ORBIT_PI_BOLT="wrong", ORBIT_BIN="/wrong")
     out = subprocess.check_output([SCRIPT, "env"], env=env, text=True)
-    assert f"export HOME={new.resolve()}/userhome" in out and "unset DIRECTOR_PI_BOLT" in out
-    assert f"export DIRECTOR_BIN={new.resolve()}/bin" in out
+    assert f"export HOME={new.resolve()}/userhome" in out and "unset ORBIT_PI_BOLT" in out
+    assert f"export ORBIT_BIN={new.resolve()}/bin" in out

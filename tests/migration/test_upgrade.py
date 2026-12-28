@@ -34,7 +34,7 @@ def publish(lab, *, rename, revision=None):
     elif rename:
         # Use the actual moved sources. Simulate a later removal of the temporary tracked ignore.
         lab.git("rm", "-qr", "mods", "skill", cwd=seed)
-        for name in ("migration", "hooks", "mods/director"):
+        for name in ("migration", "hooks", "mods/orbit"):
             shutil.copytree(REPO / name, seed / name, dirs_exist_ok=True, symlinks=True,
                             ignore=shutil.ignore_patterns("__pycache__", "*.d.ts"))
         shutil.copy2(REPO / "install.sh", seed)
@@ -60,7 +60,11 @@ def preparation(lab, mode="link"):
 
 
 def helper(lab):
-    return next((lab.app / "data/.director-migration").glob("retry-*/upgrade.py"))
+    for root in (lab.app / "data/.orbit-migration", lab.app / "data/.director-migration"):
+        found = next(root.glob("retry-*/upgrade.py"), None)
+        if found:
+            return found
+    raise StopIteration
 
 
 @pytest.mark.parametrize("mode", ["copy", "link"])
@@ -86,7 +90,7 @@ def test_pull_boundary_and_independent_retry(lab, mode, skip):
     assert lab.git("rev-parse", "HEAD", cwd=lab.source) == (target if skip else head)
     assert command.is_file() == (mode == "copy" or not skip)
     assert not (lab.data / "update.json").exists()
-    assert not (lab.app / "data/director").exists()
+    assert not (lab.app / "data/orbit").exists()
     retry = helper(lab)
     assert str(retry) in message
     assert stat.S_IMODE(retry.parent.stat().st_mode) == 0o700
@@ -105,7 +109,7 @@ def test_pull_boundary_and_independent_retry(lab, mode, skip):
         assert (lab.account / "skills/director").samefile(lab.skills / "director")
         saved = json.loads(manifest.read_bytes())
         assert {k: v for k, v in old.items() if k != "files"} == {k: v for k, v in saved.items() if k != "files"}
-        assert not (lab.app / "mods/director").exists()
+        assert not (lab.app / "mods/orbit").exists()
         assert (metadata / "tickets.json").read_text() == "keep"
         lab.git("check-ignore", "-q", ".claudex/tickets.json", cwd=lab.source)
     assert "Upgrade in progress" in failed(lab, "./install.sh")
@@ -115,7 +119,7 @@ def test_pull_boundary_and_independent_retry(lab, mode, skip):
         # A retained pin is provable on the next attempt without a reset.
         assert not json.loads(lab.run(*args, "--plan"))["active"]
     assert lab.git("rev-parse", "HEAD", cwd=lab.source) == target
-    assert not (lab.app / "data/.director-migration/active").exists()
+    assert not (lab.app / "data/.orbit-migration/active").exists()
 
 
 def test_link_pin_undo_no_bin_and_idle_guard(lab):
@@ -131,7 +135,7 @@ def test_link_pin_undo_no_bin_and_idle_guard(lab):
     assert lab.inventory(lab.data) == before
     terms.write_text("[]")
     lab.run(*args, "--resume")
-    assert not (lab.tools / "director-update").exists()
+    assert not (lab.tools / "orbit-update").exists()
     assert not (lab.source / ".git/claudex-install").exists()
     assert original != os.readlink(lab.app / "mods/claudex")
     hook = lab.source / ".git/hooks/post-merge"
@@ -165,7 +169,7 @@ def test_direct_manual_skip_and_hook_review(lab):
     assert "nothing was run" in proc.stderr
     assert "Maintenance required" in failed(lab, "./install.sh")
     assert (lab.data / "install.json").read_bytes() == before
-    assert not (lab.app / "data/director").exists()
+    assert not (lab.app / "data/orbit").exists()
     retry = helper(lab)
     lab.run(sys.executable, "-B", retry, "--resume")
     assert lab.git("rev-parse", "HEAD", cwd=lab.source) == target
@@ -191,9 +195,9 @@ def test_preflight_leaves_uncertain_installation_alone(lab, problem):
         tool.unlink()
         tool.symlink_to(lab.home)
     elif problem == "both":
-        (lab.app / "data/director").mkdir()
+        (lab.app / "data/orbit").mkdir()
     elif problem == "symlink":
-        (lab.app / "data/.director-migration").symlink_to(lab.account)
+        (lab.app / "data/.orbit-migration").symlink_to(lab.account)
     else:
         (lab.app / "mods/claudex/main.js").write_text("edited")
     before = lab.inventory(lab.home)
@@ -202,7 +206,7 @@ def test_preflight_leaves_uncertain_installation_alone(lab, problem):
     failed(lab, sys.executable, "-B", HELPER, "--resume")
     after = lab.inventory(lab.home)
     assert {k: after[k] for k in before} == before
-    assert not (lab.app / "data/.director-migration/active").exists()
+    assert not (lab.app / "data/.orbit-migration/active").exists()
 
 
 @pytest.mark.parametrize("undo", [False, True])
@@ -279,4 +283,4 @@ def test_stale_inspected_revision_is_not_merged(lab):
     message = failed(lab, sys.executable, "-B", helper(lab), "--resume")
     assert "inspected upstream changed" in message
     assert lab.git("rev-parse", "HEAD", cwd=lab.source) == head
-    assert not (lab.app / "data/.director-migration/active").exists()
+    assert not (lab.app / "data/.orbit-migration/active").exists()

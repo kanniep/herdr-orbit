@@ -10,7 +10,7 @@ import {
   formatRsiSummary,
   parseTsvRows,
   statusTone,
-} from "../mods/director/rsi_logic.js";
+} from "../mods/orbit/rsi_logic.js";
 
 test("budgetPercent clamps safely between 0 and 100", () => {
   assert.equal(budgetPercent(0, 5), 0);
@@ -36,16 +36,16 @@ test("statusTone classifies accepted, rejected, gate_failed, and killed statuses
 
 test("buildRsiCommand constructs safe argv arrays without shell interpolation", () => {
   assert.deepEqual(
-    buildRsiCommand("/opt/director/bin/director-rsi", "run", "/tmp/my repo", { bg: true, budget: 4.5 }),
-    ["/opt/director/bin/director-rsi", "run", "--root", "/tmp/my repo", "--bg", "--budget", "4.5"],
+    buildRsiCommand("/opt/orbit/bin/orbit-rsi", "run", "/tmp/my repo", { bg: true, budget: 4.5 }),
+    ["/opt/orbit/bin/orbit-rsi", "run", "--root", "/tmp/my repo", "--bg", "--budget", "4.5"],
   );
   assert.deepEqual(
-    buildRsiCommand("/opt/director/bin/director-rsi", "promote", "/tmp/repo", { runId: "r1", eliteId: "e003" }),
-    ["/opt/director/bin/director-rsi", "promote", "--root", "/tmp/repo", "r1", "e003", "--json"],
+    buildRsiCommand("/opt/orbit/bin/orbit-rsi", "promote", "/tmp/repo", { runId: "r1", eliteId: "e003" }),
+    ["/opt/orbit/bin/orbit-rsi", "promote", "--root", "/tmp/repo", "r1", "e003", "--json"],
   );
   assert.deepEqual(
-    buildRsiCommand("/opt/director/bin/director-rsi", "dashboard", "/tmp/repo"),
-    ["/opt/director/bin/director-rsi", "dashboard", "--root", "/tmp/repo", "--json"],
+    buildRsiCommand("/opt/orbit/bin/orbit-rsi", "dashboard", "/tmp/repo"),
+    ["/opt/orbit/bin/orbit-rsi", "dashboard", "--root", "/tmp/repo", "--json"],
   );
 });
 
@@ -84,8 +84,8 @@ test("parseTsvRows parses results.tsv lines into structured rows", () => {
 });
 
 test("main.js integrates RSI tab and RsiPart cleanly", () => {
-  const mainSrc = readFileSync(resolve("mods/director/main.js"), "utf8");
+  const mainSrc = readFileSync(resolve("mods/orbit/main.js"), "utf8");
   assert.match(mainSrc, /import \{ RsiPart \} from "\.\/rsi\.js"/);
-  assert.match(mainSrc, /director-rsi/);
+  assert.match(mainSrc, /orbit-rsi/);
   assert.match(mainSrc, /this\.part === "rsi"/);
 });

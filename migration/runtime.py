@@ -17,6 +17,7 @@ import time
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import home
 from home import journal
+import legacy
 import project
 
 
@@ -84,7 +85,9 @@ def window_closed(app):
 
 
 def preflight(app, session):
-    obsolete = sorted(k for k in os.environ if k.startswith("CLAUDEX_"))
+    obsolete = sorted(k for k in os.environ if k.startswith("CLAUDEX_") or (
+        k.startswith("DIRECTOR_") and not (
+            k == "DIRECTOR_BIN" and os.environ.get("ORBIT_BIN") == os.environ[k])))
     if obsolete:
         raise ValueError("Resolve old environment overrides: " + ", ".join(obsolete))
     drain(app, session)
@@ -101,9 +104,7 @@ def preflight(app, session):
 def drain(app, session, root=None):
     def probe():
         closed = root is None and window_closed(app)
-        data = app / "data/director"
-        if not data.exists():
-            data = app / "data/claudex"
+        data, _family = legacy.installation(app / "data", default="claudex")
         journal.owned(data, directory=True)
         terms = []
         for row in hc(session, "ls", "--json")["terminals"]:
@@ -144,7 +145,7 @@ def locked(path, *, shared=False):
             except BlockingIOError:
                 # Only an installer can block the shared home lock.
                 if shared:
-                    raise BlockingIOError("Director installation or maintenance in progress. Retry later.") from None
+                    raise BlockingIOError("Orbit installation or maintenance in progress. Retry later.") from None
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
                     raise BlockingIOError(f"Timed out waiting for the project lock at {path}. "
@@ -163,9 +164,9 @@ def project_dir(root, *, lookup=False):
     dot = root / ".git"
     if lookup and dot.is_dir() and not os.path.lexists(dot / "commondir"):
         journal.owned(dot, directory=True)
-        return dot / ".director-migration"
+        return dot / ".orbit-migration"
     repo = project.git.discover(root)
-    return (repo.common if repo else root) / ".director-migration"
+    return (repo.common if repo else root) / ".orbit-migration"
 
 
 def journal_path(root, record, *, lookup=False):
@@ -178,12 +179,16 @@ def journal_path(root, record, *, lookup=False):
 def migrate(app, root, *, undo=False, creating=False):
     app = app.resolve()
     root = root.resolve(strict=True)
-    state = app / "data/.director-migration"
-    old, new = root / ".claudex", root / ".director"
+    state = app / "data/.orbit-migration"
+    olds = [root / ("." + name) for name in legacy.LEGACY if os.path.lexists(root / ("." + name))]
+    if len(olds) > 1:
+        raise ValueError(f"Both project metadata paths exist: {root}")
+    old = olds[0] if olds else None
+    new = root / ".orbit"
     if not undo and os.path.lexists(state / "active"):
-        raise BlockingIOError("Director maintenance in progress. Resume it before opening projects.")
+        raise BlockingIOError("Orbit maintenance in progress. Resume it before opening projects.")
     active = read(state / "current")
-    if not active and not os.path.lexists(old) and not undo:
+    if not active and old is None and not undo:
         return
     if not active:
         raise BlockingIOError(f"Previous metadata at {old}. Finish the home upgrade first.")
@@ -197,13 +202,13 @@ def migrate(app, root, *, undo=False, creating=False):
     entry = index / hashlib.sha256(os.fsencode(root)).hexdigest()
     with contextlib.ExitStack() as stack:
         if not undo:
-            stack.enter_context(locked(state.parent / ".director-install.lock", shared=True))
+            stack.enter_context(locked(state.parent / ".orbit-install.lock", shared=True))
             if os.path.lexists(state / "active") or read(state / "current") != active:
-                raise BlockingIOError("Director maintenance in progress")
+                raise BlockingIOError("Orbit maintenance in progress")
         journal.owned(index, directory=True)
-        # A creator publishes the binding before .director. Observe in reverse order.
+        # A creator publishes the binding before .orbit. Observe in reverse order.
         has_new = os.path.lexists(new)
-        if not undo and not os.path.lexists(old) and not os.path.lexists(entry):
+        if not undo and (old is None or not os.path.lexists(old)) and not os.path.lexists(entry):
             if has_new:
                 journal.owned(new, directory=True)
                 if os.path.lexists(project_dir(root, lookup=True)):
@@ -214,26 +219,28 @@ def migrate(app, root, *, undo=False, creating=False):
         stack.enter_context(locked(root))
         # Another command may have completed first use while we waited.
         record = read(entry)
+        legacy_name = (old.name if old is not None else
+                       (record.get("legacy") if record and record.get("legacy") else ".claudex"))
         fresh = (creating and not undo and (record is None or record.get("created"))
-                 and not os.path.lexists(old) and not os.path.lexists(new))
+                 and old is None and not os.path.lexists(new))
         if record is not None:
             directory = journal_path(root, record, lookup=not undo)
         else:
             repo = project.git.discover(root)
-            directory = (repo.common if repo else root) / ".director-migration"
+            directory = (repo.common if repo else root) / ".orbit-migration"
         log = read(directory / "journal.json")
         if log and not record:
             raise ValueError(f"Project belongs to another migration: {directory}")
         if record and (record["generation"] != active["generation"] or record["root"] != str(root)):
             raise ValueError(f"Wrong project journal: {directory}")
-        if undo and record and not log and os.path.lexists(old) and not os.path.lexists(new):
+        if undo and record and not log and old is not None and os.path.lexists(old) and not os.path.lexists(new):
             # The index was saved before the very first journal write.
             return
-        if record and record.get("created") and not os.path.lexists(new) and not os.path.lexists(old):
+        if record and record.get("created") and not os.path.lexists(new) and old is None:
             if not creating or (log and log["phase"] == "committed"):
                 return
         if log and log["phase"] == "committed" and not undo:
-            if os.path.lexists(old) or not new.is_dir() or new.is_symlink():
+            if old is not None or not new.is_dir() or new.is_symlink():
                 raise ValueError(f"Unexpected metadata after migration: {root}")
             return
         if record and not undo:
@@ -245,11 +252,11 @@ def migrate(app, root, *, undo=False, creating=False):
             inverse = directory / "downgrade"
             reverse_log = read(inverse / "journal.json")
             actions = [] if reverse_log else project.plan(
-                root, stage=root / (".director-stage-" + secrets.token_hex(12)), downgrade=True,
-                preserve_branches=record.get("existing_branches", ()))
+                root, stage=root / (".orbit-stage-" + secrets.token_hex(12)), downgrade=True,
+                preserve_branches=record.get("existing_branches", ()), legacy=legacy_name)
             if not actions and not reverse_log:
                 raise ValueError(f"Missing migrated metadata: {root}")
-            adapter = project.Adapter(root, downgrade=True)
+            adapter = project.Adapter(root, downgrade=True, legacy=legacy_name)
             home.run(inverse, scope="project", root=root, actions=actions,
                      inspect=adapter.inspect, apply=adapter.apply,
                      check=lambda: drain(app, active["session"], root))
@@ -259,14 +266,14 @@ def migrate(app, root, *, undo=False, creating=False):
                 raise ValueError(f"Occupied project journal: {directory}")
             journal.owned(index, directory=True)
             record = dict(root=str(root), identity=journal.identity(root), journal=str(directory),
-                          generation=active["generation"])
+                          generation=active["generation"], legacy=legacy_name)
             if fresh:
                 branches = repo.initial_branches() if repo else []
                 save(entry, dict(record, created=True, existing_branches=branches))
         if fresh:
             if log and log["steps"]:
                 raise ValueError(f"Unexpected migration steps for new project: {root}")
-            adapter = project.Adapter(root)
+            adapter = project.Adapter(root, legacy=legacy_name)
             home.run(directory, scope="project", root=root, actions=[], inspect=adapter.inspect,
                      apply=adapter.apply, check=lambda: journal.identity(root))
             return
@@ -275,12 +282,13 @@ def migrate(app, root, *, undo=False, creating=False):
         def check():
             drain(app, active["session"], root)
         check()
-        actions = [] if log else project.plan(root, stage=root / (".director-stage-" + secrets.token_hex(12)))
+        actions = [] if log else project.plan(root, stage=root / (".orbit-stage-" + secrets.token_hex(12)),
+                                                legacy=legacy_name)
         if not log and not actions:
             raise ValueError(f"Missing original project: {root}")
         if not entry.exists():
             save(entry, record)
-        adapter = project.Adapter(root)
+        adapter = project.Adapter(root, legacy=legacy_name)
         home.run(directory, scope="project", root=root, actions=actions, reverse=undo,
                  inspect=adapter.inspect, apply=adapter.apply, check=check)
 
@@ -315,4 +323,4 @@ if __name__ == "__main__":
         migrate(app, root)
         print(json.dumps({"root": str(root), "git": (root / ".git").exists()}))
     except (OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired) as exc:
-        sys.exit(f"Director: project unavailable. {exc}")
+        sys.exit(f"Orbit: project unavailable. {exc}")

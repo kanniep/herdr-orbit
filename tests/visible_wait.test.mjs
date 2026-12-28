@@ -1,16 +1,16 @@
 import test from "node:test";
-import { directorHost } from "./director-host.js";
+import { orbitHost } from "./orbit-host.js";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
 
-const source = readFileSync(new URL("../mods/director/main.js", import.meta.url), "utf8")
+const source = readFileSync(new URL("../mods/orbit/main.js", import.meta.url), "utf8")
   .replace(/^import .*$/gm, "").replace("export default class", "class");
-const waiting = "Waiting for this window to be on screen to set up Director…";
+const waiting = "Waiting for this window to be on screen to set up Orbit…";
 
 function host() {
   const win = { visible: false }, tab = { id: "tab", active: true };
-  const panes = [{ tab: tab.id, pane: "bar", mod: "director" }], terms = [];
+  const panes = [{ tab: tab.id, pane: "bar", mod: "orbit" }], terms = [];
   const timers = [], calls = [], labels = [];
   let now = 10000;
   const cx = {
@@ -29,15 +29,15 @@ function host() {
     } });
     return el;
   }
-  const Director = vm.runInNewContext(source + "\nDirector", {
+  const Orbit = vm.runInNewContext(source + "\nOrbit", {
     View: class {}, checking: () => false, props: () => ({ space: "s", folder: "/project" }),
     spaces: () => [{ id: "s", active: true, tabs: [tab] }], window: () => win,
     panes: () => panes, terminals: () => terms, Date: { now: () => now },
-    ...directorHost(element), div: element, h_flex: element, v_flex: element, image: element, Popover: { new: element },
+    ...orbitHost(element), div: element, h_flex: element, v_flex: element, image: element, Popover: { new: element },
     shared() {}, localStorage: { getItem() {}, setItem() {} },
     run(cmd, args) { calls.push([cmd, args]); },
   });
-  const view = new Director();
+  const view = new Orbit();
   view.init({}, cx);
   view.ready = true;
   return {
@@ -52,7 +52,7 @@ function host() {
 
 test("a hidden window waits for visibility, then starts the first build on the short timer", () => {
   const h = host();
-  assert.deepEqual(h.render(), ["Setting up Director…", waiting]);
+  assert.deepEqual(h.render(), ["Setting up Orbit…", waiting]);
   h.tick();
   h.tick();
   assert.ok(!h.view.building);
@@ -70,7 +70,7 @@ test("waiting also covers a partial tab without a lead, but leaves an existing l
   const bar = h.panes.pop();
   assert.ok(h.render().includes(waiting));
   h.panes.push(bar);
-  h.panes.push({ tab: "tab", pane: "files", mod: "director", name: "Director files" });
+  h.panes.push({ tab: "tab", pane: "files", mod: "orbit", name: "Orbit files" });
   assert.ok(h.render().includes(waiting));
   h.panes.push({ tab: "tab", pane: "lead", terminal: "t1" });
   h.terms.push({ address: "t1", state: "live", created_ms: 1, argv: ["lead-marker"] });
@@ -89,7 +89,7 @@ test("a hidden mid-build window keeps its progress and resumes only in the activ
   assert.ok(build);
   h.win.visible = false;
   h.view.compactLoader = true;
-  assert.deepEqual(h.render(), ["Director", waiting]);
+  assert.deepEqual(h.render(), ["Orbit", waiting]);
   for (let i = 0; i < 420; i++) h.tick();
   h.tab.active = false;
   h.win.visible = true;
@@ -98,7 +98,7 @@ test("a hidden mid-build window keeps its progress and resumes only in the activ
   h.tab.active = true;
   h.tick();
   assert.equal(h.view.building, build);
-  assert.deepEqual(h.render(), ["Director", "Creating panes…"]);
+  assert.deepEqual(h.render(), ["Orbit", "Creating panes…"]);
   assert.deepEqual(h.calls.map(([cmd]) => cmd), ["pane.split"]);
 });
 

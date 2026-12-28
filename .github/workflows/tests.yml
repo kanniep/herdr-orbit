@@ -35,7 +35,7 @@ jobs:
 
       - name: Configure Git for test repositories
         run: |
-          git config --global user.name "Director Tests"
+          git config --global user.name "Orbit Tests"
           git config --global user.email "tests@example.org"
 
       - name: Python tests

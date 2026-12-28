@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 import runpy
 
-monitor = runpy.run_path(str(Path(__file__).resolve().parents[1] / "mods/director/activity.py"))["monitor"]
+monitor = runpy.run_path(str(Path(__file__).resolve().parents[1] / "mods/orbit/activity.py"))["monitor"]
 
 
 def terminal(address, state="idle", **labels):
@@ -12,11 +12,11 @@ def terminal(address, state="idle", **labels):
 
 
 def dev(address, state="working", project="/repo"):
-    return terminal(address, state, **{"director.role": "dev", "director.project": project})
+    return terminal(address, state, **{"orbit.role": "dev", "orbit.project": project})
 
 
 def lead(tab="tab", state="idle"):
-    return terminal("t1", state, **{"director.marker": "director-lead-1", "herdr.tab": tab})
+    return terminal("t1", state, **{"orbit.marker": "orbit-lead-1", "herdr.tab": tab})
 
 
 def event(address, kind, /, **data):
@@ -26,7 +26,7 @@ def event(address, kind, /, **data):
 def reports(capsys, messages, states):
     monitor(map(json.dumps, messages), "tab", "/repo")
     assert capsys.readouterr().out == "".join(
-        f"\033]7501;state={state}:app=director\007" for state in states.split())
+        f"\033]7501;state={state}:app=orbit\007" for state in states.split())
 
 
 def test_working_lead_never_gets_a_second_row(capsys):
@@ -77,8 +77,8 @@ def test_only_live_local_project_work_and_follow_the_lead(capsys):
     reports(capsys, [
         {"terminals": [lead(), dev("remote/t2"), other, dict(dev("t4"), state="finished"),
                        terminal("t5", "working"), dev("t6", "done"), dev("t7", "error")]},
-        event("t1", "labels", labels={**lead()["labels"], "director.project": "/repo/other"}),
-        event("t3", "labels", labels={"director.role": "dev", "director.project": "/outside"}),
+        event("t1", "labels", labels={**lead()["labels"], "orbit.project": "/repo/other"}),
+        event("t3", "labels", labels={"orbit.role": "dev", "orbit.project": "/outside"}),
         event("t3", "status", status={"state": "working"}),
         {"terminals": [lead(), dev("t8")]},
         {"terminals": []},
@@ -101,13 +101,13 @@ def test_background_work_can_outlast_the_lead_turn(capsys):
 
 
 def test_split_marker_before_labels_and_anonymous_commands(capsys):
-    split = dict(terminal("t1", **{"herdr.tab": "tab"}), argv=["bash", "-c", "run", "director-lead-1"])
+    split = dict(terminal("t1", **{"herdr.tab": "tab"}), argv=["bash", "-c", "run", "orbit-lead-1"])
     reports(capsys, [
         {"terminals": [split, dict(terminal("t2", None), parent="t1")]},
         event("t2", "status", reported=True, status=None),
         event("t3", "created", **dev("t3")),
         event("t1", "status", status={"state": "working"}),
         event("t1", "labels", labels={"herdr.tab": "elsewhere"}),
-        event("t1", "labels", labels={"herdr.tab": "tab", "director.role": "dev"}),
+        event("t1", "labels", labels={"herdr.tab": "tab", "orbit.role": "dev"}),
         event("t3", "finished"),
     ], "working clear working clear working clear")

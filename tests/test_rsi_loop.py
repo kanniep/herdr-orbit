@@ -7,8 +7,8 @@ import sys
 
 import pytest
 
-MOD_ROOT = Path(__file__).resolve().parents[1] / "mods" / "director"
-BIN_RSI = MOD_ROOT / "bin" / "director-rsi"
+MOD_ROOT = Path(__file__).resolve().parents[1] / "mods" / "orbit"
+BIN_RSI = MOD_ROOT / "bin" / "orbit-rsi"
 if str(MOD_ROOT) not in sys.path:
     sys.path.insert(0, str(MOD_ROOT))
 
@@ -236,7 +236,7 @@ time.sleep(30)
     assert "iter_cost_cap" in rows[0] or "run_cost_cap" in rows[0]
 
 
-def test_director_rsi_cli_init_lint_preflight_and_status(tmp_path):
+def test_orbit_rsi_cli_init_lint_preflight_and_status(tmp_path):
     assert BIN_RSI.is_file() and os.access(BIN_RSI, os.X_OK)
     repo = tmp_path / "fresh"
     repo.mkdir()
@@ -264,15 +264,15 @@ def test_director_rsi_cli_init_lint_preflight_and_status(tmp_path):
     assert dash_data["ok"] is True and dash_data["configured"] is True
     assert dash_data["harnesses"]["active"] == "v000"
 
-    # Simulate copy-mode install (~/.local/bin/director-rsi) resolving rsi package from HERDR_APP_HOME
+    # Simulate copy-mode install (~/.local/bin/orbit-rsi) resolving rsi package from HERDR_APP_HOME
     fake_bin_dir = tmp_path / "copied-bin"
     fake_bin_dir.mkdir()
-    copied = fake_bin_dir / "director-rsi"
+    copied = fake_bin_dir / "orbit-rsi"
     copied.write_bytes(BIN_RSI.read_bytes())
     copied.chmod(0o755)
     fake_herdr = tmp_path / "herdr-home"
     (fake_herdr / "mods").mkdir(parents=True)
-    os.symlink(BIN_RSI.parents[1], fake_herdr / "mods" / "director")
+    os.symlink(BIN_RSI.parents[1], fake_herdr / "mods" / "orbit")
     env = dict(os.environ, HERDR_APP_HOME=str(fake_herdr))
     r_copy = subprocess.run([str(copied), "lint", "--root", str(repo), "--json"], env=env, capture_output=True, text=True)
     assert r_copy.returncode == 0, r_copy.stderr
