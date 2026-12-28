@@ -9,11 +9,6 @@ Make the call yourself or delegate it to the lead.
 
 [Quick start](#quick-start) · [See how decisions work](#to-decide) · [Update](#update) · [Watch the video](https://youtu.be/hQsPNk3Fm7k) · [MIT license](LICENSE)
 
-![Director Overview in the acme-shop demo with a Pi-Bolt lead, four devs and the Inspector showing changed files](docs/screenshots/overview.png)
-
-*In this demo, one request sends three devs to work on sign-in, search and documentation.
-The invoice export is ready for review.*
-
 ## What you get
 
 - **One conversation, parallel work.** Pi-Bolt acts as tech lead and runs every dev, each in its own Git worktree.
@@ -187,8 +182,6 @@ and **List** (compact rows under collapsible status headings). Each project reme
 share the filters, **Show done** and the editor. The **Default | Auto** switch in the header
 starts on **Auto**, which fits the columns and the list to the window. Choose **Default** for 300 px columns.
 
-![Director Board with tickets grouped by status, including work in progress, dependencies and tickets in review](docs/screenshots/board.png)
-
 Follow each ticket from the backlog through review.
 
 | Status | Meaning |
@@ -208,8 +201,6 @@ On the Board, in List, in the Inspector and under **Assign to**, the starred per
 the group means **Dev** and a green dot means **You**. Devs with a number or a known engine
 keep their engine badge.
 **Filters** narrows the Board by status or owner, or to `NOW`, paused or waiting tickets.
-
-![List view with tickets grouped by status and the invoice export open in the ticket editor](docs/screenshots/list.png)
 
 Use the editor to change priorities or stop work.
 
@@ -301,8 +292,6 @@ Scroll through long questions and options while **Cancel** and **Send decision**
 option focused, use ↑ and ↓ to change your selection. In very small panes, scroll the whole form to
 reach the buttons. **Send decision** saves your answer and tells the lead when idle. Merge and push
 approvals stay separate.
-
-![The lead asks what an empty invoice export should contain and recommends keeping the column headers](docs/screenshots/decision.png)
 
 Use **Open ticket** to see the first linked ticket in the drawer. **Add text** opens the dialog in **Text only** mode.
 **Later** hides a question until the date you enter (YYYY-MM-DD, local time). **Show all** includes
@@ -450,8 +439,6 @@ Settings flags an outdated copy after a renderer change or Herdr update. Choose 
 confirm to pick up changes to the original or enable accent colors on an older copy. Custom icon
 builders may keep the orange mark. Turning off or uninstalling Director removes only unchanged
 copies. If you edited the copy, Director keeps it. Switch back in Herdr’s layout picker and review your edits.
-
-![Director Settings in light mode with lead and dev models and integration controls](docs/screenshots/settings.png)
 
 - Under **Tech lead**, set the model and effort. **Model** opens Pi-Bolt's catalog.
   **Default** shows Pi-Bolt's choice when known. Click or drag the **Effort** slider, or focus it and use the
@@ -714,15 +701,6 @@ The script creates a short link under `/tmp/dr-<hash>` to the sandbox and remove
 Run `scripts/ui-sandbox env` to see the paths and session it uses.
 
 The window must be on screen, so keep your desktop unlocked. Run `scripts/ui-sandbox --help` for every option.
-
-To refresh the images in `docs/screenshots/`, set `export DIRECTOR_UI_SANDBOX=/tmp/acme` before
-starting the sandbox with `scripts/ui-sandbox start --demo --up-to-date`. Capture Overview, then
-`scripts/ui-sandbox open board --board` and `scripts/ui-sandbox open board --list --form T-11`.
-Use `scripts/ui-sandbox open board --decision T-11` for the seeded invoice question.
-Set `"appearance": "light"` in the sandbox's `home/settings.json` before
-`scripts/ui-sandbox open settings`. Use `scripts/ui-sandbox shot` with a PNG path for each view.
-Crop to the relevant panel and scale large captures to 1600 px wide (`sips -Z 1600`).
-Check every picture for private details, paths and names before you commit it.
 
 ## Versioning
 

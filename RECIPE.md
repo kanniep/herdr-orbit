@@ -6,8 +6,6 @@ asks before merging by default. The right half lists the project's devs live, wi
 own terminal when you click it. A side panel on the far right shows what changed in each worktree and the project's tickets. A thin
 bar on top shows the project, notices and controls.
 
-![The Director tab on a demo project: the lead's conversation on the left, the Dev Team header and four dev cards in the middle, the side panel with changed files on the right, the bar on top](preview.png)
-
 ## Director design system
 
 **You direct. Your AI team delivers.** Keep the lead terminal available from the first prompt.
