@@ -5,8 +5,10 @@
 Keep the existing clone of `herdr-claudex`. GitHub redirects it to the new repository.
 Save drafts and the lead handoff, finish dev work and exit agents, feeds and waiters.
 Quit every Herdr window sharing this home or core. Leave the local core running and stop
-other cache writers. Keep your home, cache and account paths. Move any `CLAUDEX_*`
-overrides to `DIRECTOR_*`, including an empty statusline override.
+other cache writers. Keep your home and cache paths. Move any `CLAUDEX_*`
+overrides to their current `DIRECTOR_*` names (`DIRECTOR_PI_BOLT`, `DIRECTOR_BIN`,
+`DIRECTOR_DEBUG`, `DIRECTOR_NO_AUTO_UPDATE`, `DIRECTOR_UI_SANDBOX`). The migration
+preflight refuses leftover `CLAUDEX_*` variables.
 
 From **an external Bash or Zsh shell** in the clean installation clone, run this one line
 **before pulling**. It runs the guide from the configured upstream, so use a trusted remote.

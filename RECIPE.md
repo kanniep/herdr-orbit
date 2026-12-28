@@ -155,7 +155,8 @@ The tab has four regions; every pane is a copy of the `director` mod except the 
 1. **Bar** (full width, top, Herdr's minimum height + 110px). The first row shows the Director mark,
    installed version and project. The mark's tooltip includes the version, commit, date and install mode.
    An asterisk marks local changes at installation. **Overview** selects the terminal tab, **Board** opens
-   the project Board and **Decisions** shows **To decide**. Both tabs underline the current destination.
+   the project Board, **Decisions** shows **To decide** and **RSI** opens the project RSI workbench.
+   Each tab underlines the current destination.
    Board counts open tickets. Decisions highlights open questions and unreviewed lead choices in coral.
    A quiet **Check for updates** (**↻** in a bar under 1200px) runs a fresh check
    (`director-update check --max-age 0`) and shows **Checking…**, then **✓ Up to date** or **Check failed** (reason
@@ -386,6 +387,20 @@ status bar with `Find  Ctrl+F`, `Line  Ctrl+G`, `Wrap`, the language name, and *
 - **Board** opens the Kanban in its own Herdr tab in the same space. Click again to select that tab.
   It follows the same project as the side panel, waiting for you to save or cancel any open edit before switching.
   Closing Board leaves the Director layout intact.
+- **RSI** opens **Director RSI** in its own Herdr tab in the same space, for the same project. Without
+  `rsi.toml` or `rsi.json`, it shows **Recursive Self-Improvement (RSI)** with **Initialize rsi.toml**
+  (`director-rsi init`, never overwriting existing files). Otherwise it polls
+  `director-rsi dashboard --root <folder> --json` every 2.5 s. The header card shows the project,
+  status pill, `search_mode · archive` badge, `Harness vNNN` badge, goal, **Budget spend** progress
+  (danger color at 90% or more), **Iterations** and **Best Public Score**. While a run is running it
+  offers **Stop gracefully** and **Kill now**; otherwise **Preflight** and **Start overnight run**.
+  **Archive Elites** lists the top 6 entries (id, primary, diagnostics or branch, cost, **Promote**
+  for non-base elites) and a **Lockbox verified** badge when lockbox results exist, with a
+  **Lockbox** score badge per elite. **Model Bandit ROI (Δ / $)** lists each arm with pulls and mean
+  reward. **Outer-Loop Harnesses (AHE)** lists the last 5 versions with active/status badge, A/B
+  reason and **Rollback** when more than one version exists. **Recent Iterations** lists the last 15
+  rows of `results.tsv` in reverse order: `#iter`, parent, model, primary, cost, status badge and
+  detail. Action errors appear in a notice card above the header.
 - **Side panel → Files**: click a worktree chip to show that worktree. Files remembers the selection per folder
   and checks it against the next successful Git worktree listing. Click a file to open it in the editor.
   **All** shows the tree immediately. As Git reports ignored files and folders, their names and folder
@@ -440,13 +455,14 @@ Python scripts called by absolute path (`python3 <appHome>/mods/director/bin/<to
 first on its PATH, and `mods/director/lead/` holds `LEAD.md`, `ISSUES.md` and `lead-prompt.md`. A full install also needs `./install.sh` from the repository (see Watch out).
 
 - **Tab structure**: the mod builds its own tab with `pane.split` / `pane.swap` / `pane.resize` / `pane.rename`
-  from the bar pane, and recognises its panes by name (`Tech lead`, `Dev team`, `Inspector`, including legacy titles)
+  from the bar pane, and recognises its panes by name (`Tech lead`, `Dev team`, `Inspector`, `Director Board`, `Director RSI`, including legacy titles)
   or, for the two terminals, by a unique marker passed as `bash -c`'s `$0`.
 - **Mod copies**, told apart by `props`: `{}` launcher (palette / New tab, opens or selects the real tab then
   closes itself); `{space, folder}` main (the bar, the layout, the 4 s status poll, ticket delivery);
   `{…, part: "head", slot: "lead" | "feed"}` the two headers; `{…, part: "settings"}` the dialog;
   `{…, part: "files"}` the side panel (`files.js`, `tickets.js`, Git parsers in `gitstat.js`);
-  `{…, part: "board"}` the Board tab (`tickets.js`);
+  `{…, part: "board"}` the Board tab (`tickets.js`); `{…, part: "rsi"}` the RSI workbench
+  (`rsi.js`, pure helpers in `rsi_logic.js`);
   `{…, part: "editor", file, root}` the editor window (`editor.js`). `terms.js` holds the Pi-Bolt wording.
 - **`mod.json`**: `place: "none"`, one palette entry → `tab.new {mod: "director", name: "Director"}`.
 - **herdr functions**: `exec`, `hc`, `run`, `panes`, `spaces`, `terminals`, `focused`, `props`, `theme`,
@@ -455,16 +471,20 @@ first on its PATH, and `mods/director/lead/` holds `LEAD.md`, `ISSUES.md` and `l
 - **Commands**: `tab.new`, `tab.select`, `tab.close`, `pane.split`, `pane.swap`, `pane.resize`, `pane.rename`,
   `pane.focus`, `pane.zoom`, `pane.close`, `terminal.show`.
 - **Programs it runs**: `python3` (its tools: `director-status` for the headers, defaults and models,
-  `director-issue` for opt-in public reports, `director-ticket` for the Tickets view),
+  `director-issue` for opt-in public reports, `director-ticket` for the Tickets view, `director-rsi`
+  for the RSI workbench and overnight supervisor),
   `git` (read-only), `sh`, `grep`, `test`, `mkdir`, `mktemp`, `bash`, `hc send` / `hc keys` / `hc interrupt` /
-  `hc get`, and `pi-bolt` in the lead pane. The lead itself runs `director-dev` (starts devs as
-  herdr-core terminals without a pane, labelled `director.role=dev`, `director.task`, `director.engine`,
-  `director.lead`, `director.project`), `director-ticket`, `director-restart-lead` and, for GitHub issues,
-  `director-github`.
+  `hc get`, `hc run --bg` for RSI daemons and workers, and `pi-bolt` in the lead pane. The lead itself
+  runs `director-dev` (starts devs as herdr-core terminals without a pane, labelled `director.role=dev`,
+  `director.task`, `director.engine`, `director.lead`, `director.project`), `director-ticket`,
+  `director-restart-lead`, `director-rsi` and, for GitHub issues, `director-github`.
 - **Files it reads and writes**: `<appHome>/data/director/` (`config.json`, `state.json`, `install.json`,
-  `auto-issue.json`, `issue-queue.json`, `leads.json`, `restart.json`, `ticket-queue.json`), the project's
+  `auto-issue.json`, `issue-queue.json`, `leads.json`, `restart.json`, `ticket-queue.json`,
+  `rsi/<slug>-<hash>/` with `runs/`, `harnesses/` and `latest.json`, and `dev-sawtooth/<root>-<worktree>/`
+  memory overlays), the project's
   `.director/` (`tickets.json`, `learned.md`, `github.json`, `runs/`,
-  `worktrees/`), project files through the editor, Pi-Bolt's agent folder (`$PI_CODING_AGENT_DIR` or
+  `worktrees/`), project files through the editor, the project's `rsi.toml`/`rsi.json` and `referee/`
+  for RSI, Pi-Bolt's agent folder (`$PI_CODING_AGENT_DIR` or
   `~/.pi/agent`: session JSONL under `sessions/`, `settings.json`, `models-store.json`, `AGENTS.md`; tokens are
   never read out), and caches in `~/.cache/director/` (`pi-status-cache.json`, `pi-bolt-models.json`).
 - **Art**: `brand/Director.svg` (bar, loader, Settings), `brand/Director-icon.svg` (New tab).

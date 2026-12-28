@@ -205,14 +205,16 @@ revision checks.
   `director.{save,find,goto,find-next,find-prev}` for editor actions. Keep the Inspector title.
 - H is `HERDR_APP_HOME` (default `~/.config/herdr-app`), D is `H/data/director`. Run tools
   from `H/mods/director/bin/director-*`. Read the playbook and prompts from
-  `H/mods/director/lead/`, with the mirror in `D/lead/`. Use the `director` skill only.
+  `H/mods/director/lead/`, with the mirror in `D/lead/`. No skill is installed; the lead reads
+  `LEAD.md` and `ISSUES.md`.
 - P is the canonical main checkout. Resolve worktree registrations before using P as the
   project key. Use `P/.director/{tickets.json,learned.md,lead-state.md,memory.md,dev-number.lock}`,
   `P/.director/{runs,worktrees}/<slug>` and the local branch `director/<slug>`.
 - Python and JS share D's `config.json`, `state.json`, `agents.json`, `install.json`,
   `update.json`, `restart.json`, `leads.json`, `lead-sessions/<encoded-space>.json`,
-  `ticket-queue.json`, `events/<root-hash>.json`, `inboxes/<root-hash>/<slug>.json` and
-  `drafts/`. Keep the SHA-256 of UTF-8 P for root hashes, with no trailing slash added.
+  `ticket-queue.json`, `events/<root-hash>.json`, `inboxes/<root-hash>/<slug>.json`,
+  `drafts/`, `rsi/<slug>-<sha256(P)[:12]>/` and `dev-sawtooth/`. Keep the SHA-256 of UTF-8 P for
+  root hashes, with no trailing slash added.
   The UI passes D to private commands and D's queue path to ticket operations. Keep private
   authority out of the checkout. The status cache root is `${XDG_CACHE_HOME:-~/.cache}/director`.
 - Only the UI writes Herdr localStorage during normal operation. Under D keep `store-*.json`
@@ -234,15 +236,15 @@ revision checks.
   A matching terminal name alone grants no authority.
 - Lead and feed markers use `director-lead-<time>-<random>` and `director-feed-<time>-<random>`
   in argv and `director.marker`. Keep hc addresses, `herdr.*` labels and engine session IDs
-  intact. Match space, project, shell, engine and account before resuming.
+  intact. Match space, project, shell and engine before resuming.
 - Keep `_lead start|resume|observe|notified|end` and `_feed`. Preserve the real read stamp in
   `resumed_from` until explicit acknowledgement. Read the full book, run
   `director-dev lead-sync --ack`, then `director-dev context` before dispatch. Send at most
-  one automatic idle reminder per playbook hash and launch. Claude receives the core and
-  full book. Codex receives the core and path. Expand `{{CORE}}`, `{{PROJECT}}` and `{{LEAD_MD}}`.
-- Use only `DIRECTOR_{CLAUDE,CODEX,AGY,BIN,DEBUG,USER_STATUSLINE,NO_AUTO_UPDATE,UI_SANDBOX}`
-  for product overrides. Empty `DIRECTOR_USER_STATUSLINE` suppresses the user's hook. Keep
-  `CLAUDE_CONFIG_DIR`, `CLAUDE_SKILLS`, `CODEX_HOME`, Herdr, hc and XDG variables unchanged.
+  one automatic idle reminder per playbook hash and launch. Pi-Bolt receives the minimal
+  `lead-prompt.md` through `--append-system-prompt` with `{{PROJECT}}` and `{{LEAD_MD}}`
+  expanded; the prompt tells the lead to read `LEAD.md` in full.
+- Use only `DIRECTOR_{PI_BOLT,BIN,DEBUG,NO_AUTO_UPDATE,UI_SANDBOX}` for product overrides.
+  Keep `PI_CODING_AGENT_DIR`, Herdr, hc and XDG variables unchanged.
 - Prefix all generated messages with `Director: `. A wake-up starts with `Director: event`
   and grants no authorization. Explicit UI actions start with `Director: the user`. An inbox
   wake-up starts with `Director: run director-dev inbox --mine`. Reminders use the same

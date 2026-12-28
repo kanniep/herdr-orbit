@@ -424,10 +424,12 @@ Text headings and JSON fields follow this order. Each file has an absolute `path
 8192 bytes of UTF-8), `truncated` and an optional `error`. Missing optional files are skipped.
 
 1. `state` — `.director/lead-state.md` (Director orchestration handoff).
-2. `pi_memory` — read-only `<root>/.pi/LEDGER.md` (optional team ledger) followed by up to 12 most recent
-   project memory entries in `$PI_SAWTOOTH_MEMORY_DIR/memories/<slug>/*.md` (default `$PI_CODING_AGENT_DIR/memory/memories/<slug>/*.md`,
-   matched by Git root-commit SHA-8 suffix or non-Git path FNV-1a hash), plus read-only `memory` for any
-   legacy `.director/memory.md` left from an upgraded checkout.
+2. `pi_memory` — read-only `<root>/.pi/LEDGER.md` (optional team ledger) followed by up to 12 active
+   durable project memory entries in `$PI_SAWTOOTH_MEMORY_DIR/memories/<slug>/*.md` (default
+   `$PI_CODING_AGENT_DIR/memory/memories/<slug>/*.md`, matched by Git root-commit SHA-8 suffix or
+   non-Git path FNV-1a hash). Entries with `type: session` are skipped; revisions sharing the same
+   `type`, `scope` and `slot` (or normalized `title` when no slot is set) collapse to the newest
+   file. `memory` holds any legacy `.director/memory.md` left from an upgraded checkout.
 3. `instructions` — `$PI_CODING_AGENT_DIR/AGENTS.md`, the root's `AGENTS.md`, then the root's
    `CLAUDE.md`. In `data/director/config.json`, `"shared_instructions": ["~/rules.md", "docs/preferences.md"]`
    replaces this entire step. Paths may be absolute or relative to the main checkout.
@@ -440,6 +442,13 @@ Durable project facts and preferences live in `pi-sawtooth` rather than a separa
 Writes to `lead-state.md` lock `.director/` and replace regular files atomically with mode 0600, as for `learned.md`.
 Keep `.director/lead-state.md` out of Git. If needed, create a local self-ignoring `.director/.gitignore`.
 Never edit existing ignore rules or write to a tracked or still visible path.
+
+Dev worktrees never write the canonical Pi-Bolt memory. `director-dev` prepares an isolated overlay
+under `<appHome>/data/director/dev-sawtooth/<fnv1a8(main-checkout)>-<fnv1a8(worktree)>/{memory,records}`,
+seeds it with active durable non-session facts from the project slug and `_global` (purged before
+each seed) and sets `PI_SAWTOOTH_MEMORY_DIR` and `PI_SAWTOOTH_PROJECT_DIR` to it with
+`PI_SAWTOOTH_DISABLE_BG_SYNC=1`. An explicit `PI_SAWTOOTH_MEMORY_DIR` or
+`PI_SAWTOOTH_MEMORY_DISABLE=1` is preserved.
 
 ## CLI help
 
@@ -454,9 +463,103 @@ or `money  off`. JSON returns `{"decisions": {…}, "all": false, "source": "pro
 every known key resolved to a boolean. `all` is true only when every key is on. Source is
 `project` when `lead.decisions` is present, otherwise `default`, even for the `auto` fallback.
 
-`director-dev`, `director-ticket`, `director-status`, `director-open` and `director-restart-lead`
-accept `-h` and `--help` before reading settings or stdin or contacting Herdr.
+`director-dev`, `director-ticket`, `director-status`, `director-open`, `director-restart-lead` and
+`director-rsi` accept `-h` and `--help` before reading settings or stdin or contacting Herdr.
 Help exits 0 and invalid options exit 2. JSON output guarantees apply to valid data requests.
+
+## Recursive Self-Improvement (RSI): `director-rsi`
+
+`director-rsi` (`mods/director/bin/director-rsi`, package `mods/director/rsi/`) supervises
+project optimization loops. `--root` resolves to the given folder's Git toplevel, else the folder,
+else the current directory. Subcommands: `init`, `lint`, `preflight`, `run`, `status`, `report`,
+`dashboard`, `stop`, `kill`, `promote <run-id> <elite-id> [--branch]` and
+`harness list|rollback [version]`. Exit 0 on success; 2 on usage, config, lint, preflight or
+missing-run errors; `run` returns 0 only when the final status is `done`, else 1. `--json` prints
+machine-readable output on `init`, `lint`, `preflight`, `run`, `status`, `report`, `dashboard` and
+`harness`.
+
+`run [--root DIR] [--budget USD] [--hours H] [--iters N] [--headless] [--skip-models] [--bg]
+[--json]` overrides `budget.max_cost_usd`, `budget.max_wall_minutes`, `budget.max_iterations` and
+forces headless workers with `--headless`. `--bg` spawns
+`hc run --bg --no-parent --no-notify --json --cwd <root> --label director.role=rsi-daemon --label
+director.root=<root>` and returns the daemon address. `stop` writes `<run-dir>/stop.flag`; `kill`
+also sends SIGTERM to the pid in `state.json`. `promote` force-creates or updates the target branch
+(default `project.output_branch`, else `rsi/<run-id>/<elite-id>`) at the elite commit without
+touching HEAD. `dashboard [--root DIR] [--run RUN_ID] [--json]` is read-only and returns
+`configured: false` with exit 0 when no config exists; otherwise it includes project settings,
+`harnesses`, and `latest_run` (`state`, `archive`, `bandit`, `lockbox`, the last 30
+`results.tsv` lines and the truncated `morning_report`).
+
+### Config: `rsi.toml` or `rsi.json` (version 1)
+
+`load_config` prefers `rsi.toml`, then `rsi.json`. Parsing TOML requires Python 3.11+; JSON works on
+Python 3.9+. `version` must be 1. Sections and defaults:
+
+| Section | Keys (default) |
+|---|---|
+| `project` | `name` (folder name), `base_branch` (`main`), `output_branch` (`rsi/overnight`), `mutable_paths` (`[]`), `immutable_paths` (`[]`), `max_diff_lines` (800), `max_files_changed` (12), `goal` (`""`) |
+| `budget` | `max_cost_usd` (10), `max_wall_minutes` (360), `max_iterations` (80), `max_iter_minutes` (15), `max_iter_cost_usd` (0.75), `max_consecutive_fails` (8), `concurrency` (1) |
+| `worker` | `mode` (`herdr` or `headless`, default `herdr`), `pi_command` (`pi-bolt`), `exclude_tools` (`["ask_user_question"]`), `offline` (false), `extra_args` (`[]`) |
+| `models` | `explore` (`[]`), `exploit` (`[]`), `meta` (`[]`), `efforts` (role defaults `explore=medium`, `exploit=high`, `meta=high`), `bandit` (`ucb1`, `thompson` or `fixed`), `explore_ratio` (0.35) |
+| `search` | `mode` (`evolve` or `elite`), `archive` (`scalar`, `pareto` or `map-elites`), `higher_is_better` (true), `parent_selection` (`best`, `ucb` or `diverse`), `elite_branch_factor` (3), `novelty` (`reject_duplicate_diff` true, `reject_dead_end_similarity` 0.90, `max_signature_correlation` 0.85), `map_elites.axes` (required for `map-elites`) |
+| `referee` | `command` (`[]`), `timeout_sec` (300), `lockbox_command` (`[]`), `oracle_patch` (`""`) |
+| `outer_loop` | `enabled` (true), `cadence_iters` (10), `stagnation_iters` (6), `max_meta_cost_share` (0.15, max 0.5), `surfaces` (`strategy_notes`, `project_probes`, `pi_shadow_extension`, `routing_weights`), `max_strategy_lines` (120), `probation_iters` (6), `ab_trials` (2), `require_prediction` (true), `rollback_on_regression` (true), `forgetting_canary_command` (`[]`) |
+
+`rsi.toml`, `rsi.json`, `referee/**` and `.git/**` are always immutable in addition to
+`project.immutable_paths`. Candidate diffs are validated before evaluation: non-empty, only under
+`mutable_paths` (when set), never under `immutable_paths`, no symlinks or path traversal, within
+`max_diff_lines` and `max_files_changed`.
+
+### Referee protocol and host pin
+
+`referee.command` (and `lockbox_command`) runs in a temporary directory containing a `git archive`
+snapshot of `base_commit` without `.git` (base copy and patched candidate copy). The working
+directory is the candidate copy; environment adds `RSI_CANDIDATE_DIR`, `RSI_BASE_DIR`, `RSI_RUN_ID`,
+`RSI_ITER`, `RSI_PARENT_ID`, `RSI_MODE` (`eval`, `lockbox` or `oracle`) and, when archive
+signatures exist, `RSI_ARCHIVE_SIGNATURES` (path to a JSON list). The command must exit 0 and print
+one JSON object: `ok` (bool), `gates` (object), `primary` (number), `metrics` (object),
+`descriptors` (object), `signature` (list of numbers) and `diagnostics` (string). Timeouts and
+non-zero exits retry up to once for `eval`/`oracle` and never for `lockbox`; repeated failure
+produces an infeasible verdict with `infra_error`. Before every evaluation the SHA-256 manifest of
+`rsi.toml`/`rsi.json` and `referee/**` in `pinned/` must verify. `preflight` runs `lint_config`,
+pins the referee into `preflight-pin/`, verifies it, runs a tamper self-test that must reject a
+`referee/grade.py` edit, evaluates the no-op baseline, and optionally runs `oracle_patch` with
+`RSI_MODE=oracle`.
+
+### Run directory, archive and outer loop
+
+Host data lives in `<appHome>/data/director/rsi/<slug>-<sha256(root)[:12]>/`:
+
+- `runs/<run-id>/` — `state.json`, `results.tsv` (`iter`, `parent`, `model`, `effort`, `cost_usd`,
+  `primary`, `status`, `detail`), `events.jsonl`, `archive.json`, `bandit.json`,
+  `dead_ends.jsonl`, `lockbox.json`, `morning_report.md`, `stop.flag`, `prompts/`, `sessions/`,
+  `worktrees/`, `pinned/` and `sawtooth/<session-id>/{memory,records}`. `run-id` is
+  `YYYY-MM-DDTHH-MM-SSZ_<hex6>`.
+- `latest.json` — `run_id`, `run_dir`, `status` and `updated_at` for the newest run.
+- `harnesses/` — `v000` base plus candidate and promoted versions and an `active` symlink.
+  Allowed entries are `strategy.md`, `probes/`, `extensions/`, `routing_overrides.json` and
+  `manifest.json`; forbidden patterns (references to `referee/`, `rsi.toml`/`rsi.json`, `lockbox`
+  or `RSI_LOCKBOX`) are rejected. Candidate harnesses go through A/B trials; promotion rejects
+  lockbox overfitting; `rollback` repoints `active` to the previous version.
+
+Each worker trial runs in a fresh worktree under `runs/<run-id>/worktrees/` and gets its own
+`pi-sawtooth` overlay at `runs/<run-id>/sawtooth/<session-id>/{memory,records}`, seeded only with
+active non-session `MUST` rules and with `PI_SAWTOOTH_DISABLE_BG_SYNC=1`. `herdr` workers run via
+`hc run --bg ... --label director.role=rsi`; `headless` workers run Pi-Bolt directly. Per-iteration
+cost, `max_iter_minutes`, `max_consecutive_fails`, `max_wall_minutes` and `stop.flag` breakers stop
+a trial or run. At run end, up to three elites (including `base`) are evaluated once with
+`lockbox_command` when configured, and the morning report lists elites and the promote command.
+
+### RSI workbench tab
+
+`rsi.js` adds the **RSI** nav tab (`director-rsi`, sparkle icon, tooltip "Open Director RSI
+workbench · overnight self-improvement loops") to the bar and opens a `Director RSI` Herdr tab via
+`tab.new {space, mod: "director", name: "Director RSI", props: {space, folder, part: "rsi"}}`. One
+RSI tab exists per space; opening it again selects the existing tab. The pane polls
+`director-rsi dashboard --root <folder> --json` every 2.5 s and shows the unconfigured empty state
+with **Initialize rsi.toml**, or the header, **Preflight**, **Start overnight run**, **Stop
+gracefully** / **Kill now**, Archive Elites with **Promote** and Lockbox badges, Model Bandit ROI,
+Outer-Loop Harnesses with **Rollback**, and the last 15 iterations.
 
 ## Project GitHub issues: `director-github`
 
@@ -650,6 +753,13 @@ restarts. Writers flock the project inbox directory across read, change and atom
   the reminder. Keep the notes pending for milestone pickup without risking a duplicate send.
 
 ## Director tabs and panes
+
+The **Director Board** tab (`part: "board"`) and **Director RSI** tab (`part: "rsi"`) are separate
+Herdr tabs in the same space. `tab.new` passes `{space, folder, part: "board"}` or
+`{space, folder, part: "rsi"}`; each tab has one pane named `Director Board` or `Director RSI`.
+The bar opens or selects the tab (`director-board` / `director-rsi` nav tabs); closing either tab
+leaves the Director layout intact. The RSI workbench polls `director-rsi dashboard --root <folder>
+--json` every 2.5 s.
 
 ### Optional Director layout
 

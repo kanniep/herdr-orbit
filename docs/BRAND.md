@@ -40,18 +40,18 @@ banner, presentations and decision cards. Keep reading surfaces plain.
 | Error | `#FF8791` | `#AD203B` |
 
 Use graphite text on coral primary buttons in both themes. Pair status colors with labels and icons.
-Keep each dev’s symbol and number consistent across views, regardless of engine. Use Helvetica Neue
+Keep each dev’s symbol and number consistent across views. Use Helvetica Neue
 for the interface and Menlo for paths, IDs and counters. See the [design system](../RECIPE.md#director-design-system)
 for fallbacks, spacing and interaction details.
 
 ## Product screenshots
 
-Capture the [Director demo](../README.md#ui-sandbox) with the stand-in accounts. Keep the
-product bar and the open D visible in Overview and Board. Use the actual engine icons on dev
+Capture the [Director demo](../README.md#ui-sandbox) with the stand-in lead and devs. Keep the
+product bar and the open D visible in Overview and Board. Use the actual Pi-Bolt icons on dev
 cards. Herdr controls the terminal, tab and palette artwork, so these may differ from the
 launcher icon. Preserve the native appearance in screenshots.
 
 Show the invoice decision at its original size. Use dark Overview, Board and List views and
 light Settings in the README. Keep the full window in `preview.png` and the payment-provider
-form and dark Settings in the standalone images under `docs/`. Check that only demo paths,
-accounts and ticket data appear.
+form and dark Settings in the standalone images under `docs/`. Check that only demo paths
+and ticket data appear.

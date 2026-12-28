@@ -29,6 +29,9 @@ The invoice export is ready for review.*
   **Push** to also push reviewed work. With [I’m away](#im-away), choose the tickets, deadline and maximum number of devs.
 - **Continuity.** A [shared handoff](#what-carries-over-when-you-switch-leads) and project memory carry
   context across lead restarts. Director checks that the lead has read the current playbook.
+- **Overnight self-improvement (RSI).** When a project defines `rsi.toml`, the
+  [RSI workbench](#rsi-workbench) runs a budgeted optimization loop against a frozen referee,
+  keeps an archive of elites with an optional Lockbox check, and promotes the winner to a branch.
 
 Director is free and [open source](LICENSE). Agents use your Pi-Bolt account and plan.
 
@@ -113,6 +116,7 @@ magnifying glass for **Inspector**.
 
 - **Bar** shows the Director logo, version and project. **Overview** returns to the lead and team.
   **Board** counts open tickets. **Decisions** opens questions and unreviewed lead choices.
+  **RSI** opens the project's self-improvement workbench.
   Click **Check for updates** (↻ in narrow windows) to check now. It becomes **Update to v…** when a release is available.
   Use **Side panel** to toggle the Inspector or **Settings** to configure the project.
   Open **⋯** for **Settings**, **Layout** (rebuild the panes) and **Exit**.
@@ -365,6 +369,40 @@ and reuses the idle dev if its worktree is clean and the base unchanged. Otherwi
 from the report. Turn on **Implement investigations** in [Decisions](#decisions) to let the lead
 act on its recommendation within your request.
 
+### RSI workbench
+
+**RSI** in the bar opens **Director RSI** in its own Herdr tab for the current project. Without
+`rsi.toml` or `rsi.json` in the main checkout, it offers **Initialize rsi.toml**, which scaffolds
+`rsi.toml` and `referee/grade.py` via `director-rsi init` without overwriting existing files.
+
+- **Preflight** runs `director-rsi preflight`: config lint, host pinning, a tamper self-test that
+  must reject edits to `referee/**`, a no-op baseline evaluation and the optional oracle.
+  **Start overnight run** launches `director-rsi run --bg`. While a run is active, **Stop
+  gracefully** writes `stop.flag` and **Kill now** also sends SIGTERM to the recorded pid.
+- The header card shows the project, status, search and archive mode, active harness version,
+  goal, budget spend progress, iterations and best public score.
+- **Archive Elites** lists the top candidates with score, diagnostics or branch, cost and
+  **Promote** (creates or updates `output_branch`, default `rsi/overnight`, without touching
+  HEAD). Elites evaluated at the end of the run show a **Lockbox** badge.
+- **Model Bandit ROI (Δ / $)** shows pulls and mean reward per model/effort arm.
+- **Outer-Loop Harnesses (AHE)** lists recent harness versions, the active one and **Rollback**
+  when more than one exists.
+- **Recent Iterations** shows the last 15 `results.tsv` rows: iteration, parent, model, primary,
+  cost, status and detail. The tab polls `director-rsi dashboard --root <folder> --json` every 2.5 s.
+
+From the shell, `director-rsi` provides `init`, `lint`, `preflight`, `run`, `status`, `report`,
+`dashboard`, `stop`, `kill`, `promote <run-id> <elite-id> [--branch]` and
+`harness list|rollback [version]`. `run` accepts `--budget`, `--hours`, `--iters`, `--headless`,
+`--skip-models`, `--bg` and `--json`. The referee runs in an isolated temporary copy exported with
+`git archive` (no `.git`) plus the candidate patch, receives `RSI_CANDIDATE_DIR`, `RSI_BASE_DIR`,
+`RSI_RUN_ID`, `RSI_ITER`, `RSI_PARENT_ID`, `RSI_MODE` and `RSI_ARCHIVE_SIGNATURES`, and prints a
+JSON verdict (`ok`, `gates`, `primary`, `metrics`, `descriptors`, `signature`, `diagnostics`).
+Host pins under `$HERDR_APP_HOME/data/director/rsi/<slug>-<hash>/` are verified before every
+evaluation, and per-iteration cost, timeout, failure and `stop.flag` breakers stop the worker.
+Each trial uses an isolated `pi-sawtooth` overlay seeded only with active durable `MUST` rules.
+See [the RSI contract](CONTRACT.md#recursive-self-improvement-rsi-director-rsi) for `rsi.toml`
+fields, archive/search modes and the outer loop.
+
 ### Exit Director
 
 Choose **⋯ → Exit** in the bar. Check the lead and devs still running and the worktrees with
@@ -502,9 +540,13 @@ from the main checkout across all worktrees. Keep `.director/` out of Git and ke
 
 Use `director-dev state --show` to check the orchestration handoff or `director-dev state --file F` to replace it.
 Durable project facts, user preferences, architectural decisions and dead ends live in `pi-sawtooth`
-(`~/.pi/agent/memory`, shared across the main checkout and all dev worktrees, plus optional team `.pi/LEDGER.md`).
+(`~/.pi/agent/memory`, plus optional team `.pi/LEDGER.md`). Each dev worktree runs with its own
+isolated overlay under `$HERDR_APP_HOME/data/director/dev-sawtooth/<root-hash>-<worktree-hash>/`
+seeded with active durable project and `_global` facts and with background sync disabled, so dev
+session handoffs do not pollute the lead's memory.
 
-The read-only context also shows `pi-sawtooth` project memory entries (plus any legacy `.director/memory.md`) and global and repository instructions,
+The read-only context shows active `pi-sawtooth` project memory entries (session snapshots excluded,
+superseded slot or title revisions collapsed, up to 12), any legacy `.director/memory.md`, and global and repository instructions,
 with paths. To choose the instruction files yourself, set
 `"shared_instructions": ["~/rules.md", "docs/preferences.md"]` in Herdr's `data/director/config.json`.
 This list replaces the defaults. Use `[]` to omit instructions. See the [limits and file selection](CONTRACT.md#shared-lead-context).
