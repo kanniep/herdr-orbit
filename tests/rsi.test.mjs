@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
+import { palette } from "../mods/orbit/orbit.js";
 import {
   budgetPercent,
   buildRsiCommand,
@@ -88,4 +89,12 @@ test("main.js integrates RSI tab and RsiPart cleanly", () => {
   assert.match(mainSrc, /import \{ RsiPart \} from "\.\/rsi\.js"/);
   assert.match(mainSrc, /orbit-rsi/);
   assert.match(mainSrc, /this\.part === "rsi"/);
+});
+
+test("rsi.js uses only valid Orbit palette tokens", () => {
+  const rsiSrc = readFileSync(resolve("mods/orbit/rsi.js"), "utf8");
+  const valid = new Set(Object.keys(palette("dark")));
+  const used = [...new Set([...rsiSrc.matchAll(/\bt\.([A-Za-z0-9_]+)\b/g)].map((m) => m[1]))];
+  const missing = used.filter((k) => !valid.has(k));
+  assert.deepEqual(missing, [], "undefined theme tokens in rsi.js: " + missing.join(", "));
 });

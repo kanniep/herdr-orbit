@@ -98,7 +98,7 @@ export class RsiPart {
 
   render(t, view) {
     const body = v_flex().id("rsi-scroll").size_full().min_h(0).overflow_y_scrollbar()
-      .bg(t.bg).text_color(t.text).p(20).gap(16).text_size(type.body);
+      .bg(t.backdrop).text_color(t.text).p(20).gap(16).text_size(type.body);
 
     if (this.error) {
       body.child(card(t).border_color(t.danger).child(div().text_color(t.danger).child(this.error)));
@@ -158,7 +158,7 @@ export class RsiPart {
           .child(h_flex().justify_between().text_size(12).text_color(t.muted)
             .child(div().child("Budget spend"))
             .child(data(t, summary.spend, 12)))
-          .child(progressBar(t, pct / 100, pct >= 90 ? t.danger : t.action)))
+          .child(progressBar(t, pct, pct >= 90 ? t.danger : t.action)))
         .child(v_flex().gap(2).min_w(120)
           .child(sectionLabel(t, "Iterations"))
           .child(data(t, (st?.iterations ?? 0) + " / " + dash.max_iterations, 14)))
