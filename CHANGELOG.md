@@ -2,6 +2,10 @@
 
 Every push to main bumps the patch version; entries come from commit subjects.
 
+## [0.1.73] - 2026-12-29
+
+- Forbid lead ask_user_question and route choices through orbit-ticket decide (87218c1)
+
 ## [0.1.72] - 2026-12-29
 
 - Support Python <3.11 TOML parsing and surface RSI config errors (077f853)
