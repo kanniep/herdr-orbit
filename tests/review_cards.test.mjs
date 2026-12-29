@@ -42,7 +42,7 @@ function host() {
     timer: { every(ms, fn) { timers.push({ ms, fn }); } },
   };
   const h = {
-    terms: [], tickets: [{ ...ticket }], git: main + linked, commands: [], storage, shared, tips, fills, labels, images,
+    terms: [], panes: [{ mod: "orbit", tab: "tab", pane: "bar" }], runs: [], tickets: [{ ...ticket }], git: main + linked, commands: [], storage, shared, tips, fills, labels, images,
     async drain() { while (tasks.length) await tasks.shift(); },
     async tick(ms) {
       for (const timer of timers) if (timer.ms === ms) timer.fn(cx);
@@ -73,7 +73,8 @@ function host() {
     View: class {}, image: element, svg: element, div: element, h_flex: element, v_flex: element,
     props: () => h.dialogProps || ({ space: "s", folder: "/repo/sub", part: "head", slot: "feed" }),
     spaces: () => [{ id: "s", active: true, tabs: [{ id: "tab", active: true }] }],
-    panes: () => [{ mod: "orbit", tab: "tab", pane: "bar" }], terminals: () => h.terms,
+    panes: () => h.panes, terminals: () => h.terms,
+    run(cmd, args) { h.runs.push([cmd, args]); },
     window: () => ({ visible: true }), checking: () => false, appHome: () => "/app",
     shared: key => shared.get(key), setShared: (key, value) => shared.set(key, value),
     localStorage: { getItem: key => storage.get(key), setItem: (key, val) => storage.set(key, val) },
@@ -120,7 +121,12 @@ test("a live card takes precedence until exit, then only live teammates count", 
   await h.tick(2000);
   assert.ok(!h.render().includes("In review"));
   h.click("orbit-dev-t1");
-  assert.equal(h.shared.get("orbit.pick").terminal, "t1");
+  assert.deepEqual(h.runs.at(-1), ["terminal.peek", { terminal: "t1" }]);
+  h.panes.push({ tab: "tab", pane: "p-dev", terminal: "t1" });
+  h.render();
+  h.click("orbit-dev-t1");
+  assert.deepEqual(h.runs.at(-1), ["pane.focus", { terminal: "t1" }]);
+  h.panes.pop();
   dev.state = "exited";
   const labels = h.render();
   for (const text of [ticket.id, ticket.title, branch, "In review", "1 · 1 waiting", "Needs lead"])
@@ -142,10 +148,8 @@ test("dev numbers lead live, opened and review cards without changing counts or 
   assert.ok(h.render().includes("Dev 02"));
   assert.ok(h.labels.includes("1 · 1 working"));
   assert.ok(h.tips.some(tip => tip.startsWith("Dev #2 · Update README")));
-  h.feed.shownDev = () => dev.address;
-  assert.ok(h.render().includes("Dev 02"));
-  assert.ok(h.labels.includes("← Devs"));
-  h.feed.shownDev = () => null;
+  h.click("orbit-dev-t1");
+  assert.deepEqual(h.runs.at(-1), ["terminal.peek", { terminal: dev.address }]);
   delete dev.labels["orbit.number"];
   assert.ok(h.render().includes("Dev 07"));
   dev.state = "exited";
@@ -194,13 +198,17 @@ test("the Board pill shares the Devs and Files polls and counts only open ticket
 
 test("hidden Files opens on the Git path, even if Tickets was saved and the feed is rebuilt", async () => {
   const h = host();
+  h.dialogProps = { space: "s", folder: "/repo/sub" };
+  h.main.init(h.dialogProps, h.cx);
+  h.dialogProps = null;
+  h.main.ready = true;
   h.main.setFilesWanted(false);
   h.storage.set("orbit.files.tab.s", "tickets");
   await h.tick(2000);
   assert.ok(h.render().includes("In review"));
   assert.deepEqual(h.commands[0].slice(2), ["board", "--root", "/repo/sub", "--done", "0"]);
   h.click();
-  assert.equal(h.main.chosen([]), undefined);
+  await h.tick(150);
   assert.ok(h.main.filesWanted());
   assert.equal(h.shared.has("orbit.pick"), false);
   await h.feed.close();
@@ -293,7 +301,7 @@ test("the Devs board poll shows the latest report for a live project slug, inclu
   assert.deepEqual(h.fills, ["40%", "98%", "50%"]);
   assert.ok(h.tips.includes("Reported 5 min ago"));
   h.click("orbit-dev-t1");
-  assert.equal(h.shared.get("orbit.pick").terminal, "t1");
+  assert.deepEqual(h.runs.at(-1), ["terminal.peek", { terminal: "t1" }]);
 
   // Switching projects replaces the space's board before the new project's first poll.
   h.main.live.folder = h.feed.project = "/other";

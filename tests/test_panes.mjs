@@ -355,7 +355,7 @@ test("split markers disambiguate concurrent splits, survive reload and never ado
   const v = h.init(space);
   await h.drain();
   v.ensure(false, h.cx);
-  const step = () => h.tick(150, 2);
+  const step = () => h.timers.filter((t) => t.ms === 40 && !t.done).at(-1).fn(h.cx);
   step();
   const extra = h.add("extra", editor);
   extra.pane.name = "Orbit";
@@ -363,12 +363,7 @@ test("split markers disambiguate concurrent splits, survive reload and never ado
   assert.equal(v.leadOf(v.inTab()), undefined);
   const lead = h.add("real", engine, h.calls.at(-1)[1].argv);
   step();
-  step();
-  const feed = h.add("feed", shell, h.calls.at(-1)[1].argv);
-  step();
   assert.equal(v.leadOf(v.inTab()), lead.pane);
-  assert.equal(v.feedOf(v.inTab()), feed.pane);
-  assert.equal(h.calls.at(-1)[1].pane, feed.pane.pane);
   await v.close(h.cx);
   const restored = h.init(space);
   await h.drain();
@@ -376,9 +371,9 @@ test("split markers disambiguate concurrent splits, survive reload and never ado
   h.panes.splice(h.panes.indexOf(lead.pane), 1);
   assert.equal(restored.leadOf(restored.inTab()), undefined);
   restored.ensure(false, h.cx);
-  h.timers.filter((t) => t.ms === 150).at(-1).fn(h.cx);
+  h.timers.filter((t) => t.ms === 40 && !t.done).at(-1).fn(h.cx);
   assert.equal(h.calls.at(-1)[0], "pane.split");
-  assert.equal(h.calls.at(-1)[1].pane, feed.pane.pane);
+  assert.equal(h.calls.at(-1)[1].pane, "bar");
   assert.equal(h.keys.length, 0);
 });
 
@@ -390,59 +385,53 @@ test("restored tabs retry pinned panes when terminal data arrives late", async (
     const h = host();
     h.files["/app/mods/orbit/lead/LEAD.md"] = "playbook";
     const lead = h.add("lead", engine, pinned ? ["bash", "-c", "launch", "marker"] : oldLead());
-    const feed = h.add("feed", shell, h.feedArgv);
     h.panes.push({ tab: "tab", pane: "hl", mod: "orbit", name: "Tech lead" },
       { tab: "tab", pane: "hf", mod: "orbit", name: "Dev team" },
       { tab: "tab", pane: "files", mod: "orbit", name: "Orbit files" });
-    h.storage["orbit.layout"] = "orbit-9";
+    h.storage["orbit.layout"] = "orbit-10";
     if (pinned) h.storage["orbit.panes"] = JSON.stringify({
       lead: { tab: "tab", pane: "lead", terminal: "t-lead", marker: "marker", created: h.now },
-      feed: { tab: "tab", pane: "feed", terminal: "t-feed", marker: null, created: h.now },
     });
     h.terms = [];
     const view = h.init(space);
     await h.drain();
-    h.tick(150);
+    h.tick(40);
     assert.match(view.notice, /Unverified panes/);
     if (pinned) {
       view.renderBar(ui);
       assert.ok(h.labels.includes("Panes not verified · ⋯ → Layout"));
       assert.match(h.tips["orbit-notice"], /Wait for reconnection/);
     }
-    h.terms.push(feed.term, { ...lead.term, created_ms: undefined });
+    h.terms.push({ ...lead.term, created_ms: undefined });
     h.now += 60000;
     h.tick(1500);
     assert.match(view.notice, /Unverified panes/);
     assert.equal(view.leadOf(view.inTab()), undefined);
-    h.terms[1] = lead.term;
+    h.terms[0] = lead.term;
     h.tick(1500);
     assert.equal(view.notice, null);
     h.tick(4000);
     await h.drain();
     assert.equal(view.live.batch.lead, lead.term.address);
-    assert.equal(view.feedOf(view.inTab()), feed.pane);
     assert.ok(!h.calls.some(([cmd]) => cmd === "pane.split"));
   }
 });
 
 
 
-test("Orbit recognises Files, verifies the feed and preserves custom titles", async () => {
+test("Orbit recognises Files and preserves custom titles", async () => {
   for (const detail of [false, true]) {
     const h = host(), tab = h.spaces[0].tabs[0];
     tab.name = detail ? "My project" : "Orbit";
     h.panes[0].name = detail ? "My controls" : undefined;
     const lead = h.add("lead", engine, ["bash", "-c", "launch", "marker"]);
-    const feed = h.add("named", shell, h.feedArgv);
-    feed.pane.name = "Orbit" + (detail ? " · Dev #8 · Task" : "");
     h.storage["orbit.panes"] = JSON.stringify({
       lead: { tab: "tab", pane: "lead", terminal: "t-lead", marker: "marker", created: h.now },
-      feed: { tab: "tab", pane: "named", terminal: "t-named", marker: null, created: h.now },
     });
     const files = { tab: "tab", pane: "files", mod: "orbit", name: "Orbit files" };
     h.panes.push(files, { tab: "tab", pane: "hl", mod: "orbit", name: "🧑‍💼 Tech Lead Dev" },
       { tab: "tab", pane: "hf", mod: "orbit", name: "🧑‍💻 Dev Team" });
-    h.storage["orbit.layout"] = "orbit-9";
+    h.storage["orbit.layout"] = "orbit-10";
     h.run = (cmd, args) => {
       if (cmd === "tab.rename") tab.name = args.name;
       if (cmd === "pane.rename") h.panes.find(p => p.pane === args.pane).name = args.name;
@@ -451,13 +440,11 @@ test("Orbit recognises Files, verifies the feed and preserves custom titles", as
     await h.drain();
     assert.equal(view.mine().pane, "bar");
     assert.equal(view.filesOf(view.inTab()), files);
-    assert.equal(view.feedOf(view.inTab()), feed.pane);
     // A single pane rename runs per turn, including both legacy headers.
     for (let i = 0; i < 6; i++) h.tick(1500);
     assert.equal(view.headOf(view.inTab(), "lead").name, "Tech lead");
     assert.equal(view.headOf(view.inTab(), "feed").name, "Dev team");
     assert.equal(view.leadOf(view.inTab()), lead.pane);
-    assert.equal(view.feedOf(view.inTab()), feed.pane);
     assert.equal(tab.name, detail ? "My project" : "Orbit");
     assert.equal(h.panes[0].name, detail ? "My controls" : "Orbit");
     assert.equal(files.name, "Inspector");
@@ -633,7 +620,7 @@ test("do not auto-launch next to an unverified legacy session or while waiting f
   h.add("original");
   const v = h.init(space);
   await h.drain();
-  h.tick(150);
+  h.tick(40);
   assert.ok(!v.building);
   assert.match(v.notice, /Layout/);
   const local = host(), { view } = await local.main();
@@ -668,41 +655,18 @@ test("status and profile are private per space, unrelated shared records survive
   assert.ok(h.published.every(([k, v]) => v === null || (k === "orbit.rev" && Number.isInteger(v))));
 });
 
-test("only terminal.show's own focus jump is undone, feed data is removed on detach, loss or close", async () => {
+test("devs() scopes to local project terminals and pickDev dispatches peek or focus", async () => {
   const h = host(), { view } = await h.main();
-  const { pane } = h.add("feed", shell);
-  view.owned.feed = { marker: "feed", tab: "tab" };
-  h.panes.push({ tab: "tab", pane: "head", mod: "orbit", name: "Dev team" });
   const dev = { address: "t3", state: "live", labels: { "orbit.role": "dev", "orbit.project": space.folder } };
   h.terms.push(dev, { ...dev, address: "other/t3" }, { ...dev, address: "t4", machine: "other" });
   assert.equal(view.devs(h.terms).length, 1);
-  h.focus.pane = "lead";
-  h.run = (cmd, args) => { if (cmd === "terminal.show" || cmd === "pane.focus") h.focus.pane = args.pane; };
-  view.pick = dev.address;
-  const sync = () => view.syncFeed(h.cx);
-  sync(); sync(); sync();
-  assert.equal(h.focus.pane, "lead");
-  assert.equal(view.shownDev(), dev.address);
-  h.focus.pane = pane.pane;
-  h.terms.push({ ...dev, address: "t5" });
-  sync();
-  assert.equal(h.focus.pane, pane.pane);
-  assert.equal(h.timers.filter((t) => t.ms === 100).length, 0);
-  view.pick = null;
-  sync();
-  assert.equal(view.shownDev(), null);
-  view.pick = dev.address;
-  sync();
-  assert.equal(view.shownDev(), dev.address);
-  h.panes.splice(h.panes.indexOf(pane), 1);
-  sync();
-  assert.equal(view.live.shown, undefined);
-  h.panes.push(pane);
-  sync(); sync(); sync();
-  assert.equal(view.shownDev(), dev.address);
+  view.pickDev(dev.address);
+  assert.deepEqual(JSON.parse(JSON.stringify(h.calls.at(-1))), ["terminal.peek", { terminal: dev.address }]);
+  h.panes.push({ tab: "tab", pane: "dev-pane", terminal: dev.address });
+  view.pickDev(dev.address);
+  assert.deepEqual(JSON.parse(JSON.stringify(h.calls.at(-1))), ["pane.focus", { terminal: dev.address }]);
   await view.close(h.cx);
   await h.drain();
-  assert.equal(view.shownDev(), null);
   assert.ok(h.published.every(([k]) => k === "orbit.rev"));
 });
 
@@ -759,14 +723,14 @@ test("the end of a layout build does not take focus back from a clicked terminal
     if (cmd === "pane.focus") h.focus.pane = args.pane;
   };
   view.ensure(false, h.cx);
-  const build = h.timers.filter((t) => t.ms === 150).at(-1);
+  const build = h.timers.filter((t) => t.ms === 40 && !t.done).at(-1);
   let clicked;
   for (let i = 0; i < 100 && !build.done; i++) {
-    h.now += 150;
+    h.now += 40;
     build.fn(h.cx);
     await h.drain();
     if (!clicked && view.building?.phase === "Sizing panes") {
-      clicked = view.feedOf(view.inTab()).pane;
+      clicked = h.add("user", shell).pane.pane;
       h.focus.pane = clicked;
     }
   }
@@ -1148,9 +1112,8 @@ test("restoring and closing Board leaves the cockpit verified and the launcher s
     const { tab, pane } = publishBoard(h);
     if (named) pane.name = "Orbit Board";
     h.add("lead");
-    h.add("feed", shell);
-    h.storage["orbit.panes"] = JSON.stringify({ lead: { marker: "lead", tab: "tab" }, feed: { marker: "feed", tab: "tab" } });
-    h.storage["orbit.layout"] = "orbit-9";
+    h.storage["orbit.panes"] = JSON.stringify({ lead: { marker: "lead", tab: "tab" } });
+    h.storage["orbit.layout"] = "orbit-10";
     for (const name of ["Tech lead", "Dev team", "Inspector"])
       h.panes.push({ tab: "tab", pane: name, name, mod: "orbit" });
     const main = h.init(space);
@@ -1175,7 +1138,6 @@ test("restoring and closing Board leaves the cockpit verified and the launcher s
       h.tick(1500);
       main.ensure(false, h.cx);
       assert.equal(main.leadOf(main.inTab()).pane, "lead");
-      assert.equal(main.feedOf(main.inTab()).pane, "feed");
       assert.doesNotMatch(main.notice || "", /Unverified/);
       assert.ok(!main.building);
       assert.equal(h.calls.length, 2);
@@ -1332,8 +1294,8 @@ test("Exit lists live work and changed worktrees, stops only this project once, 
   h.run = (cmd, args) => calls.push([cmd, args.id]);
   view.restartPending = { target: view.owned.lead };
   for (let i = 0; i < 2; i++) h.clicks["exit-confirm"]({}, h.cx);
-  h.tick(150, 1);
-  h.tick(150, 1);
+  h.tick(150);
+  h.tick(150);
   await h.drain();
   assert.deepEqual(calls, [["stop", "one", "/project"], ["keys", "t-lead", "ctrl+c", "ctrl+c"],
     ["_lead", "end", "/project", "t-lead"], ["stop", "late", "/project"], ["unwatch"], ["tab.close", "tab"]]);
@@ -1373,7 +1335,7 @@ test("Exit continues past individual failures and lists them after closing only 
   };
   await exitDialog(h, view);
   h.clicks["exit-confirm"]({}, h.cx);
-  h.tick(150, 1);
+  h.tick(150);
   await h.drain();
   assert.deepEqual(stops.sort(), ["bad", "good"]);
   assert.deepEqual(h.calls.map(([cmd, args]) => [cmd, args.pane]),
@@ -1392,7 +1354,7 @@ test("Exit skips mismatched dev names and never interrupts a replacement lead, t
   h.get = () => ({ code: 0, stdout: JSON.stringify({ ...term, created_ms: term.created_ms + 1,
     status: { state: "working", app: "pi-bolt" } }) });
   h.clicks["exit-confirm"]({}, h.cx);
-  h.tick(150, 1);
+  h.tick(150);
   await h.drain();
   assert.ok(!calls.includes("stop"));
   assert.deepEqual(h.keys, []);
@@ -1481,15 +1443,13 @@ test("the bar shows Integration and groups Settings, Layout and Exit under More"
   assert.equal(h.controls["orbit-feed"].border_color, "#00000000");
 });
 
-test("closing the Dev team pane persists hidden state, clears stale pick, and anchors Files to lead", async () => {
+test("closing the Dev team pane persists hidden state and anchors Files to lead", async () => {
   const h = host(), { view, pane: lead } = await h.main();
-  const feed = h.add("feed", shell);
-  view.owned.feed = { marker: "feed", tab: "tab" };
   h.panes.push(
     { tab: "tab", pane: "head-lead", mod: "orbit", name: "Tech lead" },
     { tab: "tab", pane: "head-feed", mod: "orbit", name: "Dev team" },
   );
-  h.storage["orbit.layout"] = "orbit-9";
+  h.storage["orbit.layout"] = "orbit-10";
   const calls = [];
   let nextPane = 1;
   h.run = (cmd, args) => {
@@ -1504,22 +1464,16 @@ test("closing the Dev team pane persists hidden state, clears stale pick, and an
       if (p) p.name = args.name;
     }
   };
-  // Seed seen flags as the 1500ms repair timer does, and attach a stale dev pick.
-  view.feedSeen = true;
   view.feedHeadSeen = true;
-  view.pick = "t3";
-  view.feedPane = feed.pane.pane;
-  view.feedShows = "t3";
-  view.live.shown = { pane: feed.pane.pane, address: "t3" };
   const runBuild = () => {
-    const task = h.timers.filter(t => t.ms === 150 && !t.done).at(-1);
+    const task = h.timers.filter(t => t.ms === 40 && !t.done).at(-1);
     for (let i = 0; i < 40 && task && !task.done; i++) {
-      h.now += 650;
+      h.now += 40;
       task.fn(h.cx);
     }
   };
-  // Actually fire the 1500ms repair timer after removing the bottom feed pane.
-  h.panes.splice(h.panes.indexOf(feed.pane), 1);
+  // Fire the 1500ms repair timer after closing the Dev team pane.
+  h.panes.splice(h.panes.findIndex(p => p.pane === "head-feed"), 1);
   view.builtAt = 0;
   view.setFilesWanted(false);
   const repair = h.timers.filter(t => t.ms === 1500).at(-1);
@@ -1528,14 +1482,8 @@ test("closing the Dev team pane persists hidden state, clears stale pick, and an
   runBuild();
   assert.equal(view.feedWanted(), false);
   assert.equal(JSON.parse(h.storage["orbit.feed"])[space.folder], false);
-  assert.equal(view.pick, null);
-  assert.equal(view.feedPane, null);
-  assert.equal(view.feedShows, null);
-  assert.equal(view.live.shown, undefined);
-  assert.ok(calls.some(([cmd, args]) => cmd === "pane.close" && args.pane === "head-feed"));
-  assert.ok(!h.panes.some(p => p.pane === "head-feed"));
   assert.ok(!calls.some(([cmd, args]) => cmd === "pane.split" && !args.mod));
-  // Subsequent repair ticks do not rebuild feed.
+  // Subsequent repair ticks do not rebuild Dev team.
   calls.length = 0;
   view.builtAt = 0;
   view.building = null;
@@ -1547,16 +1495,14 @@ test("closing the Dev team pane persists hidden state, clears stale pick, and an
   view.ensure(true, h.cx);
   runBuild();
   assert.ok(calls.some(([cmd, args]) => cmd === "pane.split" && args.direction === "right" && args.pane === lead.pane && args.props?.part === "files"));
-  // Toggling Dev team back on persists true, and toggling off clears stale pick.
+  // Toggling Dev team back on persists true, and toggling off persists false.
   view.building = null;
-  view.pick = "t9";
   view.toggleFeed(h.cx);
   assert.equal(view.feedWanted(), true);
   assert.equal(JSON.parse(h.storage["orbit.feed"])[space.folder], true);
   view.building = null;
   view.toggleFeed(h.cx);
   assert.equal(view.feedWanted(), false);
-  assert.equal(view.pick, null);
 });
 
 test("a long bar notice can shrink to zero and keeps its full tooltip beside Start lead", async () => {

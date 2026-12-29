@@ -44,8 +44,8 @@ function host() {
     win, tab, panes, terms, view, calls,
     render() { labels.length = 0; view.render(cx); return [...labels]; },
     tick() {
-      now += 150;
-      for (const t of timers.filter((t) => t.ms === 150 && !t.done)) t.fn(cx);
+      now += 40;
+      for (const t of timers.filter((t) => t.ms === 40 && !t.done)) t.fn(cx);
     },
   };
 }
@@ -105,7 +105,7 @@ test("a hidden mid-build window keeps its progress and resumes only in the activ
 test("hiding the window after a stalled split does not cover Layout again", () => {
   const h = host();
   h.win.visible = true;
-  for (let i = 0; i < 180; i++) h.tick(); // No terminal appears before the loader expires.
+  for (let i = 0; i < 650; i++) h.tick(); // No terminal appears before the loader expires.
   assert.ok(h.render().includes("⋯"));
   h.win.visible = false;
   assert.ok(h.render().includes("⋯"));

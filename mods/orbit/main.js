@@ -50,7 +50,6 @@ import { EditorPart } from "./editor.js";
 
 const MOD = "orbit";
 const TAB_NAME = "Orbit";
-const FEED = "Orbit";                     // feed pane name: "Orbit" or "Orbit · <task>"
 const HEAD = { lead: "Tech lead", feed: "Dev team" };
 const OLD_HEAD = { lead: ["🧑‍💼 Tech Lead Dev", "🧑‍🦱 Tech Lead Dev"], feed: ["🧑‍💻 Dev Team", "Dev Team"] };
 // Copies of this source share a module. Only the main copy owns the live data for a space.
@@ -98,12 +97,13 @@ const ROLE = "orbit.role", TASK = "orbit.task", PROJECT = "orbit.project", ENGIN
 // The lead and feed terminals also carry their split marker as a core label. Labels, the address and the creation time
 // survive a core restart (the core relaunches a lost terminal as a plain shell); the marker in argv does not.
 const MARKER = "orbit.marker";
-const LAYOUT = "orbit-9";                 // stamp of the applied layout: change it to re-apply on every tab
+const LAYOUT = "orbit-10";                // stamp of the applied layout: change it to re-apply on every tab
 const BAR = 44, HEADER_INSET = 10;           // Herdr's pane title extends ~10px below its minimum pane height
 const CARD_W = 640, CARD_H = 148;
 const FILES_W = 300;                        // px added to the Files column's minimum width
 const STRIP_LIFT = 12;                       // lift both minimised terminal titles clear of the window edge
 const RESIZE_PX = 80, RESIZE_WAIT = 180;    // window change on either axis, then ms without another change
+const BUILD_TICK = 40;                      // ms between pane actions (~2.4 frames at 60 Hz)
 const POLL_MS = 4000;
 const RESTART_WAIT = 60000;
 const restartQueued = "Restart queued. Waiting for the lead to be idle.";
@@ -325,38 +325,14 @@ function applyUpdate(cx, space, version) {
 
 const object = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
 
-// The overview lives in the header. Keep the feed's own terminal blank at minimum height (exiting closes its pane).
+// Exact legacy pre-orbit-10 feed terminal command so upgrades can identify and close it cleanly.
 const FEED_SETUP = "trap : INT TERM HUP QUIT TSTP; stty -echo 2>/dev/null";
-// Exact pre-monitor command for legacy pane adoption.
 const FEED_ARGV = ["bash", "-c", [FEED_SETUP,
   "printf '\\033[?25l'; while :; do sleep 3600 & wait $!; done",
 ].join("\n")];
 const splitMarker = slot => `orbit-${slot}-${Date.now()}-${Math.random().toString(36).slice(2)}`;
 const sameArgv = (argv, expected) => Array.isArray(argv) && argv.length === expected.length
   && expected.every((word, i) => argv[i] === word);
-const feedLabels = (term, tab, marker) => !term.labels?.[ROLE]
-  && (!term.labels?.["herdr.tab"] || term.labels["herdr.tab"] === tab)
-  && (!term.labels?.[MARKER] || term.labels[MARKER] === marker);
-
-// The Python process can outlive a mod reload. Stamp its source in the launch command once per load.
-// This is a change detector only. Ownership still requires the exact launcher and pinned terminal.
-async function activityRevision() {
-  const source = await readTextFile(modDir() + "/activity.py");
-  if (!source) return null;
-  let hash = 2166136261;
-  for (let i = 0; i < source.length; i++) hash = Math.imul(hash ^ source.charCodeAt(i), 16777619);
-  return (hash >>> 0).toString(16);
-}
-
-// Only the feed reports aggregate activity. Clear stale work if the stream fails and reconnect.
-function feedCommand(view, revision = view.activityRevision, reset = "clear") {
-  const helper = quote(modDir() + "/activity.py");
-  const args = quote(view.live.bar.tab) + " " + quote(view.spaceRoot || view.project || view.folder());
-  return `${FEED_SETUP}; printf '\\033[?25l'; while :; do `
-    + `hc events --json 2>/dev/null | python3 -I ${helper} ${args} 2>/dev/null; `
-    + `printf '\\033]7501;state=${reset}:app=orbit\\007'; sleep 5; done`
-    + (revision ? ` # orbit-activity-${revision}` : "");
-}
 
 const norm = (p) => (p ?? "").replace(/\/+$/, "");
 const tilde = (p) => (p === "~" || p?.startsWith("~/") ? `${home()}${p.slice(1)}` : p);
@@ -642,9 +618,6 @@ export default class Orbit extends View {
     }
     this.config = {};
     this.stateFile = { projects: {} };
-    this.pick = null;
-    this.pickAt = Date.now();
-    this.feedShows = null;
     if (this.part === "launcher") {
       if (checking()) { this.lost = true; return; }
       this.launcherFocus = focused();
@@ -742,7 +715,6 @@ export default class Orbit extends View {
       }
       if (this.part === "main") {
         this.spaceRoot = this.project;
-        this.activityRevision = await activityRevision().catch(() => null);
         try {
           const saved = JSON.parse(await readTextFile(this.sessionPath()));
           if (saved?.reopen === true && saved.folder === this.folder()) this.afterExit = saved;
@@ -812,7 +784,7 @@ export default class Orbit extends View {
     }
     // ── main ──
     this.bornAt = Date.now();
-    const kick = cx.timer.every(150, (cx) => {
+    const kick = cx.timer.every(BUILD_TICK, (cx) => {
       if (!this.ready || window()?.visible === false) return;
       kick.cancel();
       if (!this.building && this.onScreen() && !this.leadOf(this.inTab())) { this.builtAt = Date.now(); this.ensure(false, cx); }
@@ -887,24 +859,17 @@ export default class Orbit extends View {
       const has = Boolean(files); // Files column closed by hand: hidden, and kept hidden
       if (this.filesSeen && !has) this.setFilesWanted(false);
       this.filesSeen = has;
-      const hasFeed = Boolean(this.feedOf(t)), hasFeedHead = Boolean(this.headOf(t, "feed"));
-      if ((this.feedSeen && !hasFeed) || (this.feedHeadSeen && !hasFeedHead)) {
-        this.setFeedWanted(false);
-        this.pick = this.feedPane = this.feedShows = null;
-        delete this.live.shown;
-      }
-      this.feedSeen = hasFeed;
+      const hasFeedHead = Boolean(this.headOf(t, "feed"));
+      if (this.feedHeadSeen && !hasFeedHead) this.setFeedWanted(false);
       this.feedHeadSeen = hasFeedHead;
       const wantFeed = this.feedWanted();
-      const broken = !this.leadOf(t) || !this.headOf(t, "lead") || hasFeed !== wantFeed || hasFeedHead !== wantFeed
-        || localStorage.getItem("orbit.layout") !== LAYOUT || has !== this.filesWanted();
+      const broken = !this.leadOf(t) || !this.headOf(t, "lead") || Boolean(this.feedOf(t))
+        || hasFeedHead !== wantFeed || localStorage.getItem("orbit.layout") !== LAYOUT || has !== this.filesWanted();
       if (!broken && this.notice === unverified) { this.notice = null; cx.notify(); }
       if (broken && Date.now() - (this.builtAt || 0) > 5000) { this.builtAt = Date.now(); this.ensure(false, cx); }
       this.labelPanes(cx, t);
       if (!broken) {
         this.recoverLead(cx);
-        this.recoverFeed(cx);
-        this.upgradeFeed(cx);
         if (files && files.name !== FILES_NAME) run("pane.rename", { pane: files.pane, name: FILES_NAME });
         else {
           const bar = t.find(p => p.pane === this.live.bar?.pane);
@@ -912,7 +877,7 @@ export default class Orbit extends View {
         }
       }
     });
-    // Respond to picks promptly. Only scan the terminals once a second when the feed is settled.
+    // Handle teardown, review-branch Files opens, and newly spawned devs promptly.
     cx.timer.every(150, (cx) => {
       // The dialog can close immediately. Only the main copy can own its teardown task.
       if (this.exitPending) {
@@ -922,9 +887,21 @@ export default class Orbit extends View {
         return;
       }
       if (!this.ready || this.building) return;
-      const now = Date.now(), last = this.feedCheck || 0;
-      if (now - last < 1000 && (shared("orbit.pick")?.at || 0) < last) return;
-      this.feedCheck = this.syncFeed(cx) ? now : 0;
+      // Files visibility belongs to the main copy's localStorage. Files itself consumes the branch.
+      if (this.live?.review?.branch && !this.filesWanted()) {
+        this.setFilesWanted(true);
+        this.builtAt = Date.now();
+        this.ensure(true, cx);
+        return;
+      }
+      const now = Date.now();
+      if (now - (this.devCheck || 0) >= 1000) {
+        this.devCheck = now;
+        const devs = this.devs(terminals());
+        const born = this.devSet && devs.some((d) => !this.devSet.has(d.address));
+        if (!this.devSet || born) this.poll(cx, devs);
+        this.devSet = new Set(devs.map((d) => d.address));
+      }
     });
     cx.timer.every(POLL_MS, (cx) => {
       if (expireUpdate()) redraw();
@@ -1546,7 +1523,7 @@ print(json.dumps([words, missing, os.environ.get("SHELL") or "bash"]))
     this.live.batch = null;
     this.live.review = {};
     this.project = this.leadBase = this.prompts = null;
-    this.filesSeen = this.feedSeen = this.feedHeadSeen = this.pick = this.ticketIdleSince = null;
+    this.filesSeen = this.feedHeadSeen = this.ticketIdleSince = null;
     this.ready = false;
     redraw();
     cx.spawn(async (cx) => {
@@ -1672,11 +1649,10 @@ print(json.dumps([words, missing, os.environ.get("SHELL") or "bash"]))
   // Copy each owned split's marker from argv to a core label while argv still proves it, so it survives a core restart.
   labelPanes(cx, tab) {
     const all = terminals();
-    for (const slot of ["lead", "feed"]) {
+    for (const slot of ["lead"]) {
       const id = this.owned[slot], pane = this.ownedPane(tab, slot);
       const t = pane && id?.marker && all.find((t) => t.address === pane.terminal);
       if (!t || t.labels?.[MARKER] === id.marker || !Array.isArray(t.argv) || !t.argv.includes(id.marker)) continue;
-      if (slot === "feed" && !feedLabels(t, id.tab, id.marker)) continue;
       const key = `${t.address} ${id.marker}`;
       if ((this.labelling ??= new Set()).has(key)) continue;
       this.labelling.add(key);
@@ -1705,120 +1681,6 @@ print(json.dumps([words, missing, os.environ.get("SHELL") or "bash"]))
         localStorage.setItem("orbit.panes", JSON.stringify(this.owned));
         this.startInShell(id, true, cx);
       } catch {} finally { this.recovering = false; }
-    });
-  }
-  // The feed's own terminal must stay alive even when it has nothing to show.
-  recoverFeed(cx) {
-    const id = this.owned.feed;
-    if (!id?.marker || this.recoveringFeed || !this.paneShell(this.feedOf(this.inTab()))) return;
-    const term = terminals().find((t) => t.address === id.terminal);
-    if (term?.labels?.[MARKER] !== id.marker || !this.shellArgv(term.argv) || (id.recovered && id.recovered === term.pid)) return;
-    this.recoveringFeed = true;
-    cx.spawn(async () => {
-      try {
-        const r = await exec("hc", ["get", id.terminal, "--json"], { timeout: 500 });
-        const current = r.code === 0 && JSON.parse(r.stdout);
-        if (!this.verifiedShell(id, current) || current.labels?.[MARKER] !== id.marker || !this.shellArgv(current.argv)
-            || current.pid === id.recovered || id !== this.owned.feed || this.building || !this.onScreen()
-            || !this.paneShell(this.feedOf(this.inTab()))) return;
-        id.recovered = current.pid;
-        localStorage.setItem("orbit.panes", JSON.stringify(this.owned));
-        // Send one line, clearing the login prompt and echoed command from inside the new Bash.
-        const idle = `printf "\\033[2J\\033[H"; ${feedCommand(this)}`;
-        await hcSend(id.terminal, `exec bash -c ${quote(idle)}`);
-      } catch {} finally { this.recoveringFeed = false; }
-    });
-  }
-  // Only retire known launchers. A pinned label alone can also belong to a recovered login shell.
-  staleFeed(id, term) {
-    if (!localTerminal(term) || term.address !== id.terminal || !Number.isFinite(id.created)
-        || term.created_ms !== id.created || !feedLabels(term, id.tab, id.marker)) return false;
-    if (id.marker === null) return sameArgv(term.argv, FEED_ARGV);
-    const command = term.argv?.[2];
-    if (!/^orbit-feed-.+$/.test(id.marker) || typeof command !== "string"
-        || !sameArgv(term.argv, ["bash", "-c", command, id.marker])) return false;
-    if (command === FEED_ARGV[2]) return true;
-    if (command === feedCommand(this)) return false;
-    // Keep the exact script we launched for future wrapper changes. For the original unversioned
-    // monitor or an adopted pane, reconstruct the complete command including this tab and root.
-    const revision = command.match(/ # orbit-activity-([a-f0-9]{1,8})$/)?.[1] || null;
-    return command === feedCommand(this, revision) || command === feedCommand(this, revision, "idle")
-      || (revision !== null && command === id.monitor);
-  }
-  upgradeFeed(cx) {
-    const id = this.owned.feed;
-    if (!id?.pane || !this.activityRevision || this.upgradingFeed || this.failedUpgrade === id) return;
-    const old = terminals().find(t => t.address === id.terminal);
-    if (!this.staleFeed(id, old)) return;
-    const eligible = () => {
-      if (!this.ready || this.building || this.restarting || this.restartPending || this.launching
-          || this.recovering || this.recoveringFeed || this.exiting || id !== this.owned.feed || !this.onScreen()) return;
-      const tab = this.inTab(), pane = this.feedOf(tab), lead = this.leadOf(tab);
-      if (!pane || pane.mod || !lead || lead.pane === id.pane || lead.terminal === id.terminal
-          || !this.headOf(tab, "feed") || tab.some(p => p.zoomed)) return;
-      const term = terminals().find(t => t.address === id.terminal);
-      return this.staleFeed(id, term) && sameArgv(term.argv, old.argv);
-    };
-    if (!eligible()) return;
-    const marker = id.upgrade || splitMarker("feed");
-    const argv = ["bash", "-c", feedCommand(this), marker];
-    const replacement = () => {
-      const matches = terminals().filter(t => localTerminal(t) && sameArgv(t.argv, argv));
-      const t = matches[0];
-      if (matches.length !== 1 || !Number.isFinite(t.created_ms) || !feedLabels(t, id.tab, marker)
-          || t.address === id.terminal || t.address === this.owned.lead?.terminal) return;
-      const pane = this.inTab().find(p => !p.mod && p.terminal === t.address);
-      // OSC 7501 state=clear leaves reported true. A new split with no report yet must wait.
-      const cleared = t.reported === true && t.status === null && !t.report && !pane?.app;
-      if (pane && pane.pane !== id.pane && (cleared || (t.report?.app || pane.app) === "orbit"))
-        return { tab: id.tab, marker, monitor: argv[2], pane: pane.pane, terminal: t.address, created: t.created_ms };
-    };
-    // A split may be published late, even after a reload. Never issue it twice for this identity.
-    if (id.upgrade && !replacement()) return;
-    this.upgradingFeed = true;
-    cx.spawn(async (cx) => {
-      const verified = async () => {
-        const r = await exec("hc", ["get", id.terminal, "--json"], { timeout: 500 });
-        const t = r.code === 0 && JSON.parse(r.stdout);
-        return this.staleFeed(id, t) && sameArgv(t.argv, old.argv)
-          && Number.isSafeInteger(t.pid) && t.pid > 0 && (old.pid == null || old.pid === t.pid)
-          && t.foreground?.pid === t.pid && sameArgv(t.foreground.argv, t.argv)
-          && (t.status === null || t.status?.app === "orbit");
-      };
-      try {
-        if (!id.upgrade) {
-          if (!await verified()) { this.failedUpgrade = id; return; }
-          if (!eligible()) return;
-          id.upgrade = marker;
-          localStorage.setItem("orbit.panes", JSON.stringify(this.owned));
-          // Split within the old pane, so removing that pane leaves its neighbours and borders intact.
-          const was = focused()?.pane;
-          run("pane.split", { pane: id.pane, direction: "right", argv });
-          // Herdr focuses the split before publishing its terminal. Wait at most one repair interval.
-          let fresh;
-          for (let i = 0; i < 15 && !fresh; i++) {
-            await cx.sleep(100);
-            fresh = replacement();
-          }
-          if (!fresh || !eligible()) return;
-          if (was && was !== id.pane && focused()?.pane === fresh.pane && this.inTab().some(p => p.pane === was))
-            run("pane.focus", { pane: was });
-        }
-        if (!await verified()) { this.failedUpgrade = id; return; }
-        const fresh = replacement();
-        if (!fresh || !eligible()) return;
-        this.owned.feed = fresh;
-        localStorage.setItem("orbit.panes", JSON.stringify(this.owned));
-        run("pane.close", { pane: id.pane });
-        // Keep the existing size. syncFeed will restore the selected dev and title on its next turn.
-        if (this.feedPane === id.pane) {
-          this.feedPane = fresh.pane;
-          this.feedShows = null;
-          delete this.live.shown;
-        }
-        this.feedCheck = 0;
-      } catch { this.failedUpgrade = id; }
-      finally { this.upgradingFeed = false; }
     });
   }
   headOf(tab, slot) { return tab.find((p) => p.mod === MOD && (p.name === HEAD[slot] || OLD_HEAD[slot].includes(p.name))); }
@@ -2060,83 +1922,20 @@ print(json.dumps([words, missing, os.environ.get("SHELL") or "bash"]))
     if (state) state.branch = branch;
   }
 
-  // The header requests a pick. Only main changes the pane and publishes what it actually shows.
+  // Open a dev terminal in Herdr's native peek overlay, or focus it if already attached in a pane.
   pickDev(terminal) {
-    setShared("orbit.pick", { space: this.space()?.id, terminal, at: Date.now() });
-  }
-  shownDev() {
-    const shown = live.get(this.space()?.id)?.shown;
-    return shown && this.inTab().some((p) => p.pane === shown.pane && p.terminal === shown.terminal)
-      ? shown.address : null;
-  }
-  chosen(devs) {
-    // Files visibility belongs to the main copy's localStorage. Files itself consumes the branch.
-    if (this.live?.review?.branch && !this.filesWanted()) this.setFilesWanted(true);
-    const attached = new Set(panes().map((p) => p.terminal));
-    const available = devs.filter((d) => !attached.has(d.address));
-    const req = shared("orbit.pick");
-    if (req?.at > this.pickAt) {
-      this.pickAt = req.at;
-      const here = !req.space || req.space === this.space()?.id;
-      if (here && (req.terminal === null || available.some((d) => d.address === req.terminal))) this.pick = req.terminal;
-    }
-    const picked = available.find((d) => d.address === this.pick);
-    if (!picked) this.pick = null;
-    return picked;
+    if (!terminal) return;
+    const state = live.get(this.spaceId);
+    if (state) state.picked = terminal;
+    if (panes().some((p) => p.terminal === terminal)) run("pane.focus", { terminal });
+    else run("terminal.peek", { terminal });
   }
 
-  // Called on screen by the layout builder OR the regular timer. One action per tick, returning true when settled.
-  // The bottom pane's nearest vertical resize border is always the one shared with the dev header.
-  syncFeed(cx) {
-    const tab = this.inTab(), feed = this.feedOf(tab);
-    if (this.live.shown && this.live.shown.pane !== feed?.pane) {
-      this.feedPane = null;
-      delete this.live.shown;
-      redraw();
-    }
-    if (!feed || !this.onScreen() || !this.headOf(tab, "feed")) {
-      if (!this.feedWanted()) this.pick = null;
-      return true;
-    }
-    const devs = this.devs(terminals()), pick = this.chosen(devs), addr = pick?.address ?? null;
-    if (this.feedPane !== feed.pane) {
-      this.feedPane = feed.pane;
-      this.feedSize = null;
-      this.feedShows = undefined; // unknown after a rebuild or reload, null means the pane's own terminal
-    }
-    const born = this.devSet && devs.some((d) => !this.devSet.has(d.address));
-    if (!this.devSet || born) this.poll(cx, devs);
-    this.devSet = new Set(devs.map((d) => d.address));
-    // Detach before shrinking so a running dev never gets the minimum-size terminal. On open, size first.
-    if ((!addr || this.feedSize === "detail") && addr !== this.feedShows) {
-      const was = focused()?.pane;
-      run("terminal.show", addr ? { pane: feed.pane, terminal: addr } : { pane: feed.pane });
-      // Only undo a synchronous focus jump. After this callback a click is indistinguishable from a jump.
-      if (was && was !== feed.pane && focused()?.pane === feed.pane && this.inTab().some((p) => p.pane === was))
-        run("pane.focus", { pane: was });
-      this.feedShows = addr;
-      if (addr) this.live.shown = { pane: feed.pane, terminal: feed.terminal, address: addr };
-      else delete this.live.shown;
-      redraw();
-      return false;
-    }
-    if (!addr && this.feedSize !== "overview") {
-      // Minimum first, then lifted a little so its title bar doesn't sit on the window's bottom edge.
-      const lift = this.feedSize === "overview-minimum";
-      run("pane.resize", { pane: feed.pane, direction: lift ? "up" : "down", px: lift ? STRIP_LIFT : 3000 });
-      this.feedSize = lift ? "overview" : "overview-minimum";
-      return false;
-    }
-    if (addr && this.feedSize !== "detail") {
-      const reset = this.feedSize !== "header-minimum";
-      // Leave room for the team header, the open card and Herdr’s pane title.
-      run("pane.resize", { pane: feed.pane, direction: reset ? "up" : "down", px: reset ? 3000 : Math.round(HEADER_INSET + CARD_H + paneHeader.height) });
-      this.feedSize = reset ? "header-minimum" : "detail";
-      return false;
-    }
-    const name = pick ? `${FEED} · ${cut(devLabel(pick, this.live.review?.cards), 60)}` : FEED;
-    if (feed.name !== name) run("pane.rename", { pane: feed.pane, name });
-    return true;
+  // Last clicked live dev in this space, so Inspector can follow its worktree once.
+  shownDev() {
+    const picked = live.get(this.spaceId)?.picked;
+    if (!picked) return null;
+    return this.devs(terminals()).some((d) => d.address === picked) ? picked : null;
   }
 
   // One orbit-status call for the lead and all live project devs, including those in the overview.
@@ -3024,7 +2823,7 @@ print(json.dumps([words, missing, os.environ.get("SHELL") or "bash"]))
     const firstLayout = t().length === 1;
     // Allow time for the terminal list to catch up with restored panes. An older layout may have
     // unmarked sessions. Automatic repair must not start a second lead next to one of those.
-    const missing = ["lead", ...(wantFeed ? ["feed"] : [])].filter((slot) => !this.ownedPane(t(), slot));
+    const missing = lead() ? [] : ["lead"];
     if (resizeOnly && (missing.length || this.legacyIssue)) return;
     const waiting = !force && missing.some((slot) => {
       const id = this.owned[slot];
@@ -3037,53 +2836,71 @@ print(json.dumps([words, missing, os.environ.get("SHELL") or "bash"]))
       return;
     }
     if (this.notice === unverified) this.notice = null;
-    const complete = lead() && head("lead") && Boolean(feed()) === wantFeed && Boolean(head("feed")) === wantFeed
+    const complete = lead() && head("lead") && !feed() && Boolean(head("feed")) === wantFeed
       && Boolean(files()) === want && localStorage.getItem("orbit.layout") === LAYOUT;
     // Leave missing panes and manual Files/Dev team closures to the normal repair timer.
     const shown = () => this.onScreen() && (!resizeOnly || !t().some((p) => p.zoomed));
     if (resizeOnly ? !complete || !shown() : complete && !force) return;
     const steps = [];
     const P = props() || {};
-    if (!resizeOnly) this.filesBirth = this.filesSeen = this.feedSeen = this.feedHeadSeen = null; // a build's own pane changes are not a manual close
-    if (!want && files()) steps.push(() => { const f = files(); if (f) run("pane.close", { pane: f.pane }); }, () => !files());
-    if (!wantFeed && head("feed")) steps.push(() => { const h = head("feed"); if (h) run("pane.close", { pane: h.pane }); }, () => !head("feed"));
-    if (!wantFeed && feed()) steps.push(() => { const f = feed(); if (f) run("pane.close", { pane: f.pane }); }, () => !feed());
-    const split = (slot, anchor, direction) => {
+    if (!resizeOnly) this.filesBirth = this.filesSeen = this.feedHeadSeen = null; // a build's own pane changes are not a manual close
+    // Retire any legacy pre-orbit-10 feed terminal pane on layout upgrade.
+    if (feed()) {
       steps.push(() => {
-        const pane = anchor(), marker = splitMarker(slot);
-        // An explicit Exit leaves the replacement shell waiting for Start lead.
-        const argv = slot === "feed" ? ["bash", "-c", feedCommand(this)] : this.afterExit?.folder === this.folder()
-          ? ["bash", "-c", 'exec "${SHELL:-bash}" -i'] : this.leadArgv();
-        // bash -c takes the following argument as $0. It survives in the core's original argv.
-        this.owned[slot] = { tab: me.tab, marker };
-        if (slot === "feed") this.owned.feed.monitor = argv[2];
-        localStorage.setItem("orbit.panes", JSON.stringify(this.owned));
-        run("pane.split", { direction, pane: pane.pane, argv: [...argv, marker] });
+        const f = feed();
+        if (f) run("pane.close", { pane: f.pane });
       }, () => {
-        const fresh = this.ownedPane(t(), slot);
-        if (!fresh) return false;
-        if (slot === "feed") run("pane.rename", { pane: fresh.pane, name: FEED });
+        if (feed()) return false;
+        if (this.owned?.feed) {
+          delete this.owned.feed;
+          localStorage.setItem("orbit.panes", JSON.stringify(this.owned));
+        }
         return true;
       });
-    };
+    }
+    if (!want && files()) steps.push(() => { const f = files(); if (f) run("pane.close", { pane: f.pane }); }, () => !files());
+    if (!wantFeed && head("feed")) steps.push(() => { const h = head("feed"); if (h) run("pane.close", { pane: h.pane }); }, () => !head("feed"));
     if (!lead()) {
-      if (head("lead")) split("lead", () => head("lead"), "down");
-      else if (feed()) {
-        split("lead", feed, "right");
-        steps.push(() => run("pane.swap", { pane: lead().pane, target: feed().pane }), null);
-      } else split("lead", () => me, "down");
+      const anchor = head("lead") ? () => head("lead") : () => me;
+      steps.push(() => {
+        const pane = anchor(), marker = splitMarker("lead");
+        // An explicit Exit leaves the replacement shell waiting for Start lead.
+        const argv = this.afterExit?.folder === this.folder()
+          ? ["bash", "-c", 'exec "${SHELL:-bash}" -i'] : this.leadArgv();
+        // bash -c takes the following argument as $0. It survives in the core's original argv.
+        this.owned.lead = { tab: me.tab, marker };
+        localStorage.setItem("orbit.panes", JSON.stringify(this.owned));
+        run("pane.split", { direction: "down", pane: pane.pane, argv: [...argv, marker] });
+      }, () => Boolean(this.ownedPane(t(), "lead")));
     }
-    if (wantFeed && !feed()) {
-      if (head("feed")) split("feed", () => head("feed"), "down");
-      else split("feed", lead, "right");
+    // Right-hand columns (Dev team, Files) sit full height under the bar: Lead | Dev team | Files.
+    // If adding the first right-hand column while Lead's header already sits above Lead, temporarily
+    // drop Lead's header so the new column splits full height under the bar, then restore Lead's header.
+    const hasTeamAfterClose = wantFeed && Boolean(head("feed"));
+    const hasFilesAfterClose = want && Boolean(files());
+    const needTeam = wantFeed && !hasTeamAfterClose;
+    const needFiles = want && !hasFilesAfterClose;
+    const dropLeadHead = Boolean(head("lead")) && (needTeam || needFiles) && !hasTeamAfterClose && !hasFilesAfterClose;
+    if (dropLeadHead) steps.push(() => { const h = head("lead"); if (h) run("pane.close", { pane: h.pane }); }, () => !head("lead"));
+    if (needTeam) {
+      const swapWithFiles = hasFilesAfterClose;
+      steps.push(() => {
+        this.headBirth = new Set(t().map((p) => p.pane));
+        const anchor = swapWithFiles ? files() : lead();
+        run("pane.split", { direction: "right", pane: anchor.pane, mod: MOD, props: { space: P.space, folder: this.folder(), part: "head", slot: "feed" } });
+      }, () => {
+        const fresh = t().find((p) => p.mod === MOD && !this.headBirth?.has(p.pane));
+        if (!fresh) return false;
+        run("pane.rename", { pane: fresh.pane, name: HEAD.feed });
+        this.headBirth = null;
+        this.swapping = fresh.pane;
+        return true;
+      }, ...(swapWithFiles ? [() => { const f = files(); if (f) run("pane.swap", { pane: this.swapping, target: f.pane }); }, null] : []));
     }
-    // Files column, right of the feed (or lead when Dev team is hidden) and full height under the bar.
-    const dropFeedHead = wantFeed && want && !files() && Boolean(head("feed"));
-    if (want && !files()) {
-      if (dropFeedHead) steps.push(() => { const h = head("feed"); if (h) run("pane.close", { pane: h.pane }); }, () => !head("feed"));
+    if (needFiles) {
       steps.push(() => {
         this.filesBirth = new Set(t().map((p) => p.pane));
-        run("pane.split", { direction: "right", pane: ((wantFeed && feed()) || lead()).pane, mod: MOD, props: { space: P.space, folder: this.folder(), part: "files" } });
+        run("pane.split", { direction: "right", pane: ((wantFeed && head("feed")) || lead()).pane, mod: MOD, props: { space: P.space, folder: this.folder(), part: "files" } });
       }, () => {
         const fresh = t().find((p) => p.mod === MOD && !this.filesBirth?.has(p.pane));
         if (!fresh) return false;
@@ -3092,24 +2909,23 @@ print(json.dumps([words, missing, os.environ.get("SHELL") or "bash"]))
         return true;
       });
     }
-    // Headers: split below their pane, named at once, then swapped above it.
-    for (const slot of ["lead", ...(wantFeed ? ["feed"] : [])]) {
-      if (head(slot) && !(slot === "feed" && dropFeedHead)) continue;
-      const under = slot === "lead" ? lead : feed;
+    // Lead header: split below lead, named at once, then swapped above it.
+    if (!head("lead") || dropLeadHead) {
       steps.push(() => {
         this.headBirth = new Set(t().map((p) => p.pane));
-        run("pane.split", { direction: "down", pane: under().pane, mod: MOD, props: { space: P.space, folder: this.folder(), part: "head", slot } });
+        run("pane.split", { direction: "down", pane: lead().pane, mod: MOD, props: { space: P.space, folder: this.folder(), part: "head", slot: "lead" } });
       }, () => {
         const fresh = t().find((p) => p.mod === MOD && !this.headBirth?.has(p.pane));
         if (!fresh) return false;
-        run("pane.rename", { pane: fresh.pane, name: HEAD[slot] });
+        run("pane.rename", { pane: fresh.pane, name: HEAD.lead });
         this.headBirth = null;
         this.swapping = fresh.pane;
         return true;
-      }, () => run("pane.swap", { pane: this.swapping, target: under().pane }), null);
+      }, () => run("pane.swap", { pane: this.swapping, target: lead().pane }), null);
     }
+    const quiet = Boolean(resizeOnly || (lead() && head("lead")));
     steps.push("shown",
-      () => { if (this.mine()?.zoomed) run("pane.zoom", { pane: me.pane }); }, null,
+      ...(this.mine()?.zoomed ? [() => { if (this.mine()?.zoomed) run("pane.zoom", { pane: me.pane }); }, null] : []),
       () => run("pane.resize", { pane: me.pane, direction: "up", px: 3000 }), null,
       () => run("pane.resize", { pane: me.pane, direction: "down", px: BAR }), null,
       () => run("pane.resize", { pane: lead().pane, direction: this.live.brief ? "down" : "up", px: 3000 }), null,
@@ -3117,20 +2933,21 @@ print(json.dumps([words, missing, os.environ.get("SHELL") or "bash"]))
       // Files: its only vertical border is its left one (never resize it vertically: its top border is the bar's).
       ...(want ? [() => { const f = files(); if (f) run("pane.resize", { pane: f.pane, direction: "right", px: 3000 }); }, null,
         () => { const f = files(); if (f) run("pane.resize", { pane: f.pane, direction: "left", px: FILES_W }); }, null] : []),
-      ...(wantFeed ? [() => { if (resizeOnly) this.feedSize = null; else this.feedPane = null; }, (cx) => this.syncFeed(cx),
-        (cx) => this.balance(cx, shown), () => !this.balancing] : []),
       () => {
         localStorage.setItem("orbit.layout", LAYOUT);
         const l = lead(), current = focused()?.pane;
         if (!this.live.brief && firstLayout && l && t().some((p) => p.pane === current && p.mod === MOD)) run("pane.focus", { pane: l.pane });
-      }, null);
-    const d = this.building = { at: Date.now(), i: 0, waiting: 0, n: steps.length, shownAt: steps.indexOf("shown") };
+      }, "done");
+    const d = this.building = { at: Date.now(), i: 0, waiting: 0, n: steps.length, shownAt: steps.indexOf("shown"), quiet };
     this.publishBuild(d, cx);
-    const task = cx.timer.every(150, (cx) => {
+    const finish = () => {
+      this.building = null; this.headBirth = null; this.filesBirth = null; task.cancel();
+      this.closeLoader();
+      cx.notify();
+    };
+    const task = cx.timer.every(BUILD_TICK, (cx) => {
       if (Date.now() - d.at > 60000 || !panes().some((p) => p.pane === me.pane) || d.i >= steps.length) {
-        this.building = null; this.headBirth = null; this.filesBirth = null; task.cancel();
-        this.closeLoader();
-        cx.notify(); return;
+        finish(); return;
       }
       // Pause even between a split and its rename. Keep the timeout budget for visible work.
       if (!shown()) {
@@ -3141,20 +2958,30 @@ print(json.dumps([words, missing, os.environ.get("SHELL") or "bash"]))
         return;
       }
       this.publishBuild(d, cx);
-      const st = steps[d.i];
-      if (st === "shown") {
+      if (steps[d.i] === "shown") {
         d.since ??= Date.now();
-        if (Date.now() - d.since >= 120) {
-          // A later window change during sizing still needs a pass once this build finishes.
-          this.measureWindow();
-          this.sizedFor = this.viewport;
-          d.i++;
-        }
-        return;
+        if (d.shownAt > 0 && Date.now() - d.since < BUILD_TICK) return;
+        // A later window change during sizing still needs a pass once this build finishes.
+        this.measureWindow();
+        this.sizedFor = this.viewport;
+        d.i++;
+        if (d.i >= steps.length) { finish(); return; }
+        this.publishBuild(d, cx);
       }
-      if (typeof st === "function" && !d.waiting) { st(cx); d.waiting = Date.now(); return; }
-      const until = steps[d.i + 1];
-      if (until === null ? Date.now() - d.waiting >= 80 : until(cx)) { d.i += 2; d.waiting = 0; }
+      if (d.waiting) {
+        const until = steps[d.i + 1];
+        if (!(until === null ? Date.now() - d.waiting >= BUILD_TICK : until(cx))) return;
+        d.i += 2;
+        d.waiting = 0;
+        if (d.i >= steps.length) { finish(); return; }
+        this.publishBuild(d, cx);
+      }
+      const st = steps[d.i];
+      if (typeof st === "function") {
+        st(cx);
+        if (steps[d.i + 1] === "done") { d.i += 2; finish(); return; }
+        d.waiting = Date.now();
+      }
     });
     this.openLoader(task, cx);
   }
@@ -3175,7 +3002,7 @@ print(json.dumps([words, missing, os.environ.get("SHELL") or "bash"]))
   }
   publishBuild(d, cx) {
     d.tick = Date.now();
-    const phase = d.i < d.shownAt ? "Creating panes" : this.balancing ? "Balancing columns" : "Sizing panes";
+    const phase = d.i < d.shownAt ? "Creating panes" : "Sizing panes";
     const expired = d.tick - d.at >= LOADER_MAX;
     if (d.progress === d.i && d.phase === phase && d.expired === expired) return;
     d.progress = d.i;
@@ -3214,45 +3041,6 @@ print(json.dumps([words, missing, os.environ.get("SHELL") or "bash"]))
       .child(div().text_size(12).text_color(t.dim).child(phase))
       .child(track);
   }
-  // Lead | feed at equal widths, measured in columns (hc get); only the lead's right border moves.
-  balance(cx, shown) {
-    const build = this.building;
-    this.balancing = true;
-    cx.spawn(async (cx) => {
-      const cols = async (addr) => {
-        if (!addr) return 0;
-        try {
-          const r = await exec("hc", ["get", addr, "--json"], { timeout: 3000 });
-          if (!shown()) return 0;
-          return JSON.parse(r.stdout || "{}").cols || 0;
-        } catch { return 0; }
-      };
-      try {
-        let perCol = 8, last = null;
-        if (!this.feedOf(this.inTab())) return;
-        for (let i = 0; i < 3; i++) {
-          await cx.sleep(120);
-          if (!shown()) break;
-          const tab = this.inTab(), c = this.leadOf(tab), s = this.feedOf(tab);
-          if (!c || !s) break;
-          const [cc, sc] = await Promise.all([cols(c.terminal), cols(this.feedShows || s.terminal)]);
-          if (!shown() || !cc || !sc || this.leadOf(this.inTab())?.terminal !== c.terminal) break;
-          if (last && cc !== last.cc) perCol = Math.min(20, Math.max(4, last.px / Math.abs(cc - last.cc)));
-          const diff = sc - cc;
-          if (Math.abs(diff) <= 2) break;
-          const px = Math.round((Math.abs(diff) / 2) * perCol);
-          run("pane.resize", { pane: c.pane, direction: diff > 0 ? "right" : "left", px });
-          last = { cc, px };
-        }
-      } finally {
-        // Repeat this step on return if the tab disappeared during sleep or hc get.
-        if (!shown()) build.waiting = 0;
-        this.balancing = false;
-        cx.notify();
-      }
-    });
-  }
-
   // After reaching the minimum, use the same second step for a layout pass and a tab switch.
   restoreLeadBorder(lead) {
     const brief = this.live.brief;
@@ -3368,8 +3156,7 @@ print(json.dumps([words, missing, os.environ.get("SHELL") or "bash"]))
       const saved = (JSON.parse(localStorage.getItem("orbit.feed") || "{}") || {})[this.folder()];
       if (typeof saved === "boolean") return saved;
     } catch {}
-    const t = this.inTab();
-    return Boolean(this.feedOf(t) || this.headOf(t, "feed"));
+    return Boolean(this.headOf(this.inTab(), "feed"));
   }
   setFeedWanted(v) {
     let all = {};
@@ -3378,12 +3165,7 @@ print(json.dumps([words, missing, os.environ.get("SHELL") or "bash"]))
     localStorage.setItem("orbit.feed", JSON.stringify(all));
   }
   toggleFeed(cx) {
-    const next = !this.feedWanted();
-    this.setFeedWanted(next);
-    if (!next) {
-      this.pick = this.feedPane = this.feedShows = null;
-      delete this.live.shown;
-    }
+    this.setFeedWanted(!this.feedWanted());
     if (!this.building) { this.builtAt = Date.now(); this.ensure(true, cx); } // else the 1500 ms check picks it up
     cx.notify();
   }
@@ -4180,7 +3962,7 @@ print(json.dumps([words, missing, os.environ.get("SHELL") or "bash"]))
 
   renderBar(t, cx) {
     if (this.exiting) return h_flex().size_full().items_center().px(12).text_color(t.ansi3).child("Exiting Orbit…");
-    if (this.building ? !this.building.expired : this.barAlone()) return this.renderLoader(t);
+    if (this.building ? !this.building.expired && !this.building.quiet : this.barAlone()) return this.renderLoader(t);
     const tab = this.inTab(), lead = this.leadOf(tab);
     // The pane list can still be incomplete while the window is hidden.
     if (!this.building && !this.builtAt && !lead && !this.legacyIssue && window()?.visible === false)
@@ -4225,16 +4007,10 @@ print(json.dumps([words, missing, os.environ.get("SHELL") or "bash"]))
   renderDevs(t, devs, status, team, roles, cx) {
     const root = v_flex().id("orbit-devs").size_full().min_h(0).overflow_hidden()
       .bg(t.panel).text_color(t.text).text_size(12).child(team);
-    const addr = this.shownDev();
     const cards = this.reviewState()?.cards;
     const running = cards?.root && TicketsPart.liveDevs(cards.root, devs, d => status?.[d.address]);
-    const draw = (dev, opened, taken) => this.devBanner(t, dev, status?.[dev.address], roles, opened,
+    const draw = (dev, taken) => this.devBanner(t, dev, status?.[dev.address], roles,
       this.devWork(dev, cards, running), cx, taken);
-    if (addr) {
-      // Keep Back available until the feed detaches, even if the terminal just exited.
-      const dev = devs.find(d => d.address === addr) || { address: addr, state: "exited" };
-      return root.child(v_flex().p(8).child(draw(dev, true)));
-    }
     const reviews = (cards?.reviews || []).filter(item => item.kind === "investigation" || item.ci
       || !TicketsPart.matchDev(item, running));
     const pending = (cards?.tasks || []).filter(item => item.pending && !TicketsPart.matchDev(item, running));
@@ -4258,7 +4034,7 @@ print(json.dumps([words, missing, os.environ.get("SHELL") or "bash"]))
         this.btn(t, "orbit-all-devs", "Show all", "Clear the engine filter", cx => { this.teamFilter = null; cx.notify(); }))
         : emptyState(t, "No dev running.", "Enter a first goal in the Tech lead terminal to get started."));
     }
-    for (const dev of visible) list.child(draw(dev, false, attached.has(dev.address)));
+    for (const dev of visible) list.child(draw(dev, attached.has(dev.address)));
     if (!filter) {
       for (const review of reviews) list.child(this.ticketCard(t, review, TicketsPart.matchDev(review, running),
         cards.tasks?.find(task => task.id === review.id)));
@@ -4375,21 +4151,21 @@ print(json.dumps([words, missing, os.environ.get("SHELL") or "bash"]))
       effort: effort || defaults.effort || "Default", modelSource, effortSource };
   }
 
-  devBanner(t, dev, st, roles, opened, { ticket, progress } = {}, cx, taken = false) {
-    const width = Math.min((this.headW ?? Infinity) - (opened ? 40 : 48), CARD_W);
+  devBanner(t, dev, st, roles, { ticket, progress } = {}, cx, taken = false) {
+    const width = Math.min((this.headW ?? Infinity) - 48, CARD_W);
     const engine = devEngine(dev, st);
     const cards = this.reviewState()?.cards, number = devNumber(dev, cards);
     const title = devLabel(dev, cards), slug = devSlug(dev);
     const state = paneStatus(stateOf(dev) || st?.state, st, ticket, dev.state);
     const key = `orbit-dev-${dev.address}`;
-    const selected = opened || (slug && cards?.selectedBranch === "orbit/" + slug);
-    const dense = this.denseTeam && !opened;
+    const selected = Boolean(slug && cards?.selectedBranch === "orbit/" + slug);
+    const dense = this.denseTeam;
     const root = card(t, selected).id(key).flex_none().px(12).py(8).gap(4).text_size(12)
       .when(dense, el => el.py(4).gap(2).line_height("16px"));
     const age = devAge(dev);
-    const tip = [title, age && `Time since start: ${age}`, taken ? "Already open in its own pane" : "Show terminal"];
-    if (!opened && !taken) hover(t, root.cursor_pointer(), this, key, t.hover, 12).on_click(() => this.pickDev(dev.address));
-    if (!opened) root.tooltip(tip.filter(Boolean).join("\n"));
+    const tip = [title, age && `Time since start: ${age}`, taken ? "Focus terminal" : "Peek terminal"];
+    hover(t, root.cursor_pointer(), this, key, t.hover, 12).on_click(() => this.pickDev(dev.address));
+    root.tooltip(tip.filter(Boolean).join("\n"));
     const caption = engine ? this.paneEngine(engine, st?.engine_name) : "Dev";
     const engineTip = engine && this.badgeTip(engine, st?.engine_name);
     const identity = agentTile(t, number, dense ? 32 : 36, { engine, caption }).when(engineTip, el => el.tooltip(engineTip));
@@ -4398,9 +4174,8 @@ print(json.dumps([words, missing, os.environ.get("SHELL") or "bash"]))
     root.child(this.taskLine(t, ticket?.id, ticket?.title || dev.labels?.[TASK] || dev.name || dev.address,
       dev.labels?.[PROJECT], dev.labels?.["orbit.slug"], dev.address, title));
     const row = bannerLine();
-    if (opened) row.child(this.btn(t, "orbit-back", "← Devs", "Back to all devs", () => this.pickDev(null)));
-    else row.child(div().min_w(0).truncate().text_color(t.secondary).font_semibold()
-      .child(taken ? "Terminal open" : number ? `Dev ${String(number).padStart(2, "0")} terminal ↗` : "Show terminal ↗"));
+    row.child(div().min_w(0).truncate().text_color(t.secondary).font_semibold()
+      .child(taken ? "Focus terminal ↗" : number ? `Dev ${String(number).padStart(2, "0")} terminal ↗` : "Peek terminal ↗"));
     if (slug) row.child(data(t, slug, 11).min_w(0).truncate().text_color(t.muted).tooltip(st?.place?.cwd || dev.cwd || slug));
     if (progress) row.child(this.devProgress(t, progress, state));
     if (age) row.child(data(t, age, 11).flex_none().text_color(t.muted).tooltip("Time since start"));

@@ -9,20 +9,19 @@ const source = readFileSync(new URL("../mods/orbit/main.js", import.meta.url), "
 
 // A restored tab. Herdr reports visibility, GPUI measures the entire window,
 // and the root size callback only knows the size of the bar pane.
-function host({ files = true, detail = false } = {}) {
+function host({ files = true, team = true } = {}) {
   const win = { visible: true }, viewport = { width: 1280, height: 820 };
   const tab = { id: "tab", active: true };
   const mod = (pane, name) => ({ tab: tab.id, pane, name, mod: "orbit" });
-  const panes = [mod("bar"), mod("a", "🧑‍💼 Tech Lead Dev"), mod("b", "🧑‍💻 Dev Team"),
-    { tab: tab.id, pane: "lead", terminal: "l" },
-    { tab: tab.id, pane: "feed", terminal: "f", name: detail ? "Orbit · Task" : "Orbit" }];
+  const panes = [mod("bar"), mod("a", "Tech lead"),
+    ...(team ? [mod("b", "Dev team")] : []),
+    { tab: tab.id, pane: "lead", terminal: "l" }];
   if (files) panes.push(mod("files", "Orbit files"));
-  const terms = ["l", "f"].map((address) => ({ address, state: "live", created_ms: 1, argv: [address] }));
-  if (detail) terms.push({ address: "d", state: "live", cwd: "/p",
-    labels: { "orbit.role": "dev", "orbit.task": "Task" } });
+  const terms = [{ address: "l", state: "live", created_ms: 1, argv: ["l"] }];
   const storage = {
-    "orbit.layout": "orbit-9", "orbit.files": JSON.stringify({ "/p": files }),
-    "orbit.panes": JSON.stringify({ lead: { marker: "l", tab: tab.id }, feed: { marker: "f", tab: tab.id } }),
+    "orbit.layout": "orbit-10", "orbit.files": JSON.stringify({ "/p": files }),
+    "orbit.feed": JSON.stringify({ "/p": team }),
+    "orbit.panes": JSON.stringify({ lead: { marker: "l", tab: tab.id } }),
   };
   let now = 10000, onSize;
   const timers = [], calls = [], tasks = [], measured = [];
@@ -58,9 +57,7 @@ function host({ files = true, detail = false } = {}) {
   });
   const view = new Orbit();
   view.init({}, cx);
-  // Settings and feed are settled. Run the real balancing task during sizing.
-  Object.assign(view, { ready: true, feedPane: "feed", feedSize: detail ? "detail" : "overview",
-    pick: detail ? "d" : null, feedShows: detail ? "d" : null, devSet: new Set(detail ? ["d"] : []) });
+  Object.assign(view, { ready: true, devSet: new Set() });
   cx.spawn = (fn) => tasks.push(fn(cx));
   function bar(width = 1000, height = 60) {
     onSize = null;
@@ -73,8 +70,8 @@ function host({ files = true, detail = false } = {}) {
     timers.find((t) => t.ms === 200).fn(cx);
   }
   async function step() {
-    now += 150;
-    timers.filter((t) => t.ms === 150 && !t.done).at(-1).fn(cx);
+    now += 40;
+    timers.filter((t) => t.ms === 40 && !t.done).at(-1).fn(cx);
     await Promise.all(tasks.splice(0));
   }
   async function finish() {
@@ -86,7 +83,7 @@ function host({ files = true, detail = false } = {}) {
     layout() { view.ensure(true, cx); } };
 }
 
-test("a move between screens debounces, sizes existing panes and balances the columns once", async () => {
+test("a move between screens debounces and quietly sizes existing panes without subprocess balance", async () => {
   const h = host();
   h.viewport.width = 1450;
   h.bar(1170);
@@ -96,26 +93,25 @@ test("a move between screens debounces, sizes existing panes and balances the co
   h.sample(100);
   assert.ok(!h.view.building);
   h.sample();
+  assert.equal(h.view.building?.quiet, true);
   await h.finish();
   assert.deepEqual(h.calls, [
     ["bar", "up", 3000], ["bar", "down", 44], ["lead", "up", 3000], ["lead", "down", 50],
-    ["files", "right", 3000], ["files", "left", 300], ["feed", "down", 3000], ["feed", "up", 12],
-    ["lead", "right", 40],
+    ["files", "right", 3000], ["files", "left", 300],
   ].map((args) => ["pane.resize", ...args]));
+  assert.deepEqual(h.measured, []);
   h.bar(1211, 90);
   h.sample(2000);
   assert.ok(!h.view.building);
 });
 
-test("a layout pass in Brief mode gives both attached terminals identical title strips", async () => {
+test("a layout pass in Brief mode collapses the lead terminal to a title strip without touching terminals", async () => {
   const h = host();
   h.view.live.brief = { root: "/p" };
   h.layout();
   await h.finish();
-  for (const slot of ["lead", "feed"]) {
-    const sizes = h.calls.filter(([, pane, direction]) => pane === slot && ["up", "down"].includes(direction));
-    assert.deepEqual(sizes, [["pane.resize", slot, "down", 3000], ["pane.resize", slot, "up", 12]]);
-  }
+  const sizes = h.calls.filter(([, pane, direction]) => pane === "lead" && ["up", "down"].includes(direction));
+  assert.deepEqual(sizes, [["pane.resize", "lead", "down", 3000], ["pane.resize", "lead", "up", 12]]);
   assert.ok(!h.calls.some(([cmd, pane]) => pane === "lead" && cmd.startsWith("terminal.")));
 });
 
@@ -149,15 +145,14 @@ test("pane and sidebar drags, small changes and a drag back below threshold leav
   assert.deepEqual(h.calls, []);
 });
 
-test("height alone triggers sizing with Files hidden and keeps the selected dev attached", async () => {
-  const h = host({ files: false, detail: true });
+test("height alone triggers sizing with Files hidden", async () => {
+  const h = host({ files: false });
   h.viewport.height -= 120;
   h.sample();
   h.sample(600);
   await h.finish();
   assert.ok(h.calls.every(([cmd, pane]) => cmd === "pane.resize" && pane !== "files"));
-  assert.deepEqual(h.calls.filter(([, pane]) => pane === "feed").map((a) => a.slice(2)), [["up", 3000], ["down", 198]]);
-  assert.ok(h.measured.some(([cmd, op, address]) => cmd === "hc" && op === "get" && address === "d"));
+  assert.deepEqual(h.measured, []);
 });
 
 test("wait for a visible, active and unzoomed tab, including during sizing", async () => {
@@ -185,19 +180,20 @@ test("wait for a visible, active and unzoomed tab, including during sizing", asy
   await h.finish();
 });
 
-test("switching tabs during the balance task defers the measurement until the tab returns", async () => {
+test("switching tabs mid-resize pauses sizing until the tab returns", async () => {
   const h = host();
   h.viewport.width += 200;
   h.bar();
   h.sample(600);
-  h.cx.sleep = async () => { h.tab.active = false; };
-  for (let i = 0; i < 80 && h.tab.active; i++) await h.step();
-  assert.equal(h.tab.active, false);
-  assert.deepEqual(h.measured, []);
-  h.cx.sleep = async () => {};
+  await h.step();
+  const count = h.calls.length;
+  assert.ok(count >= 1);
+  h.tab.active = false;
+  for (let i = 0; i < 5; i++) await h.step();
+  assert.equal(h.calls.length, count);
   h.tab.active = true;
   await h.finish();
-  assert.deepEqual(h.calls.at(-1), ["pane.resize", "lead", "right", 40]);
+  assert.deepEqual(h.calls.at(-1), ["pane.resize", "files", "left", 300]);
 });
 
 test("Layout absorbs an early change and a later one waits until the build ends", async () => {

@@ -99,7 +99,7 @@ test("a main copy born before its tab is published never takes the launcher's pa
   await h.drain();
   assert.equal(main.mine()?.pane, "bar");
   assert.equal(main.onScreen(), true);
-  for (let i = 0; i < 3; i++) { h.tick(150); await h.drain(); } // the first build starts, then its first split
+  for (let i = 0; i < 3; i++) { h.tick(40); await h.drain(); } // the first build starts, then its first split
   assert.ok(splits(h).length >= 1, "the lead pane is split off the real tab's bar");
   assert.equal(splits(h)[0][1].pane, "bar");
 });
