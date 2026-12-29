@@ -2,6 +2,11 @@
 
 Every push to main bumps the patch version; entries come from commit subjects.
 
+## [0.1.75] - 2026-12-29
+
+- Replace embedded feed terminal with standalone Dev team pane and native terminal.peek (e02134a)
+- Regenerate Orbit-banner-v3.png from Orbit-banner.svg (4df0a31)
+
 ## [0.1.74] - 2026-12-29
 
 - Streamline Orbit bar, opt-in Dev team/Files panes, and tighten UI density (3292279)
