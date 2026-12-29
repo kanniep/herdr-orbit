@@ -2,6 +2,23 @@
 
 Every push to main bumps the patch version; entries come from commit subjects.
 
+## [0.1.72] - 2026-12-29
+
+- Support Python <3.11 TOML parsing and surface RSI config errors (077f853)
+- Fix undefined t.bg and progressBar scale in RSI view (27d9b2a)
+- Load login/interactive shell env for Orbit lead and dev launches (f65dc56)
+- Switch repo URL to kanniep/herdr-orbit, add bootstrap installer and --update flag (4f61617)
+- Rename Director to Orbit (03ee135)
+- Remove unused social preview image (80857b1)
+- Replace logo with original cue-frame brand identity (ea43f06)
+- Update banner SVG mark (1da56b7)
+- Shorten README (5ff98d6)
+- Bust README banner cache with new asset name (f69da7b)
+- Replace logo with original clapperboard mark (8db46bd)
+- Remove stale screenshots and legacy image duplicates (a996ac0)
+- Document RSI, sawtooth isolation, and Pi-Bolt-only docs (17d65b1)
+- Add RSI native framework, sawtooth isolation, and Pi-Bolt-only refactor (22f7d21)
+
 ## [0.1.71] - 2026-12-23
 
 - Keep a successful turn when its log cannot be saved (c227810)
