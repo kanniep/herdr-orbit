@@ -2,6 +2,11 @@
 
 Every push to main bumps the patch version; entries come from commit subjects.
 
+## [0.1.80] - 2026-12-29
+
+- perf(board): back off the ticket CLI while a project has no tickets (abbddbd)
+- orbit: move to the next match on every fast F3 press (587dd37)
+
 ## [0.1.79] - 2026-12-29
 
 - orbit: memoize Herdr list reads per turn and cache repeated tool bytecode (c70c048)
