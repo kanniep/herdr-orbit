@@ -126,6 +126,17 @@ test("changing appearance recolors syntax without reopening the file or losing a
   await flush();
 });
 
+test("every F3 press moves to the next match, and one press delivered twice moves once", async t => {
+  const { open, cx } = fixture(t);
+  const editor = await open();
+  let moves = 0;
+  editor.command = () => { moves++; };
+  for (let i = 0; i < 5; i++) editor.key("find-next", cx, "window");
+  assert.equal(moves, 5);
+  for (let i = 0; i < 5; i++) { editor.key("find-prev", cx, "keys.json"); editor.key("find-prev", cx, "window"); }
+  assert.equal(moves, 10);
+});
+
 test("portable size check separates missing, command, permission, oversize and binary errors", async t => {
   const { open, file, controls } = fixture(t);
   assert.equal((await open(file + ".missing")).error, "File not found");
