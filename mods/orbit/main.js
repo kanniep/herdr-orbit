@@ -1380,6 +1380,43 @@ print(json.dumps([words, missing, os.environ.get("SHELL") or "bash"]))
         '    lead_path="$shims:$lead_path"', '  fi',
         `  printf '%s\\n' '#!/bin/sh' ${quote(`exec ${interpreter(name)} ${path} "$@"`)} > "$shims/${name}" && chmod 700 "$shims/${name}" || exit 1`, "fi");
     }
+    if (first) {
+      const leadEnvLoaderPy = [
+        "import json,os,re,shlex,signal,subprocess,sys,uuid",
+        "lead_path=sys.argv[1];prefix=int(sys.argv[2]);sh=os.environ.get('SHELL','').strip()",
+        "if os.environ.get('ORBIT_NO_SHELL_ENV')=='1' or not sh or not os.path.isabs(sh) or not os.access(sh,os.X_OK) or os.path.basename(sh) in ('nologin','false','true'):sys.exit(0)",
+        "tok=uuid.uuid4().hex;st=f'__ORBIT_ENV_{tok}_START__';en=f'__ORBIT_ENV_{tok}_END__'",
+        "probe=f'import json,os,sys;sys.stdout.write({st!r}+json.dumps(dict(os.environ))+{en!r})'",
+        "cmd=f'{shlex.quote(sys.executable)} -c {shlex.quote(probe)}'",
+        "try:p=subprocess.Popen([sh,'-ilc',cmd],stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,text=True,errors='replace',start_new_session=True)",
+        "except OSError:sys.exit(0)",
+        "try:out,_=p.communicate(timeout=3.0)",
+        "except subprocess.TimeoutExpired:",
+        "  try:os.killpg(p.pid,signal.SIGKILL)",
+        "  except OSError:p.kill()",
+        "  try:p.communicate(timeout=1.0)",
+        "  except subprocess.TimeoutExpired:pass",
+        "  sys.exit(0)",
+        "except OSError:sys.exit(0)",
+        "si=out.find(st);ei=out.find(en,si+len(st)) if si>=0 else -1",
+        "if p.returncode!=0 or si<0 or ei<0:sys.exit(0)",
+        "try:d=json.loads(out[si+len(st):ei])",
+        "except Exception:sys.exit(0)",
+        "if not isinstance(d,dict):sys.exit(0)",
+        "skip={'PWD','OLDPWD','SHLVL','_','TERM','COLORTERM','TERM_PROGRAM','TERM_PROGRAM_VERSION','SHELL','USER','LOGNAME','HOME','TMPDIR','HERDR_APP_HOME','HC_TERMINAL_ID','HC_SCOPE','HC_SESSION'}",
+        "pref=('ORBIT_','HC_','PI_SAWTOOTH_');sysp={'/usr/bin','/bin','/usr/sbin','/sbin'}",
+        "for k,v in d.items():",
+        "  if isinstance(k,str) and isinstance(v,str) and '\\0' not in v and k!='PATH' and k not in os.environ and k not in skip and not k.startswith(pref) and re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]*',k):print(f'export {k}={shlex.quote(v)}')",
+        "sp=d.get('PATH','')",
+        "if isinstance(sp,str) and sp:",
+        "  op=[x for x in lead_path.split(os.pathsep) if x];seen=set(op);np=[x for x in sp.split(os.pathsep) if x and x not in seen and not seen.add(x)]",
+        "  if np:",
+        "    at=next((i for i in range(min(prefix,len(op)),len(op)) if op[i] in sysp),len(op))",
+        "    print(f'lead_path={shlex.quote(os.pathsep.join(op[:at]+np+op[at:]))}')",
+      ].join("\n");
+      lines.push("lead_prefix=1; [[ -n ${shims:-} ]] && lead_prefix=2");
+      lines.push(`lead_env=$(python3 -c ${quote(leadEnvLoaderPy)} "$lead_path" "$lead_prefix" 2>/dev/null) && [[ -n $lead_env ]] && eval "$lead_env"`);
+    }
     lines.push(this.leadCommand(this.roles(), resume, stamp));
     const script = lines.join("\n");
     return ["bash", "-c", `${cd}\n${first ? `(\n${script}\n)\n${shell}` : script}`];

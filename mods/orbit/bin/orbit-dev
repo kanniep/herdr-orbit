@@ -88,6 +88,7 @@ import secrets
 import uuid
 import shlex
 import shutil
+import signal
 import stat
 import subprocess
 import sys
@@ -783,6 +784,123 @@ def labels_for(spec: DevSpec, task: str, root: str) -> list[str]:
         if value:
             out += ["--label", f"{key}={value}"]
     return out
+
+
+
+_SHELL_ENV_SKIP_BASENAMES = frozenset({"nologin", "false", "true"})
+_SHELL_ENV_PROTECTED = frozenset({
+    "PWD", "OLDPWD", "SHLVL", "_", "TERM", "COLORTERM", "TERM_PROGRAM",
+    "TERM_PROGRAM_VERSION", "SHELL", "USER", "LOGNAME", "HOME", "TMPDIR",
+    "HERDR_APP_HOME", "HC_TERMINAL_ID", "HC_SCOPE", "HC_SESSION",
+})
+_SHELL_ENV_PROTECTED_PREFIXES = ("ORBIT_", "HC_", "PI_SAWTOOTH_")
+_SHELL_ENV_SYSTEM_PATHS = frozenset({"/usr/bin", "/bin", "/usr/sbin", "/sbin"})
+_VALID_ENV_KEY = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+
+
+def _merge_path_entries(original: str, from_shell: str, prefix_count: int = 1) -> str:
+    """Keep leading tool/shim entries and any custom dirs ahead of new shell entries, which beat system dirs."""
+    orig_parts = [p for p in original.split(os.pathsep) if p]
+    shell_parts = [p for p in from_shell.split(os.pathsep) if p]
+    seen = set(orig_parts)
+    new_parts: list[str] = []
+    for part in shell_parts:
+        if part not in seen:
+            seen.add(part)
+            new_parts.append(part)
+    if not new_parts:
+        return original
+    insert_at = len(orig_parts)
+    for idx in range(min(prefix_count, len(orig_parts)), len(orig_parts)):
+        if orig_parts[idx] in _SHELL_ENV_SYSTEM_PATHS:
+            insert_at = idx
+            break
+    return os.pathsep.join(orig_parts[:insert_at] + new_parts + orig_parts[insert_at:])
+
+
+def _probe_login_shell_env(timeout: float = 3.0) -> dict[str, str]:
+    """Read exported environment variables from the user's login/interactive shell, ignoring banner output."""
+    if os.environ.get("ORBIT_NO_SHELL_ENV") == "1":
+        return {}
+    shell = os.environ.get("SHELL", "").strip()
+    if not shell or not os.path.isabs(shell) or not os.access(shell, os.X_OK):
+        return {}
+    if os.path.basename(shell) in _SHELL_ENV_SKIP_BASENAMES:
+        return {}
+    token = uuid.uuid4().hex
+    start = f"__ORBIT_ENV_{token}_START__"
+    end = f"__ORBIT_ENV_{token}_END__"
+    probe = f"import json,os,sys;sys.stdout.write({start!r}+json.dumps(dict(os.environ))+{end!r})"
+    cmd = f"{shlex.quote(sys.executable)} -c {shlex.quote(probe)}"
+    try:
+        proc = subprocess.Popen(
+            [shell, "-ilc", cmd],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+            errors="replace",
+            start_new_session=True,
+        )
+    except OSError:
+        return {}
+    try:
+        out, _ = proc.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except OSError:
+            proc.kill()
+        try:
+            proc.communicate(timeout=1.0)
+        except subprocess.TimeoutExpired:
+            pass
+        return {}
+    except OSError:
+        return {}
+    if proc.returncode != 0 or not out:
+        return {}
+    s_idx = out.find(start)
+    e_idx = out.find(end, s_idx + len(start)) if s_idx >= 0 else -1
+    if s_idx < 0 or e_idx < 0:
+        return {}
+    try:
+        data = json.loads(out[s_idx + len(start):e_idx])
+    except (ValueError, TypeError):
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    return {k: v for k, v in data.items() if isinstance(k, str) and isinstance(v, str) and "\0" not in v}
+
+
+def _env_key_importable(key: str, existing: dict[str, str]) -> bool:
+    return (
+        bool(_VALID_ENV_KEY.match(key))
+        and key != "PATH"
+        and key not in existing
+        and key not in _SHELL_ENV_PROTECTED
+        and not key.startswith(_SHELL_ENV_PROTECTED_PREFIXES)
+    )
+
+
+def load_shell_env(prefix_count: int = 1, timeout: float = 3.0) -> dict[str, str]:
+    """Merge missing env vars and PATH entries from the user's login/interactive shell into os.environ."""
+    loaded = _probe_login_shell_env(timeout=timeout)
+    if not loaded:
+        return {}
+    applied: dict[str, str] = {}
+    for key, value in loaded.items():
+        if _env_key_importable(key, os.environ):
+            os.environ[key] = value
+            applied[key] = value
+    shell_path = loaded.get("PATH", "")
+    if shell_path:
+        orig_path = os.environ.get("PATH", "")
+        merged = _merge_path_entries(orig_path, shell_path, prefix_count=prefix_count)
+        if merged != orig_path:
+            os.environ["PATH"] = merged
+            applied["PATH"] = merged
+    return applied
 
 
 def feed_exec(engine: str, argv: list[str]) -> None:
@@ -2272,6 +2390,7 @@ def cli():
     if len(sys.argv) > 3 and sys.argv[1] == "_feed":
         # hc run starts with the core's PATH. Make milestone commands available even with --no-bin.
         os.environ["PATH"] = str(Path(__file__).resolve().parent) + os.pathsep + os.environ.get("PATH", os.defpath)
+        load_shell_env(prefix_count=1)
         prepare_dev_sawtooth_env()
         feed_exec(sys.argv[2], sys.argv[3:])
     sys.exit(main())

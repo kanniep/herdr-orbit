@@ -129,6 +129,38 @@ print(json.dumps({"args":sys.argv[1:], "t":{"engine":"pi-bolt","session_id":"tes
 
 const flagValue = (args, flag) => args[args.indexOf(flag) + 1];
 
+
+test("Pi-Bolt initial lead launch loads missing env vars and PATH from login shell", async (t) => {
+  const f = fixture(t), v = f.view();
+  const fakeShell = f.env.HOME + "/fake-zsh";
+  writeFileSync(fakeShell, `#!/usr/bin/env bash
+echo "noisy oh-my-zsh banner"
+export HWC_API_KEY="lead-secret"
+export OVERRIDE_ME="from-shell"
+export ORBIT_BLOCKED="from-shell"
+export PATH="/opt/homebrew/bin:/Users/test/.local/bin:/usr/bin:/bin"
+eval "$2"
+echo "trailing noise"
+`, { mode: 0o755 });
+  f.env.SHELL = fakeShell;
+  f.env.OVERRIDE_ME = "caller-wins";
+  f.env.PATH = f.env.HOME + ":/usr/bin:/bin";
+  f.save({ lead: {} });
+  assert.ok(await v.loadSettings(), v.settingsError);
+  await v.loadPrompts();
+  f.ok(...v.leadArgv());
+  const rec = f.records().at(-1);
+  assert.equal(rec.env.HWC_API_KEY, "lead-secret");
+  assert.equal(rec.env.OVERRIDE_ME, "caller-wins");
+  assert.equal(rec.env.ORBIT_BLOCKED, undefined);
+  const parts = rec.env.PATH.split(":");
+  const binIdx = parts.indexOf(f.mod + "/bin");
+  assert.ok(binIdx === 0 || binIdx === 1, "orbit bin must stay ahead of user/system PATH");
+  assert.ok(parts.indexOf(f.env.HOME) < parts.indexOf("/opt/homebrew/bin"));
+  assert.ok(parts.indexOf("/opt/homebrew/bin") < parts.indexOf("/usr/bin"));
+  assert.ok(parts.includes("/Users/test/.local/bin"));
+});
+
 test("Pi-Bolt lead launch carries flags, model, thinking and the minimal prompt", async (t) => {
   const f = fixture(t), v = f.view();
   f.save({ lead: { model: "some-model", effort: "high" } });
