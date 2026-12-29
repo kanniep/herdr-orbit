@@ -45,8 +45,18 @@ The lead and each dev use separate Pi-Bolt sessions, so parallel work can consum
 
 ### 1. Install
 
+One-liner (clones to `~/.local/share/herdr-orbit` so self-updates work; re-run to update):
+
 ```bash
-git clone https://github.com/leo-kling/herdr-orbit.git
+curl -fsSL https://raw.githubusercontent.com/kanniep/herdr-orbit/main/scripts/bootstrap.sh | bash
+```
+
+Forward `install.sh` flags after `--` (e.g. `| bash -s -- --with-sawtooth`). Set `ORBIT_DIR`, `ORBIT_REPO` or `ORBIT_REF` to override defaults.
+
+Or clone manually:
+
+```bash
+git clone https://github.com/kanniep/herdr-orbit.git
 cd herdr-orbit
 ./install.sh
 ```
@@ -107,7 +117,7 @@ CLI: `orbit-rsi init | lint | preflight | run | status | report | dashboard | st
 
 ### Settings, memory and exit
 
-**Settings** opens from the bar, **⋯** or the lead ⚙. **Accent color** and **Orbit layout** apply globally; agent settings, **Project tag** and **Auto issue** apply per project. Set model/effort (`pi-bolt --list-models`), **Wake on events**, **Integration**, dev model/effort and **Max concurrent devs**. **Save** keeps the lead running; **Save and restart lead** restarts it when idle. A launcher warning means a script or mise task dropped arguments; forward them with `exec pi-bolt "$@"`. **Auto issue** is off by default and can file filtered public reports to [Orbit’s issue tracker](https://github.com/leo-kling/herdr-orbit/issues) using `gh`.
+**Settings** opens from the bar, **⋯** or the lead ⚙. **Accent color** and **Orbit layout** apply globally; agent settings, **Project tag** and **Auto issue** apply per project. Set model/effort (`pi-bolt --list-models`), **Wake on events**, **Integration**, dev model/effort and **Max concurrent devs**. **Save** keeps the lead running; **Save and restart lead** restarts it when idle. A launcher warning means a script or mise task dropped arguments; forward them with `exec pi-bolt "$@"`. **Auto issue** is off by default and can file filtered public reports to [Orbit’s issue tracker](https://github.com/kanniep/herdr-orbit/issues) using `gh`.
 
 **Exit** via **⋯ → Exit** lists running agents and worktrees with uncommitted or unmerged changes. Worktrees, branches, tickets, decisions, runs, `learned.md` and settings remain; active dev tickets move to **review** with a **Dev stopped** comment. Reopen in the folder and click **Start lead** to resume.
 
@@ -138,7 +148,7 @@ Installed before the project was called Orbit? Follow [the upgrade guide](docs/U
 
 Orbit checks for releases after startup and hourly. When **Update to v…** appears, commit or stash tracked changes and click it; hover for release notes. The button fetches upstream, advances the clone and reinstalls with saved options, waiting for other installations and pending messages. Updating leaves agents running; click **Restart lead** when idle for a new startup prompt.
 
-**Copy installs** swap mod and playbook directories after verifying files; if the filesystem cannot swap, the update stays staged while sessions run or status is unclear. `./install.sh --rollback` restores the previous copy after checking for later edits. **Linked installs** defer a pull while a lead or dev is busy, a notification is pending or status is unclear. **Lead outdated** / **Lead hasn't read the playbook** badges send one idle reminder; click for **Tell it to re-read** or **Restart lead**. Versions before 0.1.3 update by hand with `git pull --ff-only && ./install.sh`.
+**Copy installs** swap mod and playbook directories after verifying files; if the filesystem cannot swap, the update stays staged while sessions run or status is unclear. `./install.sh --rollback` restores the previous copy after checking for later edits. **Linked installs** defer a pull while a lead or dev is busy, a notification is pending or status is unclear. **Lead outdated** / **Lead hasn't read the playbook** badges send one idle reminder; click for **Tell it to re-read** or **Restart lead**. From the command line, run `orbit-update apply` (or `./install.sh --update` from your clone) to fast-forward and reinstall with saved options; run `orbit-update check --max-age 0` to check first. Versions before 0.1.3 update by hand with `git pull --ff-only && ./install.sh`.
 
 <details>
 <summary>Install locations, backups and automatic updates</summary>

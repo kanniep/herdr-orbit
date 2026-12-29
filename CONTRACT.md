@@ -635,7 +635,7 @@ argument values or project data enter a crash report. The mod supplies a fixed s
 exception kind.
 
 A detached worker uses the existing github.com login through noninteractive `gh`. It searches
-open and closed issues by versioned fingerprint before posting to `leo-kling/herdr-orbit`.
+open and closed issues by versioned fingerprint before posting to `kanniep/herdr-orbit`.
 Search failures never authorize a post. The private, atomic 0600 `issue-queue.json` holds at
 most 20 pending reports plus sent fingerprints and the rolling 24-hour limit of three posts
 across the installation. Each pending entry pairs the report with a local hash of the main

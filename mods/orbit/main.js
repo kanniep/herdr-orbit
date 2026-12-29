@@ -4475,7 +4475,7 @@ print(json.dumps([words, missing, os.environ.get("SHELL") or "bash"]))
     const status = checked !== this.issueSaved && this.issueSaved != null
       ? checked ? "Enable on save" : "Clear queue on save"
       : this.issueStatus || (checked ? "Checking GitHub…" : "Off");
-    const tip = "For this project only. Posts public issues to leo-kling/herdr-orbit from your GitHub account. "
+    const tip = "For this project only. Posts public issues to kanniep/herdr-orbit from your GitHub account. "
       + "Includes versions, OS, engine, command, error type and Orbit stack frames or a filtered lead description. "
       + "Turning off clears this project’s pending reports.";
     return h_flex().id("s-issue-row").items_center().gap(10).flex_wrap().tooltip(tip)

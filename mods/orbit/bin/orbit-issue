@@ -23,7 +23,7 @@ import time
 import unicodedata
 from urllib.parse import urlencode
 
-REPO = "leo-kling/herdr-orbit"
+REPO = "kanniep/herdr-orbit"
 HOME = Path(os.environ.get("HERDR_APP_HOME") or Path.home() / ".config/herdr-app")
 DATA = HOME / "data/orbit"
 CONFIG = DATA / "auto-issue.json"
@@ -364,7 +364,7 @@ def lead_text(root, values):
     for value in values:
         text = unicodedata.normalize("NFKC", value).strip()
         # One printable line, rendered as indented code. No links except the exact repository.
-        probe = re.sub(r"(?<!\S)https://github\.com/leo-kling/herdr-orbit/?(?=\s|$)", "", text)
+        probe = re.sub(r"(?<!\S)https://github\.com/kanniep/herdr-orbit/?(?=\s|$)", "", text)
         if (len(value) > 240 or len(text) > 240 or not value.isprintable() or not text.isprintable()
                 or not tokens(text)):
             raise UnsafeText("expected a single printable line of 1–240 characters")

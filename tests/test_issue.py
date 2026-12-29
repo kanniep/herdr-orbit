@@ -31,12 +31,12 @@ if endpoint == "user":
     if mode != "unknown":
         print("X-OAuth-Scopes:", "read:user" if mode == "scope" else "public_repo, read:user")
     print("42")
-elif endpoint == "repos/leo-kling/herdr-orbit":
+elif endpoint == "repos/kanniep/herdr-orbit":
     print(json.dumps(dict(full_name=endpoint[6:], has_issues=mode != "disabled")))
 elif endpoint.startswith("search/issues?"):
     assert "is%3Aissue" in endpoint and "is%3Aopen" not in endpoint
     print(json.dumps(dict(total_count=int(mode == "duplicate"), incomplete_results=mode == "incomplete")))
-elif endpoint == "repos/leo-kling/herdr-orbit/issues":
+elif endpoint == "repos/kanniep/herdr-orbit/issues":
     assert sys.argv[5:] == ["--method", "POST", "--input", "-"]
     if mode == "forbidden":
         sys.exit("HTTP 403")
@@ -144,7 +144,7 @@ def test_off_and_sandbox_skip_even_with_valid_login(app):
 
 @pytest.mark.parametrize("text", [
     "File /tmp/example", "~/example", "C:\\private", "demo@example.invalid", "@someone", "https://example.invalid",
-    "https://github.com/leo-kling/herdr-orbit.evil", "github_pat_fixture", "ghp_fixture", "sk-fakevalue",
+    "https://github.com/kanniep/herdr-orbit.evil", "github_pat_fixture", "ghp_fixture", "sk-fakevalue",
     "Bearer abcdef", "a" * 241, "SAMPLE project", "Hidden-Branch", "hidden **feature**", "fake-dev",
     "sample-slug", "watched-dev", "Body\n# heading", "／tmp／example", "＠someone",
 ])
@@ -240,9 +240,9 @@ def test_non_git_project_keeps_its_name_private_and_accepts_the_public_repo(app)
     app.project.mkdir()
     app.enable()
     app.report("Broken in standalone", code=2)
-    app.report("See https://github.com/leo-kling/herdr-orbit")
+    app.report("See https://github.com/kanniep/herdr-orbit")
     post, = app.posted(1)
-    assert "    See https://github.com/leo-kling/herdr-orbit" in post["body"]
+    assert "    See https://github.com/kanniep/herdr-orbit" in post["body"]
 
 
 def test_missing_cli_offline_queued_then_public_post_and_no_duplicates(app):

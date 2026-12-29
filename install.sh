@@ -7,7 +7,7 @@ usage() {
 Usage: ./install.sh [--link] [--no-bin] [--hooks | --no-hooks] [--backup] [--with-sawtooth]
        ./install.sh --upgrade [--session NAME]
        ./install.sh --migrate --session NAME
-       ./install.sh --check | --rollback | --uninstall | --help
+       ./install.sh --update | --check | --rollback | --uninstall | --help
 
   (no option)     copy the mod, orbit-* tools and playbooks
   --link          symlink for development and install the clone's README commit-msg hook
@@ -17,6 +17,7 @@ Usage: ./install.sh [--link] [--no-bin] [--hooks | --no-hooks] [--backup] [--wit
   --no-hooks      turn auto-update off for this checkout (and restore the Git hooks it wrapped)
   --backup        move existing paths Orbit did not install to data/orbit/backup/ instead of refusing
   --with-sawtooth install pi-sawtooth in Pi-Bolt, disable stock compaction, and run pi-bolt compile
+  --update        fast-forward the installed clone and reinstall with saved options (orbit-update apply)
   --check         check the mod with herdr-app and verify the Orbit commands and playbooks
   --upgrade     check the previous installation, show the plan and ask before migrating
   --rollback    restore the previous verified copy or undo the namespace migration
@@ -39,6 +40,7 @@ for arg in "$@"; do
       action="${arg#--}"
       shift
       break ;;  # The migration helper parses the remaining arguments.
+    --update) [[ $arg = "$1" && $# -eq 1 ]] || { usage >&2; exit 1; }; action=update ;;
     --link|copy) mode="$arg" ;;
     --check) action=check ;;
     --rollback) action=rollback ;;
@@ -63,13 +65,13 @@ for var in herdr bin; do [[ ${!var} = /* ]] || printf -v "$var" '%s/%s' "$PWD" "
 missing=()
 need() { command -v "$1" >/dev/null 2>&1 || missing+=("$1: $2"); }
 if [[ $action = install || $action = check ]]; then need herdr-app "install Herdr first"; fi
-if [[ $action = install || $action = uninstall || $action = rollback ]]; then
+if [[ $action = install || $action = update || $action = uninstall || $action = rollback ]]; then
   need python3 "Python 3.9 or newer"
   if command -v python3 >/dev/null 2>&1 && ! python3 -c 'import sys; sys.exit(sys.version_info < (3, 9))' 2>/dev/null; then
     missing+=("python3: $(python3 -V 2>&1 || true) is too old, Orbit needs Python 3.9 or newer")
   fi
 fi
-if [[ $action = install || $action = upgrade || $action = migrate ]]; then
+if [[ $action = install || $action = update || $action = upgrade || $action = migrate ]]; then
   git_required="Orbit needs Git 2.31 or later"
   need git "$git_required for Git worktrees"
   if command -v git >/dev/null 2>&1; then
@@ -114,6 +116,8 @@ if [ "$action" = upgrade ]; then
   exec python3 -I migration/guide.py --fetch "$@"
 elif [ "$action" = migrate ]; then
   exec python3 -B "$here/migration/upgrade.py" --activate "$@"
+elif [ "$action" = update ]; then
+  exec python3 -B "$here/mods/orbit/bin/orbit-update" apply
 fi
 
 if [ "$action" != check ]; then
