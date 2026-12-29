@@ -5,9 +5,11 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
+import { once } from "../mods/orbit/orbit.js";
+import { stripLauncher } from "./launcher.js";
 
-const source = readFileSync(new URL("../mods/orbit/main.js", import.meta.url), "utf8")
-  .replace(/^import .*$/gm, "").replace("export default class", "class");
+const source = stripLauncher(readFileSync(new URL("../mods/orbit/main.js", import.meta.url), "utf8")
+  .replace(/^import .*$/gm, "").replace("export default class", "class"));
 const space = { space: "s", folder: "/project" };
 
 test("the palette opens a single Orbit tab under the installed mod id", () => {
@@ -58,8 +60,8 @@ function host() {
     async sleep(ms) { h.now += ms; },
   };
   const { Orbit } = vm.runInNewContext(source + "\n({ Orbit })", {
-    View: class {}, checking: () => false, props: () => h.props,
-    spaces: () => h.spaces, terminals: () => [], panes: () => h.panes, focused: () => h.focus,
+    View: class {}, once, checking: () => false, props: () => h.props,
+    rawSpaces: () => h.spaces, rawTerminals: () => [], rawPanes: () => h.panes, focused: () => h.focus,
     window: () => ({ visible: true }), Date: { now: () => h.now }, redraw() {},
     home: () => "/home/test", appHome: () => "/app",
     shared: (k) => shared[k], setShared(k, v) { shared[k] = v; },
@@ -112,6 +114,7 @@ test("a bar whose pane has gone is forgotten, and the tab's own pane is found ag
   h.publish();
   h.spaces[0].tabs = h.spaces[0].tabs.filter((t) => t.id !== "launch");
   h.panes = h.panes.filter((p) => p.tab !== "launch");
+  await null; // another turn
   assert.equal(main.mine()?.pane, "bar");
   await h.drain();
   assert.equal(main.onScreen(), true);

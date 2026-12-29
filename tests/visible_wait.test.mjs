@@ -1,11 +1,12 @@
 import test from "node:test";
 import { orbitHost } from "./orbit-host.js";
+import { stripLauncher } from "./launcher.js";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
 
-const source = readFileSync(new URL("../mods/orbit/main.js", import.meta.url), "utf8")
-  .replace(/^import .*$/gm, "").replace("export default class", "class");
+const source = stripLauncher(readFileSync(new URL("../mods/orbit/main.js", import.meta.url), "utf8")
+  .replace(/^import .*$/gm, "").replace("export default class", "class"));
 const waiting = "Waiting for this window to be on screen to set up Orbit…";
 
 function host() {
@@ -31,8 +32,8 @@ function host() {
   }
   const Orbit = vm.runInNewContext(source + "\nOrbit", {
     View: class {}, checking: () => false, props: () => ({ space: "s", folder: "/project" }),
-    spaces: () => [{ id: "s", active: true, tabs: [tab] }], window: () => win,
-    panes: () => panes, terminals: () => terms, Date: { now: () => now },
+    rawSpaces: () => [{ id: "s", active: true, tabs: [tab] }], window: () => win,
+    rawPanes: () => panes, rawTerminals: () => terms, Date: { now: () => now },
     ...orbitHost(element), div: element, h_flex: element, v_flex: element, image: element, Popover: { new: element },
     shared() {}, localStorage: { getItem() {}, setItem() {} },
     run(cmd, args) { calls.push([cmd, args]); },

@@ -8,12 +8,14 @@
 // goes to a line ("42" or "42:7"), Esc closes the bar (the bar's on_key_down: the Editor keeps its own Esc).
 // Files over 1 MB and binary files are refused: readTextFile stops at 1 MiB and saving a cut file would lose data.
 import { badge, button, smallButton, data, orbitMark, initControls, releaseControls } from "./components.js";
-import { radius } from "./orbit.js";
+import { once, radius } from "./orbit.js";
 import { orbitTheme } from "./theme.js";
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex, Editor, EditorState, Input, InputState } from "gpui-base";
-import { exec, props, readTextFile, writeTextFile, watchFolder, settings, shared, setShared, terminals, home, appHome, nextCommand, openOverlay, closeOverlay, window } from "herdr";
+import { exec, props, readTextFile, writeTextFile, watchFolder, settings, shared, setShared, terminals as rawTerminals, home, appHome, nextCommand, openOverlay, closeOverlay, window } from "herdr";
 import { READ, parseWorktrees, devWorktree } from "./gitstat.js";
+
+const terminals = () => once(rawTerminals);
 
 const REG = Symbol.for("orbit.editor");
 const WRAP = "orbit.editor.wrap"; // shared: soft wrap, kept across files and restarts

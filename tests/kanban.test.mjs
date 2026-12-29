@@ -194,7 +194,7 @@ function host() {
     Input: { new: element }, NumberInput: { new: element }, Textarea: { new: element }, appHome: () => "/app",
     Radio: { new: id => element().id(id) }, Popup: { new: element }, Select: { new: element },
     ScrollHandle: { new: () => ({ offset: () => ({ x: 0, y: 0 }), scroll_to_item: i => jumps.push(i), release() {} }) },
-    settings: () => ({ zoom: h.zoom }), terminals: () => h.terminals,
+    settings: () => ({ zoom: h.zoom }), rawTerminals: () => h.terminals,
     Date: class extends Date { static now() { return h.now; } },
     localStorage: { getItem: key => storage.get(key), setItem: (key, value) => storage.set(key, value) },
     async exec(cmd, args) {

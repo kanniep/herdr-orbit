@@ -13,6 +13,18 @@ export const radius = Object.freeze({ action: 6, card: 10, panel: 12, dialog: 16
 export const motionMs = Object.freeze({ hover: 120, view: 160, drawer: 220, move: 260, confirm: 320, activityCycle: 1650 });
 export const easing = Object.freeze([0.2, 0.8, 0.2, 1]);
 
+// Herdr rebuilds its list objects on every call, and one timer turn asks for the same
+// list many times. Read each source once per turn; the cache clears on the next
+// microtask, so a later turn always sees fresh state. Keyed by the reader function,
+// so modules sharing a herdr export share one read.
+const seen = new Map();
+export const forget = () => seen.clear();
+export function once(read) {
+  if (!seen.size) Promise.resolve().then(forget);
+  if (!seen.has(read)) seen.set(read, read());
+  return seen.get(read);
+}
+
 function tokens(c, reducedMotion, swatch = defaultAccent) {
   const isLight = c === light, custom = swatch !== defaultAccent;
   const action = custom ? actionColor(swatch, c) : c.action;

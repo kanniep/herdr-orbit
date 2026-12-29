@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import * as accent from "../mods/orbit/accent.js";
-import { palette } from "../mods/orbit/orbit.js";
+import { once, palette } from "../mods/orbit/orbit.js";
 
 test("the D follows registered owners and pinned terminals only, even after renames or address reuse", async () => {
   const code = readFileSync(new URL("../mods/orbit/layout.js", import.meta.url), "utf8")
@@ -21,8 +21,8 @@ test("the D follows registered owners and pinned terminals only, even after rena
     return element();
   } });
   const { picture, registerBar, syncTabs } = vm.runInNewContext(code + "\n({ picture, registerBar, syncTabs })", {
-    ...accent, div: element, svg: element, appHome: () => "/app",
-    shared: key => key === "orbit.accent" ? color : null, setShared() {}, terminals: () => terms,
+    ...accent, once, div: element, svg: element, appHome: () => "/app",
+    shared: key => key === "orbit.accent" ? color : null, setShared() {}, rawTerminals: () => terms,
     exec: async () => ({ code: 0, stdout: JSON.stringify(owners) }),
   });
   const pin = p => ({ ...p, marker: "pin", created: 10 });

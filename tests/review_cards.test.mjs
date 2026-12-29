@@ -2,14 +2,15 @@
 import { palette } from "../mods/orbit/orbit.js";
 import test from "node:test";
 import { orbitHost } from "./orbit-host.js";
+import { stripLauncher } from "./launcher.js";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import * as terms from "../mods/orbit/terms.js";
 import * as git from "../mods/orbit/gitstat.js";
 
 function load(name, result, imports) {
-  const source = readFileSync(new URL("../mods/orbit/" + name + ".js", import.meta.url), "utf8")
-    .replace(/^import .*$/gm, "").replace(/^export (default )?/gm, "");
+  const source = stripLauncher(readFileSync(new URL("../mods/orbit/" + name + ".js", import.meta.url), "utf8")
+    .replace(/^import .*$/gm, "").replace(/^export (default )?/gm, ""));
   return Function(...Object.keys(imports), source + "\nreturn " + result)(...Object.values(imports));
 }
 
@@ -72,8 +73,8 @@ function host() {
     ...terms, openEditor: (path, ctx) => { h.editor = { path, ctx }; },
     View: class {}, image: element, svg: element, div: element, h_flex: element, v_flex: element,
     props: () => h.dialogProps || ({ space: "s", folder: "/repo/sub", part: "head", slot: "feed" }),
-    spaces: () => [{ id: "s", active: true, tabs: [{ id: "tab", active: true }] }],
-    panes: () => h.panes, terminals: () => h.terms,
+    rawSpaces: () => [{ id: "s", active: true, tabs: [{ id: "tab", active: true }] }],
+    rawPanes: () => h.panes, rawTerminals: () => h.terms,
     run(cmd, args) { h.runs.push([cmd, args]); },
     window: () => ({ visible: true }), checking: () => false, appHome: () => "/app",
     shared: key => shared.get(key), setShared: (key, value) => shared.set(key, value),

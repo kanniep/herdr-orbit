@@ -1,6 +1,7 @@
 // node --test tests/test_panes.mjs — real mod callbacks with a fake clock and no Herdr or hc process.
 import test from "node:test";
 import { orbitHost } from "./orbit-host.js";
+import { stripLauncher } from "./launcher.js";
 import { palette } from "../mods/orbit/orbit.js";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -9,8 +10,8 @@ import * as terms from "../mods/orbit/terms.js";
 import * as git from "../mods/orbit/gitstat.js";
 import * as rsiLogic from "../mods/orbit/rsi_logic.js";
 
-const source = readFileSync(new URL("../mods/orbit/main.js", import.meta.url), "utf8")
-  .replace(/^import .*$/gm, "").replace("export default class", "class");
+const source = stripLauncher(readFileSync(new URL("../mods/orbit/main.js", import.meta.url), "utf8")
+  .replace(/^import .*$/gm, "").replace("export default class", "class"));
 const engine = { key: "pi-bolt", shell: false }, shell = { key: "shell", shell: true };
 const ui = { ...palette("dark", true), action: "blue", accent: "blue", attention: "yellow", ansi3: "yellow",
   stroke: "gray", border: "gray", selected: "filled", hover: "highlight" };
@@ -106,7 +107,7 @@ function host() {
     knownAgents() { return h.agents?.() ?? Promise.reject(Error("offline")); },
     openOverlay(options) { h.overlay = options; },
     View: class {}, checking: () => h.checking ?? false, props: () => h.props,
-    spaces: () => h.spaces, terminals: () => h.terms, panes: () => h.panes, focused: () => h.focus,
+    rawSpaces: () => h.spaces, rawTerminals: () => h.terms, rawPanes: () => h.panes, focused: () => h.focus,
     ...orbitHost(element, k => shared[k]), settings: () => ({ zoom: h.zoom }), window: () => ({ visible: h.visible ?? true }), Date: class extends Date { static now() { return h.now; } },
     home: () => "/home/test", appHome: () => "/app",
     shared: (k) => shared[k], setShared(k, v) { published.push([k, v]); shared[k] = v; },
@@ -521,9 +522,11 @@ test("restart needs 1.5 s of consecutive idle/done observations of the same turn
   }
   term.status = "done";
   h.sample(3);
+  await h.drain();
   h.terms = [];
   h.sample();
-  h.terms.push(term);
+  await h.drain();
+  h.terms = [term];
   h.sample(3);
   term.turn = 5;
   h.sample(3);

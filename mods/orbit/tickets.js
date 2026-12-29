@@ -9,10 +9,12 @@
  */
 import { div } from "gpui-kit";
 import { h_flex, v_flex, Input, InputState, NumberInput, Popup, Radio, ScrollHandle, Select, Textarea, TextareaState } from "gpui-base";
-import { exec, appHome, props, settings, terminals } from "herdr";
-import { agentIdentity, buttonSize, devEngine, devTerminalName, motionMs, radius, type, validDevSlug } from "./orbit.js";
+import { exec, appHome, props, settings, terminals as rawTerminals } from "herdr";
+import { agentIdentity, buttonSize, devEngine, devTerminalName, motionMs, once, radius, type, validDevSlug } from "./orbit.js";
 import { activitySignal, agentTile, badge, button, card, chip, countPill, data, orbitIcon, orbitMark, emptyState, engineIcon, focusRing, iconButton, initControls, menuList, navTab, paneIcon, progressBar, releaseControls, sectionLabel, smallButton, statusPillColor, toast, transition } from "./components.js";
 import { openEditor } from "./editor.js";
+
+const terminals = () => once(rawTerminals);
 
 const OWNERS = [["lead", "Lead"], ["dev", "Dev"], ["user", "You"]];
 const STATUSES = ["backlog", "todo", "doing", "blocked", "review", "done", "canceled"];

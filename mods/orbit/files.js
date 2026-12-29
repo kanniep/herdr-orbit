@@ -8,14 +8,16 @@
 // Refresh: watch the shown worktree, poll Git every 10 s and the project ticket count every 2 s on either tab.
 // Must not import main.js: the view it gets is the main class's instance (devs(), folder(), space(), onScreen()).
 import { agentTile, badge, button, smallButton, data, engineIcon, hover, iconButton, initControls, navTab, paneBanner, paneIcon, releaseControls, transition } from "./components.js";
-import { buttonSize, devEngine, devTerminalName, paneHeader, radius } from "./orbit.js";
+import { buttonSize, devEngine, devTerminalName, once, paneHeader, radius } from "./orbit.js";
 import { orbitTheme } from "./theme.js";
 import { div, svg } from "gpui-kit";
 import { h_flex, v_flex, v_virtual_list, Scrollbar, VirtualListScrollHandle, Input, InputState } from "gpui-base";
-import { exec, openOverlay, props, run, settings, terminals, watchFolder } from "herdr";
+import { exec, openOverlay, props, run, settings, terminals as rawTerminals, watchFolder } from "herdr";
 import { READ, EMPTY_TREE, RANK, parseWorktrees, parseNumstatZ, parseNameStatusZ, parseStatusZ, parseCounts, totals, devWorktree, stateOf as fileState } from "./gitstat.js";
 import { openEditor } from "./editor.js";
 import { TicketsPart, ticketCommand } from "./tickets.js";
+
+const terminals = () => once(rawTerminals);
 
 const VIEW_KEY = "orbit.files.view";      // localStorage: { "<abs folder>": { sel, filter, base } }
 const PER_FOLDER = 500, TOTAL = 5000;       // "All" tree limits

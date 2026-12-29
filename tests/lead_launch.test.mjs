@@ -5,10 +5,12 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSy
 import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
 import { test } from "node:test";
+import { once } from "../mods/orbit/orbit.js";
+import { stripLauncher } from "./launcher.js";
 
 const devTool = fileURLToPath(new URL("../mods/orbit/bin/orbit-dev", import.meta.url));
-const source = readFileSync(new URL("../mods/orbit/main.js", import.meta.url), "utf8")
-  .replace(/^import {.*$/gm, "").replace("export default class", "class") + "\nreturn { Orbit, live, engineIn };";
+const source = stripLauncher(readFileSync(new URL("../mods/orbit/main.js", import.meta.url), "utf8")
+  .replace(/^import {.*$/gm, "").replace("export default class", "class")) + "\nreturn { Orbit, live, engineIn };";
 const TRUE = ["/usr/bin/true", "/bin/true"].find(existsSync);
 
 // The mod types text as no terminal: env -u HC_TERMINAL_ID -u HC_SCOPE hc <args>, never with Herdr's inherited id.
@@ -85,7 +87,7 @@ print(json.dumps({"args":sys.argv[1:], "t":{"engine":"pi-bolt","session_id":"tes
     return { code: 0 };
   };
   const read = (file) => existsSync(file) ? readFileSync(file, "utf8") : null;
-  const stubs = { View: class {}, hc: (args) => { assert.notEqual(args[0], "send"); return hc(args); }, home: () => home, appHome: () => app, readTextFile: async (file) => read(file),
+  const stubs = { once, View: class {}, hc: (args) => { assert.notEqual(args[0], "send"); return hc(args); }, home: () => home, appHome: () => app, readTextFile: async (file) => read(file),
     async exec(cmd, args, options) {
       if (cmd === "env" && args[4] === "hc") return anonHc(args, hc);
       if (cmd === "hc") {
@@ -105,7 +107,7 @@ print(json.dumps({"args":sys.argv[1:], "t":{"engine":"pi-bolt","session_id":"tes
       writeFileSync(file, sandbox(text));
     },
     shared: (key) => pub[key], setShared: (key, val) => { pub[key] = val; }, Date: { now: () => now },
-    panes: () => [pane], terminals: () => [term], localStorage: { setItem() {} }, run() {} };
+    rawPanes: () => [pane], rawTerminals: () => [term], rawSpaces: () => [{ id: "s", active: true, folder, tabs: [{ id: "tab", active: true }] }], localStorage: { setItem() {} }, run() {} };
   const { Orbit, live, engineIn } = Function(...Object.keys(stubs), source)(...Object.values(stubs));
   const view = (part = "main") => {
     const data = { bar: { tab: "tab" } };

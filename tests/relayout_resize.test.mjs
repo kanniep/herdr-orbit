@@ -1,11 +1,12 @@
 import test from "node:test";
 import { orbitHost } from "./orbit-host.js";
+import { stripLauncher } from "./launcher.js";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
 
-const source = readFileSync(new URL("../mods/orbit/main.js", import.meta.url), "utf8")
-  .replace(/^import .*$/gm, "").replace("export default class", "class");
+const source = stripLauncher(readFileSync(new URL("../mods/orbit/main.js", import.meta.url), "utf8")
+  .replace(/^import .*$/gm, "").replace("export default class", "class"));
 
 // A restored tab. Herdr reports visibility, GPUI measures the entire window,
 // and the root size callback only knows the size of the bar pane.
@@ -42,9 +43,9 @@ function host({ files = true, team = true } = {}) {
   }
   const Orbit = vm.runInNewContext(source + "\nOrbit", {
     View: class {}, checking: () => false, props: () => ({ space: "s", folder: "/p" }),
-    spaces: () => [{ id: "s", active: true, tabs: [tab] }], focused: () => ({ pane: "lead" }),
+    rawSpaces: () => [{ id: "s", active: true, tabs: [tab] }], focused: () => ({ pane: "lead" }),
     window: () => win, globalThis: { window: { viewport_size: () => viewport } },
-    panes: () => panes, terminals: () => terms, Date: { now: () => now },
+    rawPanes: () => panes, rawTerminals: () => terms, Date: { now: () => now },
     ...orbitHost(element), settings: () => ({ zoom: win.zoom }), div: element, h_flex: element, v_flex: element, image: element, Popover: { new: element },
     shared() {}, setShared() {}, localStorage: { getItem: (k) => storage[k], setItem(k, v) { storage[k] = v; } },
     openOverlay(spec) { calls.push(spec); },

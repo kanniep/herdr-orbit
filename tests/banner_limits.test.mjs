@@ -1,14 +1,15 @@
 // Render the real lead, team and dev banners against a small GPUI tree recorder.
 import test from "node:test";
 import { orbitHost } from "./orbit-host.js";
+import { stripLauncher } from "./launcher.js";
 import { palette, paneHeader } from "../mods/orbit/orbit.js";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import * as terms from "../mods/orbit/terms.js";
 
-const source = readFileSync(new URL("../mods/orbit/main.js", import.meta.url), "utf8")
-  .replace(/^import .*$/gm, "").replace("export default class", "class");
+const source = stripLauncher(readFileSync(new URL("../mods/orbit/main.js", import.meta.url), "utf8")
+  .replace(/^import .*$/gm, "").replace("export default class", "class"));
 const theme = palette("dark");
 const lead = { engine: "pi-bolt", model: "openai/gpt-5", model_label: "GPT-5", effort: "high",
   cost_usd: 2, tokens: { input: 800, cached: 200, output: 434, total: 1234 }, context: { used: 84000, window: 200000, percent: 42 } };
@@ -38,9 +39,9 @@ function render(slot, width, stacked, { theme: t = theme, zoom = 1, opened = fal
   const h = { ...orbitHost(element), ...terms, View: class {},
     TicketsPart: { devNumber: (n) => /^[1-9]\d*$/.test(String(n ?? "")) ? Number(n) : null },
     div: element, h_flex: element, v_flex: element, svg: element, image: element,
-    props: () => ({ slot, space: "s", folder: "/repo" }), spaces: () => [{ id: "s" }], panes: () => [],
+    props: () => ({ slot, space: "s", folder: "/repo" }), rawSpaces: () => [{ id: "s" }], rawPanes: () => [],
     settings: () => ({ zoom }),
-    terminals: () => [{ address: "t2", state: "live", cwd: "/repo", name: "dr-task", status: state, created_ms,
+    rawTerminals: () => [{ address: "t2", state: "live", cwd: "/repo", name: "dr-task", status: state, created_ms,
       labels: { "orbit.role": "dev", "orbit.slug": "task", "orbit.task": "A long task title ".repeat(10), ...devLabels } }] };
   const { Orbit, live } = vm.runInNewContext(source + "\n({ Orbit, live })", h);
   live.set("s", { batch: { lead: "t1", status: { t1: status, t2: session } }, review: { cards: { progress: { task: progress } } } });

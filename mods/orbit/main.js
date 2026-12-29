@@ -34,12 +34,17 @@
 import { View, div, image, svg } from "gpui-kit";
 import { h_flex, v_flex, Checkbox, Input, InputState, Popover, Popup, ScrollHandle, Select, Textarea, TextareaState } from "gpui-base";
 import { ago, engineTint, modelPicker, tok } from "./terms.js";
-import { exec, hc, home, appHome, readTextFile, writeTextFile, checking, focused, panes, spaces, terminals, run, props, window, settings, shared, setShared, openOverlay, closeOverlay, notify } from "herdr";
+import { exec, hc, home, appHome, readTextFile, writeTextFile, checking, focused, panes as rawPanes, spaces as rawSpaces, terminals as rawTerminals, run, props, window, settings, shared, setShared, openOverlay, closeOverlay, notify } from "herdr";
 import { agentTile, badge, button, card, chip, countPill, data, orbitIcon, orbitMark, orbitMarkPath, effortSlider, emptyState, engineIcon, hover, iconButton, initControls, menuList, navTab, paneBanner, paneIcon, panelHeader, popoverTrigger, progressBar, releaseControls, sectionLabel, smallButton, statusPill, statusPillColor, toggle } from "./components.js";
-import { buttonSize, devEngine, devTerminalName, paneHeader, radius, validDevSlug } from "./orbit.js";
+import { buttonSize, devEngine, devTerminalName, once, paneHeader, radius, validDevSlug } from "./orbit.js";
 import { accentHex, accentHSV, accentKey, defaultAccent, parseAccent, presets } from "./accent.js";
 import { accentPicker } from "./picker.js";
 import { orbitTheme } from "./theme.js";
+
+// One read per timer turn: Herdr rebuilds these lists on every call.
+const panes = () => once(rawPanes);
+const spaces = () => once(rawSpaces);
+const terminals = () => once(rawTerminals);
 import { layoutAction, registerBar } from "./layout.js";
 import { renderBrief } from "./brief.js";
 import { FilesPart } from "./files.js";
@@ -156,7 +161,14 @@ const modDir = () => `${appHome()}/mods/orbit`;
 const toolPath = (name) => `${modDir()}/bin/${name}`;
 const leadTools = ["orbit-dev", "orbit-ticket", "orbit-restart-lead", "orbit-issue"];
 const interpreter = () => "python3"; // every bundled tool is a Python script (bin/*: #!/usr/bin/env python3)
-const tool = (name, args, timeout) => exec(interpreter(name), [toolPath(name), ...args], { timeout });
+// The window starts these again and again; cached.py keeps their compiled code.
+const REPEATED = ["orbit-status", "orbit-watch", "orbit-dev"];
+const tool = (name, args, timeout) => {
+  const start = (...launcher) => exec(interpreter(name), [...launcher, toolPath(name), ...args], { timeout });
+  return REPEATED.includes(name)
+    ? start(modDir() + "/cached.py").then(r => r.code === 2 && /can't open file .*cached\.py/.test(r.stderr) ? start() : r)
+    : start();
+};
 
 const issueTool = (...args) => exec("env", [`HERDR_APP_HOME=${appHome()}`, "python3", "-I",
   toolPath("orbit-issue"), ...args], { timeout: args[0] === "_check" ? 90000 : 4000 });

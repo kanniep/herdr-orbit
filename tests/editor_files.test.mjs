@@ -52,7 +52,7 @@ function ui() {
       return element().id(id);
     },
     settings() { settingsCalls++; return { font_family: "Test", zoom: 1.5 }; },
-    ...orbitHost(element), shared: () => false, home: () => "/home", props: () => ({}),
+    ...orbitHost(element), shared: () => false, home: () => "/home", props: () => ({}), rawTerminals: () => [],
   };
   return { imports, icons, labels, clicks, keys, lists, heights, tooltips, loops, colors, transitions, fills, settingsCalls: () => settingsCalls };
 }

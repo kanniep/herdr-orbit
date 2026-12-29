@@ -3,10 +3,11 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
-import { paneHeader } from "../mods/orbit/orbit.js";
+import { once, paneHeader } from "../mods/orbit/orbit.js";
+import { stripLauncher } from "./launcher.js";
 
-const source = readFileSync(new URL("../mods/orbit/main.js", import.meta.url), "utf8")
-  .replace(/^import .*$/gm, "").replace("export default class", "class");
+const source = stripLauncher(readFileSync(new URL("../mods/orbit/main.js", import.meta.url), "utf8")
+  .replace(/^import .*$/gm, "").replace("export default class", "class"));
 const engine = { key: "pi-bolt", shell: false }, shell = { key: "shell", shell: true };
 const space = { space: "s", folder: "/project" };
 const data = "/app/data/orbit", script = "/tmp/orbit.0000000000/lead";
@@ -86,8 +87,8 @@ function host() {
     async sleep(ms) { h.now += ms; },
   };
   const { Orbit, FEED_ARGV } = vm.runInNewContext(source + "\n({ Orbit, FEED_ARGV })", {
-    paneHeader, View: class {}, checking: () => false, props: () => h.props,
-    spaces: () => h.spaces, terminals: () => h.terms, panes: () => h.panes, focused: () => ({ pane: h.focus || "bar", tab: "tab" }),
+    paneHeader, once, View: class {}, checking: () => false, props: () => h.props,
+    rawSpaces: () => h.spaces, rawTerminals: () => h.terms, rawPanes: () => h.panes, focused: () => ({ pane: h.focus || "bar", tab: "tab" }),
     window: () => ({ visible: true }), Date: { now: () => h.now },
     home: () => "/home/test", appHome: () => "/app",
     shared: (k) => shared[k], setShared(k, v) { shared[k] = v; },
