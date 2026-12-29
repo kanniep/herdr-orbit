@@ -2,6 +2,10 @@
 
 Every push to main bumps the patch version; entries come from commit subjects.
 
+## [0.1.78] - 2026-12-29
+
+- Invalidate per space instead of re-rendering every mod in every space (fa57fe4)
+
 ## [0.1.77] - 2026-12-29
 
 - Skip window redraws and re-renders when polled state is unchanged (e5c8e1c)
