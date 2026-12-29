@@ -30,7 +30,7 @@ def project(tmp_path):
 
 def dev(project, *args, cwd=None, check=True, **extra):
     env = {**os.environ, "HOME": str(project.home), "HERDR_APP_HOME": str(project.home / ".config/herdr-app")}
-    for name in ("PI_CODING_AGENT_DIR", "PI_SAWTOOTH_MEMORY_DIR", "PI_SAWTOOTH_MEMORY_DISABLE", "HC_TERMINAL_ID"):
+    for name in ("PI_CODING_AGENT_DIR", "PI_SAWTOOTH_MEMORY_DIR", "PI_SAWTOOTH_BASE_MEMORY_DIR", "PI_SAWTOOTH_MEMORY_DISABLE", "HC_TERMINAL_ID"):
         env.pop(name, None)
     env.update(extra)
     res = subprocess.run(["python3", str(BIN / "orbit-dev"), *args], cwd=cwd or project.root,
@@ -184,24 +184,23 @@ def test_context_excludes_session_snapshots_and_collapses_superseded_slots(proje
     assert "HS256" not in joined and "Ephemeral dev trajectory" not in joined
 
 
-def test_dev_feed_isolates_sawtooth_overlay_and_seeds_only_durable_facts(project):
+def test_dev_feed_layers_sawtooth_overlay_and_preserves_dev_writes(project):
     p = project
     agent = p.home / ".pi/agent"
-    root_sha8 = git(p.root, "rev-list", "--max-parents=0", "HEAD").strip()[:8]
+    root_sha8 = git(p.root, "rev-list", "--max-parents=0", "--all").strip()[:8]
     slug_dir = agent / "memory/memories" / f"repo-{root_sha8}"
     slug_dir.mkdir(parents=True)
     (slug_dir / "20261225-010000-must.md").write_text(
-        "---\nid: m1\ntype: project\ntitle: MUST run offline tests\n---\n\nKeep tests offline.\n"
+        "---\nid: m1\ntype: fact\ntitle: MUST run offline tests\n---\n\nKeep tests offline.\n"
     )
-    (slug_dir / "20261228-020000-handoff.md").write_text(
-        "---\nid: h1\ntype: session\nbranch: main\ntags: [handoff]\ntitle: Handoff (main)\n---\n\nLead baton.\n"
-    )
-    wt = p.tmp / "wt-dev1"
+    wt = p.root / ".orbit/worktrees/dev1"
+    wt.parent.mkdir(parents=True, exist_ok=True)
     git(p.root, "worktree", "add", "-q", "-b", "orbit/dev1", str(wt))
 
     probe = (
         "import json, os; print(json.dumps({"
         "'mem': os.environ.get('PI_SAWTOOTH_MEMORY_DIR'),"
+        "'base': os.environ.get('PI_SAWTOOTH_BASE_MEMORY_DIR'),"
         "'rec': os.environ.get('PI_SAWTOOTH_PROJECT_DIR'),"
         "'bg': os.environ.get('PI_SAWTOOTH_DISABLE_BG_SYNC')"
         "}))"
@@ -211,5 +210,64 @@ def test_dev_feed_isolates_sawtooth_overlay_and_seeds_only_durable_facts(project
     assert info["bg"] == "1"
     overlay_mem = Path(info["mem"])
     assert overlay_mem != agent / "memory"
-    seeded = sorted(p_md.name for p_md in (overlay_mem / "memories" / f"repo-{root_sha8}").glob("*.md"))
-    assert seeded == ["20261225-010000-must.md"]
+    assert Path(info["base"]) == agent / "memory"
+    assert (overlay_mem / "memories").is_dir()
+
+    # Dev writes inside overlay must survive subsequent _feed spawns (no destructive purge)
+    dev_slug = overlay_mem / "memories" / f"repo-{root_sha8}"
+    dev_slug.mkdir(parents=True, exist_ok=True)
+    dev_fact = dev_slug / "20261229-010000-dev1.md"
+    dev_fact.write_text("---\nid: d1\ntype: fact\ntitle: DECISION keep cache warm\n---\n\nBody.\n")
+    dev(p, "_feed", "pi-bolt", "python3", "-c", probe, cwd=wt)
+    assert dev_fact.is_file()
+
+
+def test_promote_memory_copies_only_durable_facts_idempotently(project):
+    p = project
+    agent = p.home / ".pi/agent"
+    root_sha8 = git(p.root, "rev-list", "--max-parents=0", "--all").strip()[:8]
+    # Simulate a legacy renamed canonical project slug directory
+    canonical_slug = agent / "memory/memories" / f"legacy-name-{root_sha8}"
+    canonical_slug.mkdir(parents=True)
+    (canonical_slug / "20261225-010000-base.md").write_text(
+        "---\nid: b1\ntype: fact\ntitle: Base fact\n---\n\nBase.\n"
+    )
+    wt = p.root / ".orbit/worktrees/storage-tui"
+    wt.parent.mkdir(parents=True, exist_ok=True)
+    git(p.root, "worktree", "add", "-q", "-b", "orbit/storage-tui", str(wt))
+
+    probe = "import os; print(os.environ['PI_SAWTOOTH_MEMORY_DIR'])"
+    overlay_mem = Path(dev(p, "_feed", "pi-bolt", "python3", "-c", probe, cwd=wt).stdout.strip())
+    overlay_proj = overlay_mem / "memories" / f"repo-{root_sha8}"
+    overlay_proj.mkdir(parents=True, exist_ok=True)
+    overlay_global = overlay_mem / "memories" / "_global"
+    overlay_global.mkdir(parents=True, exist_ok=True)
+
+    (overlay_proj / "20261229-020000-fact.md").write_text(
+        "---\nid: f_dev1\ntype: fact\nslot: storage-key\ntitle: DECISION use btree index\n---\n\nFast.\n"
+    )
+    (overlay_proj / "20261229-030000-handoff.md").write_text(
+        "---\nid: s_dev1\ntype: session\nbranch: orbit/storage-tui\ntags: [handoff]\ntitle: Handoff\n---\n\nEphemeral.\n"
+    )
+    (overlay_global / "20261229-040000-glob.md").write_text(
+        "---\nid: g_dev1\ntype: fact\ntitle: MUST avoid unwrap in TUI\n---\n\nSafe.\n"
+    )
+
+    # Dry-run previews without modifying canonical store
+    dry = json.loads(dev(p, "promote-memory", "storage-tui", "--dry-run", "--json").stdout)
+    assert dry["dry_run"] is True
+    assert sorted(item["id"] for item in dry["promoted"]) == ["f_dev1", "g_dev1"]
+    assert not (canonical_slug / "20261229-020000-fact.md").exists()
+
+    # Real promotion copies durable facts into canonical legacy slug + _global, skipping session handoffs
+    real = json.loads(dev(p, "promote-memory", "storage-tui", "--json").stdout)
+    assert sorted(item["id"] for item in real["promoted"]) == ["f_dev1", "g_dev1"]
+    assert (canonical_slug / "20261229-020000-fact.md").is_file()
+    assert not (canonical_slug / "20261229-030000-handoff.md").exists()
+    assert (agent / "memory/memories/_global/20261229-040000-glob.md").is_file()
+
+    # Second run is idempotent (even after worktree removal)
+    git(p.root, "worktree", "remove", str(wt))
+    again = json.loads(dev(p, "promote-memory", "storage-tui", "--json").stdout)
+    assert again["promoted"] == []
+    assert sorted(item["id"] for item in again["skipped"]) == ["f_dev1", "g_dev1"]

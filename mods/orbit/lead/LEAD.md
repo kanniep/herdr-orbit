@@ -149,6 +149,7 @@ Dispatch all ready tasks in parallel in the background within the slot limit, e.
 
 ```bash
 git merge --ff-only <tested-tip>
+orbit-dev promote-memory <slug>
 orbit-dev stop <slug> --log .orbit/runs/<slug>/log.txt
 git worktree remove .orbit/worktrees/<slug> && git branch -d orbit/<slug>
 ```

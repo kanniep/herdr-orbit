@@ -1289,7 +1289,7 @@ def _resolve_sawtooth_slug_dir(root: Path, mem_root: Path) -> Path | None:
         return None
     if (root / ".git").exists():
         proc = subprocess.run(
-            ["git", "-C", root, "rev-list", "--max-parents=0", "HEAD"],
+            ["git", "-C", root, "rev-list", "--max-parents=0", "--all"],
             capture_output=True, text=True, check=False,
         )
         if proc.returncode == 0:
@@ -1297,12 +1297,11 @@ def _resolve_sawtooth_slug_dir(root: Path, mem_root: Path) -> Path | None:
                 dirs = sorted(d.name for d in mem_root.iterdir() if d.is_dir() and not d.is_symlink() and d.name != "_global")
             except OSError:
                 dirs = []
-            for oid in proc.stdout.splitlines():
-                sha8 = oid.strip()[:8]
-                if len(sha8) == 8:
-                    match = next((d for d in dirs if d.endswith("-" + sha8)), None)
-                    if match:
-                        return mem_root / match
+            root_sha8s = sorted({oid.strip()[:8] for oid in proc.stdout.splitlines() if len(oid.strip()) >= 8})
+            for sha8 in root_sha8s:
+                match = next((d for d in dirs if d.endswith("-" + sha8)), None)
+                if match:
+                    return mem_root / match
     slug_base = re.sub(r"[^a-z0-9._-]+", "-", root.name.lower()).strip("-") or "workspace"
     cand = mem_root / f"{slug_base}-{_fnv1a_8(str(root))}"
     return cand if (cand.is_dir() and not cand.is_symlink()) else None
@@ -1354,8 +1353,14 @@ def sawtooth_memory_paths(root: Path, agent: Path) -> list[Path]:
     return paths
 
 
+def _dev_sawtooth_overlay(root: Path, work_cwd: Path) -> Path:
+    """Return the per-worktree isolated pi-sawtooth overlay root under HERDR_APP_HOME."""
+    herdr_data = Path(os.environ.get("HERDR_APP_HOME", Path.home() / ".config" / "herdr-app")) / "data" / "orbit"
+    return herdr_data / "dev-sawtooth" / f"{_fnv1a_8(str(root))}-{_fnv1a_8(str(work_cwd))}"
+
+
 def prepare_dev_sawtooth_env(cwd: Path | None = None) -> dict[str, str]:
-    """Isolate ephemeral Dev worktree session writes/bg-sync while seeding durable project facts."""
+    """Isolate Dev worktree writes in an overlay layered read-only over canonical pi-sawtooth memory."""
     os.environ.setdefault("PI_SAWTOOTH_DISABLE_BG_SYNC", "1")
     if os.environ.get("PI_SAWTOOTH_MEMORY_DISABLE") == "1" or os.environ.get("PI_SAWTOOTH_MEMORY_DIR", "").strip():
         return dict(os.environ)
@@ -1363,38 +1368,102 @@ def prepare_dev_sawtooth_env(cwd: Path | None = None) -> dict[str, str]:
         work_cwd = (cwd or Path.cwd()).resolve()
         root = Path(project_root(str(work_cwd)))
         agent = Path(os.environ.get("PI_CODING_AGENT_DIR") or (Path.home() / ".pi" / "agent")).expanduser()
-        herdr_data = Path(os.environ.get("HERDR_APP_HOME", Path.home() / ".config" / "herdr-app")) / "data" / "orbit"
-        overlay = herdr_data / "dev-sawtooth" / f"{_fnv1a_8(str(root))}-{_fnv1a_8(str(work_cwd))}"
+        overlay = _dev_sawtooth_overlay(root, work_cwd)
         overlay_mem = overlay / "memory"
         overlay_rec = overlay / "records"
-        dst_memories = overlay_mem / "memories"
-        dst_memories.mkdir(parents=True, exist_ok=True)
+        (overlay_mem / "memories").mkdir(parents=True, exist_ok=True)
         overlay_rec.mkdir(parents=True, exist_ok=True)
 
-        # Purge any prior files in the overlay memories tree before re-seeding fresh durable facts.
-        for sub in dst_memories.iterdir():
-            if sub.is_dir() and not sub.is_symlink():
-                for old_md in sub.glob("*.md"):
-                    old_md.unlink(missing_ok=True)
-
-        src_mem_root = agent / "memory" / "memories"
-        src_slug = _resolve_sawtooth_slug_dir(root, src_mem_root)
-        for src_dir in (src_slug, src_mem_root / "_global"):
-            if src_dir is None or not src_dir.is_dir() or src_dir.is_symlink():
-                continue
-            target_sub = dst_memories / src_dir.name
-            target_sub.mkdir(parents=True, exist_ok=True)
-            for fact in _active_durable_sawtooth_files(src_dir, limit=None):
-                dst_file = target_sub / fact.name
-                tmp_file = target_sub / f".{fact.name}.{os.getpid()}.tmp"
-                tmp_file.write_bytes(fact.read_bytes())
-                tmp_file.replace(dst_file)
-
         os.environ["PI_SAWTOOTH_MEMORY_DIR"] = str(overlay_mem)
+        os.environ.setdefault("PI_SAWTOOTH_BASE_MEMORY_DIR", str(agent / "memory"))
         os.environ.setdefault("PI_SAWTOOTH_PROJECT_DIR", str(overlay_rec))
     except OSError:
         pass
     return dict(os.environ)
+
+
+def promote_dev_sawtooth_memories(
+    root: Path,
+    slug_or_path: str | None = None,
+    *,
+    cwd: str | None = None,
+    dry_run: bool = False,
+) -> dict:
+    """Promote durable non-session facts from a Dev worktree overlay into the canonical pi-sawtooth store."""
+    agent = Path(os.environ.get("PI_CODING_AGENT_DIR") or (Path.home() / ".pi" / "agent")).expanduser()
+    mem_env = os.environ.get("PI_SAWTOOTH_MEMORY_DIR", "").strip()
+    canonical_home = Path(mem_env).expanduser() if mem_env else (agent / "memory")
+    canonical_memories = canonical_home / "memories"
+
+    if cwd:
+        work_cwd = Path(cwd).expanduser().resolve()
+    elif slug_or_path:
+        raw = slug_or_path.strip()
+        if "/" in raw or os.sep in raw or Path(raw).is_absolute():
+            work_cwd = Path(raw).expanduser().resolve()
+        else:
+            work_cwd = (root / ".orbit" / "worktrees" / raw).resolve()
+    else:
+        raise ValueError("promote-memory requires a dev slug or --cwd path")
+
+    overlay_mem = _dev_sawtooth_overlay(root, work_cwd) / "memory"
+    src_memories = overlay_mem / "memories"
+    result = {
+        "overlay": str(overlay_mem),
+        "canonical": str(canonical_home),
+        "worktree": str(work_cwd),
+        "dry_run": dry_run,
+        "promoted": [],
+        "skipped": [],
+    }
+    if os.environ.get("PI_SAWTOOTH_MEMORY_DISABLE") == "1":
+        result["disabled"] = True
+        return result
+    if not src_memories.is_dir() or src_memories.is_symlink():
+        return result
+
+    canonical_slug_dir = _resolve_sawtooth_slug_dir(root, canonical_memories)
+    for src_sub in sorted(src_memories.iterdir(), key=lambda p: p.name):
+        if not src_sub.is_dir() or src_sub.is_symlink():
+            continue
+        if src_sub.name == "_global":
+            target_sub = canonical_memories / "_global"
+        else:
+            target_sub = canonical_slug_dir if canonical_slug_dir is not None else (canonical_memories / src_sub.name)
+
+        existing_ids: set[str] = set()
+        if target_sub.is_dir() and not target_sub.is_symlink():
+            for existing_md in target_sub.glob("*.md"):
+                if existing_md.is_symlink() or not existing_md.is_file():
+                    continue
+                fm = _parse_sawtooth_frontmatter(existing_md)
+                if fm and fm.get("id"):
+                    existing_ids.add(fm["id"].strip())
+
+        for fact in _active_durable_sawtooth_files(src_sub, limit=None):
+            fm = _parse_sawtooth_frontmatter(fact)
+            if fm is None:
+                continue
+            fact_id = fm.get("id", "").strip()
+            dst_file = target_sub / fact.name
+            if dst_file.exists() or (fact_id and fact_id in existing_ids):
+                result["skipped"].append({"src": str(fact), "dst": str(dst_file), "id": fact_id, "reason": "exists"})
+                continue
+            if not dry_run:
+                target_sub.mkdir(parents=True, exist_ok=True)
+                tmp_file = target_sub / f".{fact.name}.{os.getpid()}.tmp"
+                tmp_file.write_bytes(fact.read_bytes())
+                tmp_file.replace(dst_file)
+            if fact_id:
+                existing_ids.add(fact_id)
+            result["promoted"].append({
+                "src": str(fact),
+                "dst": str(dst_file),
+                "id": fact_id,
+                "title": fm.get("title", ""),
+                "slug": target_sub.name,
+            })
+    return result
 
 
 def lead_context(root: Path, settings: DevSettings, engine: str) -> dict:
@@ -2367,6 +2436,14 @@ def parser() -> argparse.ArgumentParser:
         "--json", action="store_true", help="include the source (project or default) as JSON")
     sub.add_parser("decisions", description="Print what the lead decides alone in this project.").add_argument(
         "--json", action="store_true", help="print effective decisions, all and source as JSON")
+    promote_mem = sub.add_parser(
+        "promote-memory",
+        description="Promote durable non-session pi-sawtooth facts from a Dev overlay into the canonical store.",
+    )
+    promote_mem.add_argument("slug", nargs="?", help="dev slug (resolves .orbit/worktrees/<slug>) or worktree path")
+    promote_mem.add_argument("--cwd", help="explicit worktree path")
+    promote_mem.add_argument("--dry-run", action="store_true", help="preview facts without copying")
+    promote_mem.add_argument("--json", action="store_true", help="print result as JSON")
     sub.add_parser("ls").add_argument("--all", action="store_true", help="devs of every project")
     sub.add_parser("name").add_argument("name")
     return ap
@@ -2468,6 +2545,17 @@ def main(argv: list[str] | None = None) -> int:  # pylint: disable=too-many-retu
                 for row in rows:
                     flags = ["yes" if row[k] else "no" for k in ("installed", "allowed", "default")]
                     print(row["key"], row["name"], *flags, row["support"], shlex.join(row["command"]), sep="\t")
+            return 0
+        if a.cmd == "promote-memory":
+            root = Path(project_root(os.getcwd()))
+            res = promote_dev_sawtooth_memories(root, a.slug, cwd=a.cwd, dry_run=a.dry_run)
+            if a.json:
+                print(json.dumps(res, ensure_ascii=False))
+            else:
+                verb = "Would promote" if a.dry_run else "Promoted"
+                print(f"{verb} {len(res['promoted'])} fact(s) (skipped {len(res['skipped'])})")
+                for item in res["promoted"]:
+                    print(f"  + [{item['slug']}] {item['id'] or Path(item['dst']).name}: {item['title']}")
             return 0
         if a.cmd == "ls":
             here = project_root(os.getcwd())

@@ -450,12 +450,15 @@ Writes to `lead-state.md` lock `.orbit/` and replace regular files atomically wi
 Keep `.orbit/lead-state.md` out of Git. If needed, create a local self-ignoring `.orbit/.gitignore`.
 Never edit existing ignore rules or write to a tracked or still visible path.
 
-Dev worktrees never write the canonical Pi-Bolt memory. `orbit-dev` prepares an isolated overlay
-under `<appHome>/data/orbit/dev-sawtooth/<fnv1a8(main-checkout)>-<fnv1a8(worktree)>/{memory,records}`,
-seeds it with active durable non-session facts from the project slug and `_global` (purged before
-each seed) and sets `PI_SAWTOOTH_MEMORY_DIR` and `PI_SAWTOOTH_PROJECT_DIR` to it with
-`PI_SAWTOOTH_DISABLE_BG_SYNC=1`. An explicit `PI_SAWTOOTH_MEMORY_DIR` or
-`PI_SAWTOOTH_MEMORY_DISABLE=1` is preserved.
+Dev worktrees never write the canonical Pi-Bolt memory directly. `orbit-dev` prepares an isolated
+overlay under `<appHome>/data/orbit/dev-sawtooth/<fnv1a8(main-checkout)>-<fnv1a8(worktree)>/{memory,records}`,
+sets `PI_SAWTOOTH_MEMORY_DIR` and `PI_SAWTOOTH_PROJECT_DIR` to the overlay, sets
+`PI_SAWTOOTH_BASE_MEMORY_DIR` to the canonical `$PI_CODING_AGENT_DIR/memory` store for live read-only
+layered access to durable non-session facts (preserving Dev overlay writes across restarts without
+purging), and sets `PI_SAWTOOTH_DISABLE_BG_SYNC=1`. An explicit `PI_SAWTOOTH_MEMORY_DIR`,
+`PI_SAWTOOTH_BASE_MEMORY_DIR`, or `PI_SAWTOOTH_MEMORY_DISABLE=1` is preserved. On merge,
+`orbit-dev promote-memory <slug> [--cwd PATH] [--dry-run] [--json]` promotes active durable
+non-session facts (excluding `type: session` handoffs) from the Dev overlay into the canonical store.
 
 ## CLI help
 
