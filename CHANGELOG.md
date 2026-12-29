@@ -2,6 +2,12 @@
 
 Every push to main bumps the patch version; entries come from commit subjects.
 
+## [0.1.79] - 2026-12-29
+
+- orbit: memoize Herdr list reads per turn and cache repeated tool bytecode (c70c048)
+- Layer Dev worktree sawtooth memory over canonical store and add promote-memory (46d8380)
+- orbit: spread dev load across enabled models with cost tiers and auto-routing (06c3ed4)
+
 ## [0.1.78] - 2026-12-29
 
 - Invalidate per space instead of re-rendering every mod in every space (fa57fe4)
