@@ -2,6 +2,10 @@
 
 Every push to main bumps the patch version; entries come from commit subjects.
 
+## [0.1.76] - 2026-12-29
+
+- Add acceptance criteria, diff-first review, and pre-mortem prompts (23e7591)
+
 ## [0.1.75] - 2026-12-29
 
 - Replace embedded feed terminal with standalone Dev team pane and native terminal.peek (e02134a)
