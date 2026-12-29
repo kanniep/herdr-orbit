@@ -54,6 +54,9 @@ const HEAD = { lead: "Tech lead", feed: "Dev team" };
 const OLD_HEAD = { lead: ["🧑‍💼 Tech Lead Dev", "🧑‍🦱 Tech Lead Dev"], feed: ["🧑‍💻 Dev Team", "Dev Team"] };
 // Copies of this source share a module. Only the main copy owns the live data for a space.
 const live = new Map();
+// Per-space invalidation. setShared re-renders every mod in every space, so a change in one
+// space bumps a counter here instead; each copy watches its own space and wakes only itself.
+const spaceRev = new Map();
 // Panes of New tab launcher copies still open. A main copy born from one must never take that pane as its bar:
 // Herdr can publish the new tab after the main copy's init, when the launcher's pane is the only candidate.
 const launchers = new Set();
@@ -634,6 +637,12 @@ export default class Orbit extends View {
       const space = this.space();
       if (!space) { this.unavailable = localOnly; return; }
       this.spaceId = space.id;
+      this.rev = spaceRev.get(space.id) || 0;
+      cx.timer.every(120, (cx) => {
+        if (this.closed) return;
+        const r = spaceRev.get(this.spaceId) || 0;
+        if (r !== this.rev) { this.rev = r; cx.notify(); }
+      });
       if (["files", "editor", "board", "inbox"].includes(this.part)) {
         this.unavailable = "Checking project…";
         const folder = this.folder();
@@ -954,7 +963,7 @@ export default class Orbit extends View {
     }
     if (this.live && live.get(this.spaceId) === this.live) {
       live.delete(this.spaceId);
-      redraw();
+      this.wake();
     }
     if (this.launcherPane) launchers.delete(this.launcherPane);
     this.board?.close();
@@ -1549,7 +1558,7 @@ print(json.dumps([words, missing, os.environ.get("SHELL") or "bash"]))
     this.project = this.leadBase = this.prompts = null;
     this.filesSeen = this.feedHeadSeen = this.ticketIdleSince = null;
     this.ready = false;
-    redraw();
+    this.wake(cx);
     cx.spawn(async (cx) => {
       await this.loadSettings();
       if (this.projectBlocked) { cx.notify(); return; }
@@ -1750,7 +1759,7 @@ print(json.dumps([words, missing, os.environ.get("SHELL") or "bash"]))
     if (!slugs.size || view.running || now < view.next) return;
     view.next = now + 2000;
     view.running = true;
-    cx.spawn(async () => {
+    cx.spawn(async (cx) => {
       try {
         view.dir ||= await noteCommand(root, "inbox", "--path");
         const rows = await Promise.all([...slugs].map(async slug =>
@@ -1761,7 +1770,7 @@ print(json.dumps([words, missing, os.environ.get("SHELL") or "bash"]))
         if (view.snapshot !== snapshot) {
           view.snapshot = snapshot;
           view.notes = new Map(rows);
-          redraw();
+          this.wake(cx);
         }
         await Promise.all(rows.map(async ([slug, notes]) => {
           const ready = idle.get(slug);
@@ -1964,6 +1973,17 @@ print(json.dumps([words, missing, os.environ.get("SHELL") or "bash"]))
     return this.devs(terminals()).some((d) => d.address === picked) ? picked : null;
   }
 
+  // Invalidate this space: wake the sibling copies (via their watcher) and, with a context, this
+  // copy now. Marking our own rev keeps the watcher from rendering us a second time.
+  wake(cx) {
+    if (this.spaceId != null) {
+      const r = (spaceRev.get(this.spaceId) || 0) + 1;
+      spaceRev.set(this.spaceId, r);
+      this.rev = r;
+    }
+    if (cx) cx.notify();
+  }
+
   // One orbit-status call for the lead and all live project devs, including those in the overview.
   poll(cx, devs = this.devs(terminals())) {
     if (this.polling) return;
@@ -1993,7 +2013,7 @@ print(json.dumps([words, missing, os.environ.get("SHELL") or "bash"]))
           || JSON.stringify(got) !== JSON.stringify(prev?.status);
         this.live.batch = { lead: lead?.terminal, status: got };
         this.statusMissing = false;
-        if (changed) redraw();
+        if (changed) this.wake(cx);
         const st = got[lead?.terminal];
         if (target?.marker && target === this.owned.lead && engineIn(current) === st?.engine)
           await this.saveLeadSession(target, st);
@@ -2001,9 +2021,9 @@ print(json.dumps([words, missing, os.environ.get("SHELL") or "bash"]))
         modFault(root, "status", e, roles?.lead?.engine);
         changed = !this.statusMissing;
         this.statusMissing = true;
+        if (changed) this.wake(cx);
       }
       finally { this.polling = false; }
-      if (changed) cx.notify();
     });
   }
   statusOf(addr) {
@@ -2154,21 +2174,21 @@ print(json.dumps([words, missing, os.environ.get("SHELL") or "bash"]))
         || term.foreground?.pid !== req.pid || term.labels?.[ROLE] === "dev" || this.leadFolder(term) !== this.folder()) {
       req.pending = false;
       req.status = "Not sent · lead changed";
-      redraw();
+      this.wake(cx);
       return;
     }
     if (!this.onScreen() || this.deliveringTickets || this.deliveringEvents) return;
     const idle = this.eventLead(true);
     if (!idle) return;
     req.sending = true;
-    cx.spawn(async () => {
+    cx.spawn(async (cx) => {
       const sent = await this.sendIdleLead(idle, req.text, true, req).catch(() => false);
       req.sending = false;
       if (!req.attempted) return; // lost idle or the turn lock during hc get
       req.pending = false;
       req.status = sent ? "Sent" : "Send unconfirmed · check terminal";
       if (sent) delete req.text;
-      redraw();
+      this.wake(cx);
     });
   }
 
@@ -2615,8 +2635,7 @@ print(json.dumps([words, missing, os.environ.get("SHELL") or "bash"]))
         if (stamp !== this.awayStamp) {
           this.awayStamp = stamp;
           this.live.away = m;
-          if (m || queue.away) redraw();
-          cx.notify();
+          if (m || queue.away) this.wake(cx); else cx.notify();
         }
       } catch { this.notice = "Cannot read away mandates."; cx.notify(); }
       finally { this.readingAway = false; }
@@ -3101,7 +3120,7 @@ print(json.dumps([words, missing, os.environ.get("SHELL") or "bash"]))
       if (request) localStorage.setItem(key, selected ? "1" : "0");
       const changed = selected || data.brief;
       data.brief = selected ? { root } : null;
-      if (changed) redraw();
+      if (changed) this.wake(cx);
     }
     const brief = data.brief;
     if (!brief && !request && (!this.leadSize || this.leadSize === "terminal")) return;
@@ -3130,7 +3149,7 @@ print(json.dumps([words, missing, os.environ.get("SHELL") or "bash"]))
     const target = this.owned.lead, folder = this.folder();
     brief.reading = true;
     brief.next = Date.now() + POLL_MS;
-    cx.spawn(async () => {
+    cx.spawn(async (cx) => {
       try {
         let saved;
         try { saved = JSON.parse(await readTextFile(this.sessionPath())); } catch {}
@@ -3149,7 +3168,7 @@ print(json.dumps([words, missing, os.environ.get("SHELL") or "bash"]))
         brief.files = files;
         brief.transcriptEngine = session?.engine;
         brief.synced = Date.now();
-        if (changed && !this.closed) redraw();
+        if (changed && !this.closed) this.wake(cx);
       } catch (e) { modFault(brief.root, "brief", e); } finally {
         brief.reading = false;
       }
@@ -3230,7 +3249,7 @@ print(json.dumps([words, missing, os.environ.get("SHELL") or "bash"]))
         const activeTab = space.tabs.find(t => t.active);
         if (activeTab && activeTab.id !== bar.tab) run("tab.select", { id: bar.tab });
       }
-      if (changed) { if (cx) cx.notify(); else redraw(); }
+      if (changed) this.wake(cx);
       return;
     }
     const activeTab = space?.tabs.find(t => t.active);
@@ -3245,7 +3264,7 @@ print(json.dumps([words, missing, os.environ.get("SHELL") or "bash"]))
       if (cx) { this.viewNeedsSync = false; this.syncRsi(cx, true); }
       else this.viewNeedsSync = true;
     }
-    if (cx) cx.notify(); else redraw();
+    this.wake(cx);
   }
   openBoard(decisions = false, newTicket = false, cx = null) {
     const space = this.space();
