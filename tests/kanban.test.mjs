@@ -162,6 +162,9 @@ function host() {
       if (method === "bg") { colors.push(args[0]); node.bg = args[0]; }
       if (method === "loop") pulses.push(args[1].period);
       if (method === "on_click") clicks.set(id, args[0]);
+      if (method === "on_mouse_down") node.mouseDown = args[1];
+      if (method === "on_window_mouse_move") node.winMouseMove = args[0];
+      if (method === "on_window_mouse_up") node.winMouseUp = args[1];
       if (method === "on_key_down") keys.set(id, args[0]);
       if (method === "on_key_up") node.keyUp = args[0];
       if (method === "on_confirm") keys.set(state, args[0]);
@@ -172,13 +175,16 @@ function host() {
     return el;
   }
   const cx = { timer: { after(ms, fn) { timers.push({ ms, fn }); } }, notify() {}, stop_propagation() {}, spawn(fn) { tasks.push(fn(cx)); }, focus_handle: () => ({ release() {}, focus() {} }) };
-  const input = { new: ({ value, placeholder }) => {
+  const input = { new: ({ value, placeholder, rows }) => {
     const handlers = {};
-    return {
-      placeholder, value: () => value, on(event, handler) { handlers[event] = handler; },
+    const state = {
+      placeholder, rows, autoGrow: null, value: () => value, on(event, handler) { handlers[event] = handler; },
       set_value(next) { value = next; handlers.change?.({}, cx); }, submit() { handlers.submit({}, cx); },
+      set_rows(r) { state.rows = r; state.autoGrow = null; },
+      set_auto_grow(min, max) { state.autoGrow = [min, max]; },
       set_step() {}, focus() {}, blur() {}, release() {},
     };
+    return state;
   } };
   const imports = {
     ...orbitHost(element),
@@ -2139,4 +2145,39 @@ test("the Board uses the comment from the latest block, even after a later note"
   for (let i = 0; i < 2; i++) { h.part.poll(h.cx); await h.render(); }
   assert.equal(h.reads.length, 1);
   assert.ok(h.styles.some(([label, color]) => label === "Waiting for a quote" && color === "warning"));
+});
+
+test("ticket description auto-fits by default, supports drag-resize with clamping, and double-click resets", async () => {
+  const h = host();
+  h.items = [ticket(1, "todo", { detail: "Line 1\nLine 2\nLine 3\nLine 4\nLine 5\nLine 6" })];
+  await h.open("board");
+  await h.click("card-T-1");
+  const form = h.part.form;
+  assert.deepEqual(form.detail.autoGrow, [4, 24]);
+  assert.equal(form.detailHeight, null);
+  assert.equal(h.elements.get("orbit-tickets-detail").min_h, 88);
+  assert.equal(h.elements.get("orbit-tickets-detail").h, undefined);
+  // Measured auto-fit height is remembered as the drag baseline.
+  await h.resize({ width: 340, height: 180 }, "detail");
+  const handle = h.elements.get("orbit-tickets-detail-resize");
+  assert.ok(handle?.mouseDown && handle?.winMouseMove && handle?.winMouseUp);
+  // Drag down by 100px -> height grows from 180 to 280 and switches off auto-grow.
+  handle.mouseDown({ click_count: 1, position: { x: 10, y: 200 } }, h.cx);
+  handle.winMouseMove({ pressed_button: "left", position: { x: 10, y: 300 } }, h.cx);
+  assert.equal(form.detailHeight, 280);
+  assert.equal(form.detail.autoGrow, null);
+  h.draw();
+  assert.equal(h.elements.get("orbit-tickets-detail").h, 280);
+  // Clamps to [80, 640].
+  handle.winMouseMove({ pressed_button: "left", position: { x: 10, y: 1200 } }, h.cx);
+  assert.equal(form.detailHeight, 640);
+  handle.winMouseMove({ pressed_button: "left", position: { x: 10, y: -500 } }, h.cx);
+  assert.equal(form.detailHeight, 80);
+  handle.winMouseUp({}, h.cx);
+  assert.equal(form.detailDrag, null);
+  // Double-click resets back to auto-fit.
+  h.draw();
+  h.elements.get("orbit-tickets-detail-resize").mouseDown({ click_count: 2, position: { x: 10, y: 100 } }, h.cx);
+  assert.equal(form.detailHeight, null);
+  assert.deepEqual(form.detail.autoGrow, [4, 24]);
 });

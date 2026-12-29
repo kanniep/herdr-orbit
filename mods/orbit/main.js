@@ -686,7 +686,14 @@ export default class Orbit extends View {
         const ps = panes(), inSpace = new Set((space.tabs ?? []).map((t) => t.id));
         const here = (ps.find((p) => p.focused && inSpace.has(p.tab) && p.cwd) || ps.find((p) => inSpace.has(p.tab) && p.cwd))?.cwd;
         this.spaceFolder = norm(P.folder || here || space.folder || home());
-        this.live = { folder: this.spaceFolder, sending: () => this.deliveringEvents || this.deliveringTickets };
+        this.view = "overview";
+        this.viewZoomed = false;
+        this.viewNeedsSync = false;
+        this.live = {
+          folder: this.spaceFolder,
+          sending: () => this.deliveringEvents || this.deliveringTickets,
+          openView: (view, cx) => this.showView(view, cx),
+        };
         live.set(space.id, this.live);
         try { this.owned = JSON.parse(localStorage.getItem("orbit.panes")) || {}; } catch { this.owned = {}; }
         this.mine();
@@ -848,6 +855,8 @@ export default class Orbit extends View {
       this.deliverTickets(cx);
       this.watchProject(cx);
       this.pollInboxes(cx);
+      if (this.view === "board" && this.onScreen()) this.syncBoard(cx);
+      else if (this.view === "rsi" && this.onScreen()) this.syncRsi(cx);
     });
     cx.timer.every(1500, (cx) => {
       if (!this.ready || this.building || !this.onScreen()) return;
@@ -887,6 +896,21 @@ export default class Orbit extends View {
         return;
       }
       if (!this.ready || this.building) return;
+      if (this.view !== "overview") {
+        const bar = this.mine();
+        if (bar?.zoomed) this.viewZoomed = true;
+        else if (this.viewZoomed) {
+          this.view = "overview";
+          this.viewZoomed = false;
+          this.viewNeedsSync = false;
+          cx.notify();
+        }
+        if (this.viewNeedsSync && this.view !== "overview" && this.onScreen()) {
+          this.viewNeedsSync = false;
+          if (this.view === "board") this.syncBoard(cx, true);
+          else if (this.view === "rsi") this.syncRsi(cx, true);
+        }
+      }
       // Files visibility belongs to the main copy's localStorage. Files itself consumes the branch.
       if (this.live?.review?.branch && !this.filesWanted()) {
         this.setFilesWanted(true);
@@ -2925,7 +2949,10 @@ print(json.dumps([words, missing, os.environ.get("SHELL") or "bash"]))
     }
     const quiet = Boolean(resizeOnly || (lead() && head("lead")));
     steps.push("shown",
-      ...(this.mine()?.zoomed ? [() => { if (this.mine()?.zoomed) run("pane.zoom", { pane: me.pane }); }, null] : []),
+      ...(this.mine()?.zoomed ? [() => {
+        if (this.view !== "overview") { this.view = "overview"; this.viewZoomed = false; this.viewNeedsSync = false; }
+        if (this.mine()?.zoomed) run("pane.zoom", { pane: me.pane });
+      }, null] : []),
       () => run("pane.resize", { pane: me.pane, direction: "up", px: 3000 }), null,
       () => run("pane.resize", { pane: me.pane, direction: "down", px: BAR }), null,
       () => run("pane.resize", { pane: lead().pane, direction: this.live.brief ? "down" : "up", px: 3000 }), null,
@@ -3170,14 +3197,49 @@ print(json.dumps([words, missing, os.environ.get("SHELL") or "bash"]))
     cx.notify();
   }
 
-  // ── Board is its own tab. Only the cockpit owns the layout and the lead. ──
-  openBoard(decisions = false, newTicket = false) {
+  // ── Board, Decisions, and RSI switch in-place inside the Orbit tab by zooming the bar pane. ──
+  showView(target, cx = null) {
+    if (this.closed) return;
+    const bar = this.mine();
+    if (!bar) return;
+    const space = this.space();
+    if (target === "overview") {
+      const changed = this.view !== "overview";
+      this.view = "overview";
+      this.viewZoomed = false;
+      this.viewNeedsSync = false;
+      if (bar.zoomed) run("pane.zoom", { pane: bar.pane });
+      if (space) {
+        const activeTab = space.tabs.find(t => t.active);
+        if (activeTab && activeTab.id !== bar.tab) run("tab.select", { id: bar.tab });
+      }
+      if (changed) { if (cx) cx.notify(); else redraw(); }
+      return;
+    }
+    const activeTab = space?.tabs.find(t => t.active);
+    if (activeTab && activeTab.id !== bar.tab) run("tab.select", { id: bar.tab });
+    if (!bar.zoomed) run("pane.zoom", { pane: bar.pane });
+    else this.viewZoomed = true;
+    this.view = target;
+    if (target === "board") {
+      if (cx) { this.viewNeedsSync = false; this.syncBoard(cx, true); }
+      else this.viewNeedsSync = true;
+    } else if (target === "rsi") {
+      if (cx) { this.viewNeedsSync = false; this.syncRsi(cx, true); }
+      else this.viewNeedsSync = true;
+    }
+    if (cx) cx.notify(); else redraw();
+  }
+  openBoard(decisions = false, newTicket = false, cx = null) {
     const space = this.space();
     if (!space || this.closed) return;
     const data = live.get(this.spaceId);
     if (!data) return;
     data.showDecisions = decisions;
+    data.boardIntent = decisions ? "decisions" : (data.awayTarget ? null : "board");
     data.newTicketFolder = newTicket ? this.folder() : null;
+    if (this.part === "main") return this.showView("board", cx);
+    if (data.openView) return data.openView("board");
     const pane = boardIn(space);
     if (pane) {
       data.openingBoard = null;
@@ -3234,43 +3296,10 @@ print(json.dumps([words, missing, os.environ.get("SHELL") or "bash"]))
       cx.notify();
     });
   }
-  syncBoard(cx, mount = false) {
-    if (this.closed) return;
-    const space = this.space();
-    const pane = mount ? boardIn(space) : this.visibleBoard(space);
-    if (!mount && !pane) return;
-    const data = live.get(this.spaceId);
-    if (data?.openingBoard && pane) data.openingBoard = null;
-    const tab = pane && space.tabs.find(t => t.id === pane.tab);
-    if (tab?.name === "Board") run("tab.rename", { id: tab.id, name: BOARD_TITLE });
-    if (pane && pane.name !== BOARD_TITLE) run("pane.rename", { pane: pane.pane, name: BOARD_TITLE });
-    if (this.boardNeedsProject()) {
-      if (this.loadingBoard || (this.boardError && Date.now() < this.retryBoardAt)) return;
-      const folder = this.panelFolder();
-      this.loadingBoard = true;
-      this.board?.close();
-      this.board = this.boardError = null;
-      cx.notify();
-      cx.spawn(async cx => {
-        let root;
-        try {
-          root = this.reviewState()?.files?.tickets?.root || (await projectWorktrees(folder))[0]?.path || folder;
-          if (this.closed || folder !== this.panelFolder()) return;
-          this.boardFolder = folder;
-          this.board = this.createBoard(root);
-          this.pollBoard(cx);
-        } catch (e) {
-          modFault(root, "board", e);
-          this.boardError = String(e.message || e);
-          this.retryBoardAt = Date.now() + 2000;
-        } finally {
-          this.loadingBoard = false;
-          cx.notify();
-        }
-      });
-      return;
-    }
-    const target = data?.awayTarget, board = this.board;
+  applyBoardRequests(cx, data) {
+    const board = this.board;
+    if (!board || !data) return;
+    const target = data.awayTarget;
     // A Brief action can replace an inline confirmation just like a click on the Board.
     if (target && board.items && !board.saving && !board.form && this.boardFolder === target.folder
       && (!board.decisionDraft || (target.mode && !board.decisionModal))) {
@@ -3292,7 +3321,7 @@ print(json.dumps([words, missing, os.environ.get("SHELL") or "bash"]))
       }
     }
     // Consume this once, even when switching to an existing draft. Never queue a second edit behind it.
-    if (data?.newTicketFolder) {
+    if (data.newTicketFolder) {
       const folder = data.newTicketFolder;
       data.newTicketFolder = null;
       if (folder === this.boardFolder && folder === this.panelFolder() && !board.form && !board.decisionDraft && !board.saving) {
@@ -3300,19 +3329,68 @@ print(json.dumps([words, missing, os.environ.get("SHELL") or "bash"]))
         board.startForm(null, cx);
       }
     }
-    if (data?.showDecisions) {
+    if (data.showDecisions) {
       data.showDecisions = false;
-      this.board.setView({ boardView: "decisions", showDecisions: false }, cx);
+      data.boardIntent = null;
+      board.setView({ boardView: "decisions", showDecisions: false }, cx);
+    } else if (data.boardIntent === "board") {
+      data.boardIntent = null;
+      if (board.view.boardView !== "board") board.setView({ boardView: "board" }, cx);
     }
+  }
+  syncBoard(cx, mount = false) {
+    if (this.closed) return;
+    const space = this.space();
+    const inline = this.part === "main";
+    const pane = inline ? (this.view === "board" && (mount || this.onScreen()) ? this.mine() : null)
+      : (mount ? boardIn(space) : this.visibleBoard(space));
+    if (!mount && !pane) return;
+    const data = live.get(this.spaceId);
+    if (!inline) {
+      if (data?.openingBoard && pane) data.openingBoard = null;
+      const tab = pane && space.tabs.find(t => t.id === pane.tab);
+      if (tab?.name === "Board") run("tab.rename", { id: tab.id, name: BOARD_TITLE });
+      if (pane && pane.name !== BOARD_TITLE) run("pane.rename", { pane: pane.pane, name: BOARD_TITLE });
+    }
+    if (this.boardNeedsProject()) {
+      if (this.loadingBoard || (this.boardError && Date.now() < this.retryBoardAt)) return;
+      const folder = this.panelFolder();
+      this.loadingBoard = true;
+      this.board?.close();
+      this.board = this.boardError = null;
+      cx.notify();
+      cx.spawn(async cx => {
+        let root;
+        try {
+          root = this.reviewState()?.files?.tickets?.root || (await projectWorktrees(folder))[0]?.path || folder;
+          if (this.closed || folder !== this.panelFolder()) return;
+          this.boardFolder = folder;
+          this.board = this.createBoard(root);
+          this.applyBoardRequests(cx, live.get(this.spaceId));
+          this.pollBoard(cx);
+        } catch (e) {
+          modFault(root, "board", e);
+          this.boardError = String(e.message || e);
+          this.retryBoardAt = Date.now() + 2000;
+        } finally {
+          this.loadingBoard = false;
+          cx.notify();
+        }
+      });
+      return;
+    }
+    this.applyBoardRequests(cx, data);
     this.pollBoard(cx);
     const sig = TicketsPart.devSig(this.devs(terminals()));
     if (sig !== this.boardSig) { this.boardSig = sig; cx.notify(); }
   }
-  openRsi() {
+  openRsi(cx = null) {
     const space = this.space();
     if (!space || this.closed) return;
     const data = live.get(this.spaceId);
     if (!data) return;
+    if (this.part === "main") return this.showView("rsi", cx);
+    if (data.openView) return data.openView("rsi");
     const pane = rsiIn(space);
     if (pane) {
       data.openingRsi = null;
@@ -3332,11 +3410,15 @@ print(json.dumps([words, missing, os.environ.get("SHELL") or "bash"]))
   syncRsi(cx, mount = false) {
     if (this.closed) return;
     const space = this.space();
-    const pane = mount ? rsiIn(space) : this.visibleRsi(space);
+    const inline = this.part === "main";
+    const pane = inline ? (this.view === "rsi" && (mount || this.onScreen()) ? this.mine() : null)
+      : (mount ? rsiIn(space) : this.visibleRsi(space));
     if (!mount && !pane) return;
-    const data = live.get(this.spaceId);
-    if (data?.openingRsi && pane) data.openingRsi = null;
-    if (pane && pane.name !== RSI_TITLE) run("pane.rename", { pane: pane.id, name: RSI_TITLE });
+    if (!inline) {
+      const data = live.get(this.spaceId);
+      if (data?.openingRsi && pane) data.openingRsi = null;
+      if (pane && pane.name !== RSI_TITLE) run("pane.rename", { pane: pane.pane, name: RSI_TITLE });
+    }
     const folder = this.panelFolder();
     if (!this.rsi || this.rsiFolder !== folder) {
       this.rsi?.close();
@@ -3349,28 +3431,37 @@ print(json.dumps([words, missing, os.environ.get("SHELL") or "bash"]))
     this.rsi.poll(cx);
   }
   renderRsi(t) {
-    if (!this.rsi) return div().p(10).text_size(12).text_color(t.dim).child("Loading RSI workbench…");
-    return v_flex().size_full().min_h(0).on_size_change((size, cx) => this.measureBar(size, cx))
-      .child(this.navigation(t)).child(div().flex_1().min_h(0).child(this.rsi.render(t, this)));
+    const body = this.rsi ? this.rsi.render(t, this)
+      : div().p(10).text_size(12).text_color(t.dim).child("Loading RSI workbench…");
+    return v_flex().size_full().min_h(0).bg(t.backdrop).text_color(t.text)
+      .on_size_change((size, cx) => this.measureBar(size, cx))
+      .child(this.navigation(t, null, null, "rsi")).child(div().flex_1().min_h(0).child(body));
   }
-  rsiButton(t, compact) {
-    const active = Boolean(this.rsi);
-    const open = () => { if (!this.rsi) this.openRsi(); };
+  rsiButton(t, compact, view) {
+    const active = view === "rsi";
+    const open = (_event, cx) => { if (!active) this.openRsi(cx); };
     return navTab(t, this, "orbit-rsi", "RSI", active, open, null,
       { icon: orbitIcon(t, "sparkle", active ? t.text : t.secondary), compact })
       .tooltip("Open Orbit RSI workbench · overnight self-improvement loops");
   }
   renderBoard(t) {
     // On return to a hidden tab, don't offer edits on the old project before the next timer tick.
-    if (this.boardNeedsProject()) return div().p(10).text_size(12).text_color(this.boardError ? t.ansi1 : t.dim)
-      .child(this.boardError || "Loading tickets…");
+    if (this.boardNeedsProject()) {
+      const loading = div().p(10).text_size(12).text_color(this.boardError ? t.ansi1 : t.dim)
+        .child(this.boardError || "Loading tickets…");
+      if (this.part !== "main") return loading;
+      return v_flex().size_full().min_h(0).bg(t.backdrop).text_color(t.text)
+        .on_size_change((size, cx) => this.measureBar(size, cx))
+        .child(this.navigation(t, null, null, "board")).child(div().flex_1().min_h(0).child(loading));
+    }
     const devs = this.devs(terminals());
     this.board.limit = awayLimit(this.board.projectLimit, live.get(this.spaceId)?.away);
     this.board.used = devs.length;
     const liveDevs = TicketsPart.liveDevs(this.board.root, devs, d => this.statusOf(d.address));
-    const content = this.board.render(t, FilesPart.prototype.seg.bind(this.board), liveDevs);
-    return v_flex().size_full().min_h(0).on_size_change((size, cx) => this.measureBar(size, cx))
-      .child(this.navigation(t)).child(div().flex_1().min_h(0).child(content));
+    const body = this.board.render(t, FilesPart.prototype.seg.bind(this.board), liveDevs);
+    return v_flex().size_full().min_h(0).bg(t.backdrop).text_color(t.text)
+      .on_size_change((size, cx) => this.measureBar(size, cx))
+      .child(this.navigation(t, null, null, "board")).child(div().flex_1().min_h(0).child(body));
   }
 
   measureBar({ width }, cx) {
@@ -3381,24 +3472,36 @@ print(json.dumps([words, missing, os.environ.get("SHELL") or "bash"]))
     return this.barWidth ? this.barWidth / (settings().zoom || 1) : this.viewport?.width || 1440;
   }
 
-  boardButton(t, compact) {
+  boardButton(t, compact, view) {
     const state = this.reviewState(), tickets = this.board || state?.files?.tickets;
     const count = tickets ? openCount(tickets) : state?.count ?? "…";
-    const active = Boolean(this.board && this.board.view.boardView !== "decisions");
+    const pendingDecisions = !this.board && Boolean(live.get(this.spaceId)?.showDecisions);
+    const active = view === "board" && (this.board ? this.board.view.boardView !== "decisions" : !pendingDecisions);
     const open = (_event, cx) => {
-      if (!this.board) this.openBoard();
+      if (this.part === "main") {
+        if (this.view !== "board") this.openBoard(false, false, cx);
+        else if (this.board && !active) this.board.setView({ boardView: "board" }, cx);
+        return;
+      }
+      if (!this.board) this.openBoard(false, false, cx);
       else if (!active) this.board.setView({ boardView: "board" }, cx);
     };
     return navTab(t, this, "orbit-board", "Board", active, open, count,
       { icon: orbitIcon(t, "board", active ? t.text : t.secondary), compact })
       .tooltip(count === "!" ? "Cannot read tickets. Open Orbit Board" : "Open Orbit Board");
   }
-  decisionButton(t, compact) {
+  decisionButton(t, compact, view) {
     const state = this.reviewState(), tickets = this.board || state?.files?.tickets;
     const count = tickets ? decisionCount(tickets) : state?.decisions ?? 0;
-    const active = this.board?.view.boardView === "decisions";
+    const pendingDecisions = !this.board && Boolean(live.get(this.spaceId)?.showDecisions);
+    const active = view === "board" && (this.board ? this.board.view.boardView === "decisions" : pendingDecisions);
     const open = (_event, cx) => {
-      if (!this.board) this.openBoard(true);
+      if (this.part === "main") {
+        if (this.view !== "board") this.openBoard(true, false, cx);
+        else if (this.board && !active) this.board.setView({ boardView: "decisions", showDecisions: false }, cx);
+        return;
+      }
+      if (!this.board) this.openBoard(true, false, cx);
       else if (!active) this.board.setView({ boardView: "decisions", showDecisions: false }, cx);
     };
     return navTab(t, this, "orbit-decisions", "Decisions", active, open, count,
@@ -3406,12 +3509,13 @@ print(json.dumps([words, missing, os.environ.get("SHELL") or "bash"]))
       .tooltip(`To decide · ${count}\nOpen questions and unreviewed lead decisions on the Board`);
   }
 
-  navigation(t, roles, bar = null) {
+  navigation(t, roles, bar = null, viewOverride = null) {
     const width = this.barSpace(), compact = width < 960, small = width < 720;
-    const tabTitle = this.board ? BOARD_TITLE : this.rsi ? RSI_TITLE : TAB_NAME;
-    const isSubTab = Boolean(this.board || this.rsi);
-    const folder = this.boardFolder || this.rsiFolder || this.folder(), version = this.versionInfo();
-    const tag = this.board ? this.board.tag : roles && this.projectFolder === folder && projectTag(this);
+    const view = viewOverride || (this.part === "board" ? "board" : this.part === "rsi" ? "rsi" : this.view || "overview");
+    const tabTitle = view === "board" ? BOARD_TITLE : view === "rsi" ? RSI_TITLE : TAB_NAME;
+    const isSubTab = view !== "overview";
+    const folder = (view === "board" && this.boardFolder) || (view === "rsi" && this.rsiFolder) || this.folder(), version = this.versionInfo();
+    const tag = view === "board" ? this.board?.tag : roles && this.projectFolder === folder && projectTag(this);
     const label = tag && tag !== "none" && projectTags[tag];
     const title = h_flex().id("orbit-title").gap(6).items_center().flex_none()
       .tooltip((version?.tip || tabTitle) + (label && width < 560 ? " · " + label : ""))
@@ -3433,11 +3537,14 @@ print(json.dumps([words, missing, os.environ.get("SHELL") or "bash"]))
         .child(orbitIcon(t, "git")).child(data(t, bar.branch, 11.5).min_w(0).truncate().text_color(t.secondary)));
     }
     const space = this.space(), overview = space && this.barIn(space);
+    const toOverview = this.part === "main"
+      ? (isSubTab ? (_event, cx) => this.showView("overview", cx) : null)
+      : (overview ? () => run("tab.select", { id: overview.tab }) : null);
     const tabs = h_flex().role("tab_list").flex_none().items_center()
       .child(navTab(t, this, "orbit-overview", "Overview", !isSubTab,
-        overview ? () => run("tab.select", { id: overview.tab }) : null, null,
+        toOverview, null,
         { icon: orbitIcon(t, "overview", isSubTab ? t.secondary : t.text), compact }).tooltip("Overview · Lead terminal"))
-      .child(this.boardButton(t, compact)).child(this.decisionButton(t, compact)).child(this.rsiButton(t, compact));
+      .child(this.boardButton(t, compact, view)).child(this.decisionButton(t, compact, view)).child(this.rsiButton(t, compact, view));
     const actions = h_flex().flex_1().min_w(0).gap(4).items_center().justify_end();
     if (!isSubTab && bar) {
       if (bar.notice) actions.child(div().id("orbit-notice").min_w(0).max_w(260).truncate()
@@ -3466,7 +3573,7 @@ print(json.dumps([words, missing, os.environ.get("SHELL") or "bash"]))
       const feedTip = "Dev team (" + bar.capacity + ") · Show or hide dev team pane";
       actions
         .child(this.actionButton(t, "orbit-new-ticket", compact ? "" : "New ticket", "New ticket on the Board",
-          () => this.openBoard(false, true), "primary", orbitIcon(t, "plus", t.ink))
+          cx => this.openBoard(false, true, cx), "primary", orbitIcon(t, "plus", t.ink))
           .accessibility_label("New ticket").when(compact, btn => btn.w(buttonSize.height).px(0).gap(0)))
         .child(iconButton(t, this, "orbit-feed", orbitIcon(t, "team", this.feedWanted() ? t.action : t.secondary),
           feedTip, (_event, cx) => this.toggleFeed(cx))
@@ -3962,6 +4069,8 @@ print(json.dumps([words, missing, os.environ.get("SHELL") or "bash"]))
 
   renderBar(t, cx) {
     if (this.exiting) return h_flex().size_full().items_center().px(12).text_color(t.ansi3).child("Exiting Orbit…");
+    if (this.view === "board") return this.renderBoard(t, cx);
+    if (this.view === "rsi") return this.renderRsi(t, cx);
     if (this.building ? !this.building.expired && !this.building.quiet : this.barAlone()) return this.renderLoader(t);
     const tab = this.inTab(), lead = this.leadOf(tab);
     // The pane list can still be incomplete while the window is hidden.

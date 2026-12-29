@@ -7,6 +7,7 @@ import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import * as terms from "../mods/orbit/terms.js";
 import * as git from "../mods/orbit/gitstat.js";
+import * as rsiLogic from "../mods/orbit/rsi_logic.js";
 
 const source = readFileSync(new URL("../mods/orbit/main.js", import.meta.url), "utf8")
   .replace(/^import .*$/gm, "").replace("export default class", "class");
@@ -97,7 +98,7 @@ function host() {
     InputState: { new: ({ placeholder, value }) => ({
       placeholder, value: () => value, on(event, handler) { this[event] = handler; },
       set_value(text) { value = text; this.change({}, cx); },
-      type(text) { this.set_value(text); }, set_step() {}, focus() {}, blur() {}, release() { this.released = true; },
+      type(text) { this.set_value(text); }, set_auto_grow() {}, set_rows() {}, set_step() {}, focus() {}, blur() {}, release() { this.released = true; },
     }) },
     Input: { new(input) { h.input = input; return element(); } },
     notify(n) { (h.notices ??= []).push(n); },
@@ -162,20 +163,21 @@ function host() {
   };
   const load = (name, exports, extra = {}) => {
     const code = readFileSync(new URL("../mods/orbit/" + name + ".js", import.meta.url), "utf8")
-      .replace(/^import .*$/gm, "").replace(/^export /gm, "");
+      .replace(/^import[\s\S]*?from\s+"[^"]+";?\s*$/gm, "").replace(/^export /gm, "");
     return vm.runInNewContext(code + "\n(" + exports + ")", { ...imports, ...extra });
   };
   imports.accentPicker = load("picker", "accentPicker", {
     Background: { linear_gradient: element }, PathBuilder: { fill: element }, window: { paint_path: () => element() },
   });
-  const tickets = load("tickets", "{ TicketsPart, ticketCommand }", { TextareaState: imports.InputState });
+  const tickets = load("tickets", "{ TicketsPart, ticketCommand }", { TextareaState: imports.InputState, Textarea: imports.Input });
   Object.assign(imports, load("layout", "{ layoutAction, registerBar }"));
   const renderBrief = load("brief", "renderBrief", tickets);
   const FilesPart = load("files", "FilesPart", { ...tickets, ...git });
+  const RsiPart = load("rsi", "RsiPart", { ...rsiLogic, TextareaState: imports.InputState, Textarea: imports.Input });
   // The update state lives on globalThis so that it outlives a module reload. Tests can reach it here.
   h.updatesStore = {};
   const { Orbit, FEED_ARGV } = vm.runInNewContext(source + "\n({ Orbit, FEED_ARGV })",
-    { ...imports, ...tickets, ...git, FilesPart, renderBrief, [Symbol.for("orbit.updates")]: h.updatesStore });
+    { ...imports, ...tickets, ...git, FilesPart, RsiPart, renderBrief, [Symbol.for("orbit.updates")]: h.updatesStore });
   h.feedArgv = FEED_ARGV;
   h.init = (props) => {
     h.props = props;
@@ -956,43 +958,51 @@ function publishBoard(h) {
   return { tab, pane };
 }
 
-test("Board opens once per space, tolerates delayed publication and reopens after close", async () => {
+test("Board, Decisions and RSI switch in-place via pane.zoom without opening a new tab", async () => {
   const h = host(), { view } = await h.main();
-  h.spaces.push({ id: "other", tabs: [{ id: "other-board", name: "Board" }] });
-  h.panes.push({ tab: "other-board", pane: "other-board-pane", mod: "orbit", name: "Orbit Board" });
-  h.spaces[0].tabs.push({ id: "user", name: "Board" });
-  h.panes.push({ tab: "user", pane: "user-shell", terminal: "user" });
-  view.renderBar(ui);
-  const click = () => h.clicks["orbit-board"]({}, h.cx);
-  click();
-  click();
-  const props = { ...space, part: "board" };
-  assert.deepEqual(JSON.parse(JSON.stringify(h.calls)), [
-    ["tab.new", { space: "s", mod: "orbit", name: "Orbit Board", props }],
-  ]);
+  const bar = h.panes.find(p => p.pane === "bar");
   h.git = () => noGit;
-  const board = h.init(props);
+  h.exec = (_, args) => args[1] === "board" ? { code: 0, stdout: JSON.stringify({ tickets: [] }) } : undefined;
+  view.renderBar(ui);
+  const click = id => h.clicks["orbit-" + id]({}, h.cx);
+  click("board");
   await h.drain();
-  assert.equal(board.board.root, space.folder);
-  assert.equal(h.calls.length, 1, "no pane was named before the new tab appeared");
-  const { tab, pane } = publishBoard(h);
-  click();
-  assert.equal(h.calls.at(-1)[1].id, tab.id);
-  h.tick(500, 2);
-  assert.equal(pane.name, "Orbit Board");
-  tab.name = "Renamed";
-  click();
-  assert.equal(h.calls.at(-1)[0], "tab.select");
-  assert.equal(h.calls.at(-1)[1].id, tab.id);
-  await board.close(h.cx);
-  h.spaces[0].tabs.pop();
-  h.panes.pop();
-  click();
-  assert.equal(h.calls.at(-1)[0], "tab.new");
+  assert.deepEqual(JSON.parse(JSON.stringify(h.calls)), [
+    ["pane.zoom", { pane: "bar" }],
+  ]);
+  assert.equal(view.view, "board");
+  assert.equal(view.board.root, space.folder);
+  bar.zoomed = true;
+  h.tick(150);
+  assert.equal(view.viewZoomed, true);
+  // Switching Board -> RSI stays zoomed without calling pane.zoom again or tab.new.
+  view.renderBar(ui);
+  click("rsi");
+  await h.drain();
+  assert.equal(view.view, "rsi");
+  assert.equal(h.calls.length, 1, "switching sub-views keeps the bar pane zoomed without new tabs");
+  assert.ok(!h.calls.some(([cmd]) => cmd === "tab.new"));
+  // Overview unzooms the bar pane back to 44px.
+  view.renderBar(ui);
+  click("overview");
+  assert.equal(view.view, "overview");
+  assert.deepEqual(JSON.parse(JSON.stringify(h.calls.at(-1))), ["pane.zoom", { pane: "bar" }]);
+  bar.zoomed = false;
+  // Manual Herdr unzoom while on Board returns to Overview automatically.
+  view.renderBar(ui);
+  click("board");
+  await h.drain();
+  bar.zoomed = true;
+  h.tick(150);
+  assert.equal(view.view, "board");
+  bar.zoomed = false;
+  h.tick(150);
+  assert.equal(view.view, "overview");
 });
 
 test("Orbit selects the current destination and New ticket preserves an open Board draft", async () => {
   const h = host(), { view } = await h.main();
+  const bar = h.panes.find(p => p.pane === "bar");
   h.git = () => noGit;
   h.exec = (_, args) => args[1] === "board" ? { code: 0, stdout: JSON.stringify({ tickets: [] }) } : undefined;
   const click = id => h.clicks["orbit-" + id]({}, h.cx);
@@ -1005,38 +1015,40 @@ test("Orbit selects the current destination and New ticket preserves an open Boa
   click("settings");
   assert.equal(h.overlay.props.part, "settings");
   click("decisions");
-  publishBoard(h);
-  const tab = h.init({ ...space, part: "board" });
+  bar.zoomed = true;
   await h.drain();
-  tab.syncBoard(h.cx);
-  tab.render();
+  view.renderBar(ui);
   assert.equal(h.controls["orbit-decisions"].aria_selected, true);
-  assert.equal(tab.board.view.boardView, "decisions");
+  assert.equal(view.board.view.boardView, "decisions");
   click("board");
-  tab.render();
+  view.renderBar(ui);
   assert.equal(h.controls["orbit-board"].aria_selected, true);
   click("decisions");
+  view.renderBar(ui);
   click("overview");
-  assert.equal(h.calls.at(-1)[0], "tab.select");
-  assert.equal(h.calls.at(-1)[1].id, "tab");
+  bar.zoomed = false;
+  assert.equal(view.view, "overview");
+  assert.equal(h.calls.at(-1)[0], "pane.zoom");
+  view.renderBar(ui);
   click("new-ticket");
-  tab.syncBoard(h.cx);
-  assert.equal(tab.board.view.boardView, "board");
-  const draft = tab.board.form;
+  bar.zoomed = true;
+  await h.drain();
+  assert.equal(view.board.view.boardView, "board");
+  const draft = view.board.form;
   assert.equal(draft.ticket, null);
   draft.title.type("Keep this draft");
-  click("new-ticket");
-  tab.syncBoard(h.cx);
-  assert.equal(tab.board.form.title.value(), "Keep this draft");
-  tab.board.closeForm();
-  tab.syncBoard(h.cx);
-  assert.equal(tab.board.form, null, "a duplicate request is not deferred");
-  click("new-ticket");
+  view.openBoard(false, true, h.cx);
+  assert.equal(view.board.form.title.value(), "Keep this draft");
+  view.board.closeForm();
+  view.syncBoard(h.cx);
+  assert.equal(view.board.form, null, "a duplicate request is not deferred");
+  view.live.boardRequest = { decisions: false, create: true, root: space.folder };
   view.live.folder = "/another-project";
-  tab.syncBoard(h.cx);
+  view.syncBoard(h.cx);
   await h.drain();
-  tab.syncBoard(h.cx);
-  assert.ok(!tab.board.form, "a request cannot transfer to another project");
+  view.syncBoard(h.cx);
+  assert.equal(view.board.root, "/another-project");
+  assert.ok(!view.board.form, "a request cannot transfer to another project");
 });
 
 test("compact Orbit uses the pane width at host zoom, keeps labels in tips and ignores stale branches", async () => {
@@ -1070,22 +1082,20 @@ test("compact Orbit uses the pane width at host zoom, keeps labels in tips and i
   assert.equal(view.orbitFocus.size, 0);
 });
 
-test("Board selects a legacy tab both before and after the pane has been named", async () => {
-  for (const named of [false, true]) {
-    const h = host(), { view } = await h.main();
-    const { tab, pane } = publishBoard(h);
-    tab.name = named ? "Custom title" : "Board";
-    if (named) pane.name = "Orbit Board";
-    view.openBoard();
-    assert.deepEqual(h.calls.map(([cmd, args]) => [cmd, args.id]), [["tab.select", tab.id]]);
-    h.git = () => noGit;
-    h.init({ ...space, part: "board" });
-    await h.drain();
-    assert.equal(pane.name, "Orbit Board");
-    view.openBoard();
-    assert.equal(h.calls.at(-1)[0], "tab.select");
-    assert.equal(h.calls.at(-1)[1].id, tab.id);
-  }
+test("Board from another Orbit pane switches the Orbit tab to Board in-place", async () => {
+  const h = host(), { view } = await h.main();
+  const bar = h.panes.find(p => p.pane === "bar");
+  h.git = () => noGit;
+  h.exec = (_, args) => args[1] === "board" ? { code: 0, stdout: JSON.stringify({ tickets: [] }) } : undefined;
+  const files = h.init({ ...space, part: "files" });
+  files.openBoard(true);
+  assert.equal(view.view, "board");
+  assert.deepEqual(JSON.parse(JSON.stringify(h.calls.at(-1))), ["pane.zoom", { pane: "bar" }]);
+  assert.ok(!h.calls.some(([cmd]) => cmd === "tab.new"));
+  bar.zoomed = true;
+  h.tick(150);
+  await h.drain();
+  assert.equal(view.board.view.boardView, "decisions");
 });
 
 test("Board migrates only its exact legacy tab title and leaves custom titles alone", async () => {

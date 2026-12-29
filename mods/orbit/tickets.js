@@ -789,7 +789,10 @@ export class TicketsPart {
       status: ticket?.status ?? status, focus: cx.focus_handle(),
       trigger: cx.focus_handle(), menu: cx.focus_handle(), statusScroll: ScrollHandle.new(), thread: ticket ? ScrollHandle.new() : null,
       title: InputState.new({ placeholder: "Title (required)", value: ticket?.title ?? "" }),
-      detail: TextareaState.new({ placeholder: "Detail", value: ticket?.detail ?? "", rows: 3 }),
+      detail: TextareaState.new({ placeholder: "Detail", value: ticket?.detail ?? "", rows: 4 }),
+      detailHeight: null,
+      detailMeasured: null,
+      detailDrag: null,
       estimate: InputState.new({ placeholder: "Optional", value: String(ticket?.estimate_min ?? "") }),
       dependsOn: InputState.new({ placeholder: "e.g. T-4, T-7", value: ticket?.depends_on?.join(", ") ?? "" }),
       ciOpen: Boolean(ticket?.ci),
@@ -799,6 +802,7 @@ export class TicketsPart {
     };
     initControls(form, cx, ["orbit-tickets-cancel", "orbit-tickets-save", "orbit-tickets-confirm", "orbit-tickets-keep", "orbit-tickets-history"]);
     form.estimate.set_step(1);
+    form.detail.set_auto_grow?.(4, 24);
     for (const input of [form.title, form.detail, form.estimate, form.dependsOn, form.comment, form.revision, form.pr])
       input?.on("change", (_e, cx) => { form.confirmClose = false; cx.notify(); });
     form.title.on("submit", (_e, cx) => this.submit(cx));
@@ -1478,7 +1482,57 @@ export class TicketsPart {
             .text_size(11).text_color(t.dim).child("Check Follow GitHub CI in Settings → Lead.")));
         return el;
       })
-      .child(field("detail", form.detail, Textarea.new(form.detail), 72))
+      .child((() => {
+        const manual = form.detailHeight !== null;
+        const area = Textarea.new(form.detail).w_full().text_size(type.control)
+          .text_color(form.detail.value() ? t.foreground : t.dim);
+        if (manual) area.h_full();
+        const box = div().id("orbit-tickets-detail").px(8).py(manual ? 0 : 4).flex_none()
+          .when(manual, el => el.h(form.detailHeight).flex().items_center())
+          .when(!manual, el => el.min_h(88))
+          .rounded(radius.action).border_1().border_color(form.detailDrag ? t.accent : t.input).bg(t.tile).cursor_text()
+          .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+          .on_size_change(({ height }) => {
+            const z = settings().zoom || 1;
+            if (height > 0) form.detailMeasured = height / z;
+          })
+          .child(area);
+        const handle = h_flex().id("orbit-tickets-detail-resize").h(10).w_full().flex_none()
+          .items_center().justify_center().cursor_ns_resize()
+          .tooltip(manual ? "Drag to resize · Double-click to auto-fit" : "Drag to resize description")
+          .on_mouse_down("left", (e, cx) => {
+            cx.stop_propagation();
+            if (e.click_count >= 2) {
+              form.detailHeight = null;
+              form.detailDrag = null;
+              form.detail.set_auto_grow?.(4, 24);
+              cx.notify();
+              return;
+            }
+            const zoom = settings().zoom || 1;
+            const startHeight = form.detailHeight ?? Math.max(88, Math.round(form.detailMeasured ?? 96));
+            form.detailDrag = { startY: e.position?.y ?? 0, startHeight, zoom };
+            cx.notify();
+          })
+          .on_window_mouse_move((e, cx) => {
+            if (!form.detailDrag) return;
+            if (e.pressed_button !== "left") { form.detailDrag = null; cx.notify(); return; }
+            const delta = ((e.position?.y ?? form.detailDrag.startY) - form.detailDrag.startY) / form.detailDrag.zoom;
+            const next = Math.max(80, Math.min(640, Math.round(form.detailDrag.startHeight + delta)));
+            if (form.detailHeight === null) form.detail.set_rows?.(4);
+            if (next !== form.detailHeight) {
+              form.detailHeight = next;
+              cx.notify();
+            }
+          })
+          .on_window_mouse_up("left", (_e, cx) => {
+            if (!form.detailDrag) return;
+            form.detailDrag = null;
+            cx.notify();
+          })
+          .child(div().w(32).h(3).rounded_full().bg(form.detailDrag ? t.accent : t.stroke));
+        return v_flex().flex_none().gap(2).child(box).child(handle);
+      })())
       .child(h_flex().flex_none().items_center().gap(6)
         .child(div().text_size(11).text_color(t.dim).child("Estimate (min)"))
         .child(field("estimate", form.estimate, NumberInput.new(form.estimate)
