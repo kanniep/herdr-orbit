@@ -43,7 +43,7 @@ function host() {
       h.panes.push({ pane: "hl", tab: "tab", mod: "orbit", name: "Tech lead" },
         { pane: "hf", tab: "tab", mod: "orbit", name: "Dev team" },
         { pane: "files", tab: "tab", mod: "orbit", name: "Orbit files" });
-      storage["orbit.layout"] = "orbit-8";
+      storage["orbit.layout"] = "orbit-9";
       storage["orbit.panes"] = JSON.stringify({
         lead: { tab: "tab", marker: "orbit-lead-1", pane: "p-lead", terminal: "t-lead", created: h.now },
         feed: { tab: "tab", marker: "orbit-feed-1", pane: "p-feed", terminal: "t-feed", created: h.now },

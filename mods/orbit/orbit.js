@@ -4,12 +4,12 @@ export { dark, light };
 
 export const type = Object.freeze({
   ui: "Helvetica Neue,Helvetica,Arial,sans-serif", data: "Menlo,Consolas,monospace",
-  title: 25, section: 19, body: 16, control: 13, code: 13,
+  title: 20, section: 16, body: 14, control: 12.5, code: 12,
 });
-export const buttonSize = Object.freeze({ height: 28, small: 24, padding: 8, smallPadding: 5, gap: 4, icon: 16 });
-export const paneHeader = Object.freeze({ height: 52, title: buttonSize.small, metrics: 20, gap: 2, inset: 8 });
+export const buttonSize = Object.freeze({ height: 26, small: 22, padding: 7, smallPadding: 5, gap: 4, icon: 14 });
+export const paneHeader = Object.freeze({ height: 40, title: 18, metrics: 16, gap: 2, inset: 8 });
 export const spacing = Object.freeze([4, 8, 12, 16, 24, 32]);
-export const radius = Object.freeze({ action: 8, card: 12, panel: 15, dialog: 20 });
+export const radius = Object.freeze({ action: 6, card: 10, panel: 12, dialog: 16 });
 export const motionMs = Object.freeze({ hover: 120, view: 160, drawer: 220, move: 260, confirm: 320, activityCycle: 1650 });
 export const easing = Object.freeze([0.2, 0.8, 0.2, 1]);
 

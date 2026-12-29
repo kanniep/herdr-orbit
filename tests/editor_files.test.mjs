@@ -656,7 +656,7 @@ test("Changed draws only visible rows, uses one font lookup, ignores deleted and
   part.render();
   const list = lists[0];
   assert.equal(list.count, 2000);
-  assert.equal(list.height, 40);
+  assert.equal(list.height, 32);
   assert.equal(labels.includes("file0"), false);
   assert.equal(list.draw(1, 21).length, 20);
   assert.equal(settingsCalls(), 1);

@@ -98,12 +98,12 @@ const ROLE = "orbit.role", TASK = "orbit.task", PROJECT = "orbit.project", ENGIN
 // The lead and feed terminals also carry their split marker as a core label. Labels, the address and the creation time
 // survive a core restart (the core relaunches a lost terminal as a plain shell); the marker in argv does not.
 const MARKER = "orbit.marker";
-const LAYOUT = "orbit-8";                 // stamp of the applied layout: change it to re-apply on every tab
-const BAR = 110, HEADER_INSET = 10;          // Herdr's pane title extends ~10px below its minimum pane height
+const LAYOUT = "orbit-9";                 // stamp of the applied layout: change it to re-apply on every tab
+const BAR = 44, HEADER_INSET = 10;           // Herdr's pane title extends ~10px below its minimum pane height
 const CARD_W = 640, CARD_H = 148;
-const FILES_W = 320;                        // px added to the Files column's minimum width
+const FILES_W = 300;                        // px added to the Files column's minimum width
 const STRIP_LIFT = 12;                       // lift both minimised terminal titles clear of the window edge
-const RESIZE_PX = 120, RESIZE_WAIT = 600;   // window change on either axis, then ms without another change
+const RESIZE_PX = 80, RESIZE_WAIT = 180;    // window change on either axis, then ms without another change
 const POLL_MS = 4000;
 const RESTART_WAIT = 60000;
 const restartQueued = "Restart queued. Waiting for the lead to be idle.";
@@ -627,8 +627,8 @@ export default class Orbit extends View {
       const tabs = ["overview", "board", "decisions", "preferences"].map(key => "orbit-" + key);
       const ids = {
         main: [...tabs, ...["check", "update", "update-restart", "start", "outdated", "reread", "lead-restart",
-          "integration", "lead-decisions", ...DECISION_PRESETS.map(presetId), "away", "dev-slots",
-          "new-ticket", "files", "more", "settings", "layout", "exit",
+          "integration", "lead-decisions", "decisions-back", ...DECISION_PRESETS.map(presetId), "away", "dev-slots",
+          "new-ticket", "feed", "files", "more", "settings", "layout", "exit",
           ...INTEGRATIONS.map(i => "integration-" + i.value)].map(key => "orbit-" + key)],
         head: P.slot === "lead" ? ["lead-brief", "lead-terminal", "lead-open", "lead-send", "lead-restore"] : null,
         board: tabs,
@@ -885,9 +885,18 @@ export default class Orbit extends View {
       if (old) { run("pane.rename", { pane: old[1].pane, name: HEAD[old[0]] }); return; }
       const files = this.filesOf(t);
       const has = Boolean(files); // Files column closed by hand: hidden, and kept hidden
-      if (this.filesSeen && !has && this.filesWanted()) this.setFilesWanted(false);
+      if (this.filesSeen && !has) this.setFilesWanted(false);
       this.filesSeen = has;
-      const broken = !this.leadOf(t) || !this.feedOf(t) || !this.headOf(t, "lead") || !this.headOf(t, "feed")
+      const hasFeed = Boolean(this.feedOf(t)), hasFeedHead = Boolean(this.headOf(t, "feed"));
+      if ((this.feedSeen && !hasFeed) || (this.feedHeadSeen && !hasFeedHead)) {
+        this.setFeedWanted(false);
+        this.pick = this.feedPane = this.feedShows = null;
+        delete this.live.shown;
+      }
+      this.feedSeen = hasFeed;
+      this.feedHeadSeen = hasFeedHead;
+      const wantFeed = this.feedWanted();
+      const broken = !this.leadOf(t) || !this.headOf(t, "lead") || hasFeed !== wantFeed || hasFeedHead !== wantFeed
         || localStorage.getItem("orbit.layout") !== LAYOUT || has !== this.filesWanted();
       if (!broken && this.notice === unverified) { this.notice = null; cx.notify(); }
       if (broken && Date.now() - (this.builtAt || 0) > 5000) { this.builtAt = Date.now(); this.ensure(false, cx); }
@@ -1537,7 +1546,7 @@ print(json.dumps([words, missing, os.environ.get("SHELL") or "bash"]))
     this.live.batch = null;
     this.live.review = {};
     this.project = this.leadBase = this.prompts = null;
-    this.filesSeen = this.pick = this.ticketIdleSince = null;
+    this.filesSeen = this.feedSeen = this.feedHeadSeen = this.pick = this.ticketIdleSince = null;
     this.ready = false;
     redraw();
     cx.spawn(async (cx) => {
@@ -2085,7 +2094,10 @@ print(json.dumps([words, missing, os.environ.get("SHELL") or "bash"]))
       delete this.live.shown;
       redraw();
     }
-    if (!feed || !this.onScreen() || !this.headOf(tab, "feed")) return true;
+    if (!feed || !this.onScreen() || !this.headOf(tab, "feed")) {
+      if (!this.feedWanted()) this.pick = null;
+      return true;
+    }
     const devs = this.devs(terminals()), pick = this.chosen(devs), addr = pick?.address ?? null;
     if (this.feedPane !== feed.pane) {
       this.feedPane = feed.pane;
@@ -3008,11 +3020,11 @@ print(json.dumps([words, missing, os.environ.get("SHELL") or "bash"]))
     if (!me || this.building || this.restarting || this.launching) return;
     const t = () => this.inTab();
     const lead = () => this.leadOf(t()), feed = () => this.feedOf(t()), head = (slot) => this.headOf(t(), slot);
-    const files = () => this.filesOf(t()), want = this.filesWanted();
+    const files = () => this.filesOf(t()), want = this.filesWanted(), wantFeed = this.feedWanted();
     const firstLayout = t().length === 1;
     // Allow time for the terminal list to catch up with restored panes. An older layout may have
     // unmarked sessions. Automatic repair must not start a second lead next to one of those.
-    const missing = ["lead", "feed"].filter((slot) => !this.ownedPane(t(), slot));
+    const missing = ["lead", ...(wantFeed ? ["feed"] : [])].filter((slot) => !this.ownedPane(t(), slot));
     if (resizeOnly && (missing.length || this.legacyIssue)) return;
     const waiting = !force && missing.some((slot) => {
       const id = this.owned[slot];
@@ -3025,15 +3037,17 @@ print(json.dumps([words, missing, os.environ.get("SHELL") or "bash"]))
       return;
     }
     if (this.notice === unverified) this.notice = null;
-    const complete = lead() && feed() && head("lead") && head("feed") && Boolean(files()) === want
-      && localStorage.getItem("orbit.layout") === LAYOUT;
-    // Leave missing panes and manual Files closures to the normal repair timer.
+    const complete = lead() && head("lead") && Boolean(feed()) === wantFeed && Boolean(head("feed")) === wantFeed
+      && Boolean(files()) === want && localStorage.getItem("orbit.layout") === LAYOUT;
+    // Leave missing panes and manual Files/Dev team closures to the normal repair timer.
     const shown = () => this.onScreen() && (!resizeOnly || !t().some((p) => p.zoomed));
     if (resizeOnly ? !complete || !shown() : complete && !force) return;
     const steps = [];
     const P = props() || {};
-    if (!resizeOnly) this.filesBirth = this.filesSeen = null; // a build's own pane changes are not a manual close
+    if (!resizeOnly) this.filesBirth = this.filesSeen = this.feedSeen = this.feedHeadSeen = null; // a build's own pane changes are not a manual close
     if (!want && files()) steps.push(() => { const f = files(); if (f) run("pane.close", { pane: f.pane }); }, () => !files());
+    if (!wantFeed && head("feed")) steps.push(() => { const h = head("feed"); if (h) run("pane.close", { pane: h.pane }); }, () => !head("feed"));
+    if (!wantFeed && feed()) steps.push(() => { const f = feed(); if (f) run("pane.close", { pane: f.pane }); }, () => !feed());
     const split = (slot, anchor, direction) => {
       steps.push(() => {
         const pane = anchor(), marker = splitMarker(slot);
@@ -3059,17 +3073,17 @@ print(json.dumps([words, missing, os.environ.get("SHELL") or "bash"]))
         steps.push(() => run("pane.swap", { pane: lead().pane, target: feed().pane }), null);
       } else split("lead", () => me, "down");
     }
-    if (!feed()) {
+    if (wantFeed && !feed()) {
       if (head("feed")) split("feed", () => head("feed"), "down");
       else split("feed", lead, "right");
     }
-    // Files column, right of the feed and full height under the bar: the dev header goes first (re-made below).
-    const dropFeedHead = want && !files() && Boolean(head("feed"));
+    // Files column, right of the feed (or lead when Dev team is hidden) and full height under the bar.
+    const dropFeedHead = wantFeed && want && !files() && Boolean(head("feed"));
     if (want && !files()) {
       if (dropFeedHead) steps.push(() => { const h = head("feed"); if (h) run("pane.close", { pane: h.pane }); }, () => !head("feed"));
       steps.push(() => {
         this.filesBirth = new Set(t().map((p) => p.pane));
-        run("pane.split", { direction: "right", pane: feed().pane, mod: MOD, props: { space: P.space, folder: this.folder(), part: "files" } });
+        run("pane.split", { direction: "right", pane: ((wantFeed && feed()) || lead()).pane, mod: MOD, props: { space: P.space, folder: this.folder(), part: "files" } });
       }, () => {
         const fresh = t().find((p) => p.mod === MOD && !this.filesBirth?.has(p.pane));
         if (!fresh) return false;
@@ -3079,7 +3093,7 @@ print(json.dumps([words, missing, os.environ.get("SHELL") or "bash"]))
       });
     }
     // Headers: split below their pane, named at once, then swapped above it.
-    for (const slot of ["lead", "feed"]) {
+    for (const slot of ["lead", ...(wantFeed ? ["feed"] : [])]) {
       if (head(slot) && !(slot === "feed" && dropFeedHead)) continue;
       const under = slot === "lead" ? lead : feed;
       steps.push(() => {
@@ -3103,8 +3117,8 @@ print(json.dumps([words, missing, os.environ.get("SHELL") or "bash"]))
       // Files: its only vertical border is its left one (never resize it vertically: its top border is the bar's).
       ...(want ? [() => { const f = files(); if (f) run("pane.resize", { pane: f.pane, direction: "right", px: 3000 }); }, null,
         () => { const f = files(); if (f) run("pane.resize", { pane: f.pane, direction: "left", px: FILES_W }); }, null] : []),
-      () => { if (resizeOnly) this.feedSize = null; else this.feedPane = null; }, (cx) => this.syncFeed(cx),
-      (cx) => this.balance(cx, shown), () => !this.balancing,
+      ...(wantFeed ? [() => { if (resizeOnly) this.feedSize = null; else this.feedPane = null; }, (cx) => this.syncFeed(cx),
+        (cx) => this.balance(cx, shown), () => !this.balancing] : []),
       () => {
         localStorage.setItem("orbit.layout", LAYOUT);
         const l = lead(), current = focused()?.pane;
@@ -3130,7 +3144,7 @@ print(json.dumps([words, missing, os.environ.get("SHELL") or "bash"]))
       const st = steps[d.i];
       if (st === "shown") {
         d.since ??= Date.now();
-        if (Date.now() - d.since >= 600) {
+        if (Date.now() - d.since >= 120) {
           // A later window change during sizing still needs a pass once this build finishes.
           this.measureWindow();
           this.sizedFor = this.viewport;
@@ -3140,7 +3154,7 @@ print(json.dumps([words, missing, os.environ.get("SHELL") or "bash"]))
       }
       if (typeof st === "function" && !d.waiting) { st(cx); d.waiting = Date.now(); return; }
       const until = steps[d.i + 1];
-      if (until === null ? Date.now() - d.waiting >= 400 : until(cx)) { d.i += 2; d.waiting = 0; }
+      if (until === null ? Date.now() - d.waiting >= 80 : until(cx)) { d.i += 2; d.waiting = 0; }
     });
     this.openLoader(task, cx);
   }
@@ -3215,8 +3229,9 @@ print(json.dumps([words, missing, os.environ.get("SHELL") or "bash"]))
       };
       try {
         let perCol = 8, last = null;
-        for (let i = 0; i < 5; i++) {
-          await cx.sleep(450);
+        if (!this.feedOf(this.inTab())) return;
+        for (let i = 0; i < 3; i++) {
+          await cx.sleep(120);
           if (!shown()) break;
           const tab = this.inTab(), c = this.leadOf(tab), s = this.feedOf(tab);
           if (!c || !s) break;
@@ -3326,19 +3341,49 @@ print(json.dumps([words, missing, os.environ.get("SHELL") or "bash"]))
       .child(segment(true, "Brief")).child(segment(false, "Terminal"));
   }
 
-  // ── Files column: shown unless hidden for this project (localStorage "orbit.files", shared by every tab) ──
+  // ── Files column: opt-in per project; existing panes in restored tabs stay open until closed ──
   filesWanted() {
-    try { return (JSON.parse(localStorage.getItem("orbit.files") || "{}") || {})[this.folder()] !== false; } catch { return true; }
+    try {
+      const saved = (JSON.parse(localStorage.getItem("orbit.files") || "{}") || {})[this.folder()];
+      if (typeof saved === "boolean") return saved;
+    } catch {}
+    return Boolean(this.filesOf(this.inTab()));
   }
   setFilesWanted(v) {
     let all = {};
     try { all = JSON.parse(localStorage.getItem("orbit.files") || "{}") || {}; } catch {}
-    if (v) delete all[this.folder()]; else all[this.folder()] = false;
+    all[this.folder()] = Boolean(v);
     localStorage.setItem("orbit.files", JSON.stringify(all));
   }
   filesOf(tab) { return tab.find(isFiles); }
   toggleFiles(cx) {
     this.setFilesWanted(!this.filesWanted());
+    if (!this.building) { this.builtAt = Date.now(); this.ensure(true, cx); } // else the 1500 ms check picks it up
+    cx.notify();
+  }
+
+  // ── Dev team pane: opt-in per project; existing panes in restored tabs stay open until closed ──
+  feedWanted() {
+    try {
+      const saved = (JSON.parse(localStorage.getItem("orbit.feed") || "{}") || {})[this.folder()];
+      if (typeof saved === "boolean") return saved;
+    } catch {}
+    const t = this.inTab();
+    return Boolean(this.feedOf(t) || this.headOf(t, "feed"));
+  }
+  setFeedWanted(v) {
+    let all = {};
+    try { all = JSON.parse(localStorage.getItem("orbit.feed") || "{}") || {}; } catch {}
+    all[this.folder()] = Boolean(v);
+    localStorage.setItem("orbit.feed", JSON.stringify(all));
+  }
+  toggleFeed(cx) {
+    const next = !this.feedWanted();
+    this.setFeedWanted(next);
+    if (!next) {
+      this.pick = this.feedPane = this.feedShows = null;
+      delete this.live.shown;
+    }
     if (!this.building) { this.builtAt = Date.now(); this.ensure(true, cx); } // else the 1500 ms check picks it up
     cx.notify();
   }
@@ -3579,26 +3624,31 @@ print(json.dumps([words, missing, os.environ.get("SHELL") or "bash"]))
       .tooltip(`To decide · ${count}\nOpen questions and unreviewed lead decisions on the Board`);
   }
 
-  navigation(t, roles) {
+  navigation(t, roles, bar = null) {
     const width = this.barSpace(), compact = width < 960, small = width < 720;
     const tabTitle = this.board ? BOARD_TITLE : this.rsi ? RSI_TITLE : TAB_NAME;
     const isSubTab = Boolean(this.board || this.rsi);
     const folder = this.boardFolder || this.rsiFolder || this.folder(), version = this.versionInfo();
     const tag = this.board ? this.board.tag : roles && this.projectFolder === folder && projectTag(this);
     const label = tag && tag !== "none" && projectTags[tag];
-    const title = h_flex().id("orbit-title").gap(8).items_center().flex_none()
+    const title = h_flex().id("orbit-title").gap(6).items_center().flex_none()
       .tooltip((version?.tip || tabTitle) + (label && width < 560 ? " · " + label : ""))
-      .child(orbitMark(t, { size: small ? 24 : 32 }))
-      .when(!small, el => el.child(div().text_size(24).font_bold().child(tabTitle)));
-    const left = h_flex().flex_1().min_w(0).gap(12).items_center().overflow_hidden().child(title)
-      .when(width >= 560, el => el.child(h_flex().id("orbit-project").min_w(0).gap(8).items_center()
-        .border_l_1().border_color(t.stroke).pl(12).tooltip(folder)
-        .child(orbitIcon(t, "folder")).child(div().min_w(0).truncate().text_size(16).child(base(folder)))));
+      .child(orbitMark(t, { size: 22 }))
+      .when(!small, el => el.child(div().text_size(15).font_bold().child(tabTitle)));
+    const left = h_flex().flex_1().min_w(0).gap(8).items_center().overflow_hidden().child(title)
+      .when(width >= 560, el => el.child(h_flex().id("orbit-project").min_w(0).gap(6).items_center()
+        .border_l_1().border_color(t.stroke).pl(8).tooltip(folder)
+        .child(orbitIcon(t, "folder")).child(div().min_w(0).truncate().text_size(13).child(base(folder)))));
     if (label && width >= 560) {
       const color = tag === "work" ? t.doing : t.review;
-      left.child(div().id("orbit-project-tag").flex_none().rounded(6).px(6).py(3)
-        .text_size(12).font_semibold().bg(t.tile).text_color(color).border_1().border_color(color)
+      left.child(div().id("orbit-project-tag").flex_none().rounded(5).px(5).py(2)
+        .text_size(11).font_semibold().bg(t.tile).text_color(color).border_1().border_color(color)
         .tooltip("Project tag · " + label).accessibility_label(label).child(compact ? label[0] : label));
+    }
+    if (bar?.branch && width >= 1040) {
+      left.child(h_flex().id("orbit-branch").min_w(0).max_w(140).gap(4).pl(8).items_center()
+        .border_l_1().border_color(t.stroke).tooltip(bar.branch)
+        .child(orbitIcon(t, "git")).child(data(t, bar.branch, 11.5).min_w(0).truncate().text_color(t.secondary)));
     }
     const space = this.space(), overview = space && this.barIn(space);
     const tabs = h_flex().role("tab_list").flex_none().items_center()
@@ -3607,19 +3657,50 @@ print(json.dumps([words, missing, os.environ.get("SHELL") or "bash"]))
         { icon: orbitIcon(t, "overview", isSubTab ? t.secondary : t.text), compact }).tooltip("Overview · Lead terminal"))
       .child(this.boardButton(t, compact)).child(this.decisionButton(t, compact)).child(this.rsiButton(t, compact));
     const actions = h_flex().flex_1().min_w(0).gap(4).items_center().justify_end();
-    if (version) actions.child(data(t, version.short, 11).id("orbit-version").min_w(0).truncate()
-      .max_w(Math.min(96, width * 0.12)).text_color(t.muted).tooltip(version.tip));
-    if (!isSubTab) {
-      actions.child(this.updateButton(t))
+    if (!isSubTab && bar) {
+      if (bar.notice) actions.child(div().id("orbit-notice").min_w(0).max_w(260).truncate()
+        .text_size(12).text_color(bar.noticeColor).tooltip(bar.notice).cursor_pointer().on_click((_e, cx) => {
+          if (bar.updateNotice) { updates.notice = null; redraw(); }
+          else { this.notice = null; cx.notify(); }
+        }).child(bar.noticeLabel));
+      if (bar.updateNotice && !updates.failed && !bar.issue && engineIn(bar.lead)) {
+        actions.child(this.actionButton(t, "orbit-update-restart", "Restart lead", "Restart when the lead is idle", cx => {
+          if (this.restartLead(cx, "Orbit updated")) { updates.notice = null; redraw(); }
+        }));
+      }
+      if (bar.outdated) actions.child(this.playbookMenu(t, compact));
+      if (this.building) actions.child(badge(t, "Setting up…", t.doing));
+      if (bar.lead?.program?.shell) {
+        actions.child(this.actionButton(t, "orbit-start", bar.guarded ? "Start anyway" : "Start lead",
+          bar.guarded ? "Start the lead in " + folder : roles ? this.leadSummary(roles.lead, bar.cx) : "Reload settings and try again",
+          cx => { if (bar.guarded) this.notice = null; this.startLead(cx, bar.guarded ? folder : null); })
+          .when(bar.guarded, btn => btn.text_color(t.attention).border_color(t.attention)));
+      }
+      const updateActive = Boolean(updates.busy || updates.latest || updates.checking
+        || (updates.result && Date.now() - updates.result.at < CHECK_SHOWN_MS));
+      if (updateActive) actions.child(this.updateButton(t));
+      const away = this.live?.away;
+      if (away && (awayActive(away) || !away.returned_at)) actions.child(this.awayButton(t, compact));
+      const feedTip = "Dev team (" + bar.capacity + ") · Show or hide dev team pane";
+      actions
+        .child(this.actionButton(t, "orbit-new-ticket", compact ? "" : "New ticket", "New ticket on the Board",
+          () => this.openBoard(false, true), "primary", orbitIcon(t, "plus", t.ink))
+          .accessibility_label("New ticket").when(compact, btn => btn.w(buttonSize.height).px(0).gap(0)))
+        .child(iconButton(t, this, "orbit-feed", orbitIcon(t, "team", this.feedWanted() ? t.action : t.secondary),
+          feedTip, (_event, cx) => this.toggleFeed(cx))
+          .when(this.feedWanted(), el => el.bg(t.selected).border_color(t.action)))
         .child(iconButton(t, this, "orbit-files", orbitIcon(t, "panel", this.filesWanted() ? t.action : t.secondary),
           "Side panel · Show or hide files and tickets", (_event, cx) => this.toggleFiles(cx))
-          .when(this.filesWanted(), el => el.bg(t.selected).border_color(t.action)));
+          .when(this.filesWanted(), el => el.bg(t.selected).border_color(t.action)))
+        .child(this.barMenu(t, roles, bar, version));
+    } else {
+      if (version) actions.child(data(t, version.short, 11).id("orbit-version").min_w(0).truncate()
+        .max_w(Math.min(96, width * 0.12)).text_color(t.muted).tooltip(version.tip));
+      actions.child(iconButton(t, this, "orbit-preferences", orbitIcon(t, "settings", t.text),
+        "Settings", () => this.openSettings()));
     }
-    actions.child(iconButton(t, this, "orbit-preferences", orbitIcon(t, "settings", t.text),
-      "Settings", () => this.openSettings()));
-    if (!isSubTab) actions.child(this.barMenu(t, roles));
-    return h_flex().id("orbit-navigation").flex_none().h(52).items_center().px(small ? 8 : 20)
-      .gap(8).bg(t.panel).text_color(t.text).border_b_1().border_color(t.stroke)
+    return h_flex().id("orbit-navigation").flex_none().h(BAR).items_center().px(small ? 8 : 12)
+      .gap(6).bg(t.panel).text_color(t.text).when(isSubTab, el => el.border_b_1().border_color(t.stroke))
       .child(left).child(tabs).child(actions.when(width < 1100, el => el.flex_none()))
       .when(width < 560, el => el.overflow_x_scrollbar());
   }
@@ -3691,8 +3772,8 @@ print(json.dumps([words, missing, os.environ.get("SHELL") or "bash"]))
     return this.renderBar(t, cx);
   }
 
-  updateButton(t) {
-    const compact = this.part !== "settings" && this.barSpace() < 1200;
+  updateButton(t, inMenu = false) {
+    const compact = !inMenu && this.part !== "settings" && this.barSpace() < 1200;
     if (updates.busy) return badge(t, "Updating…", t.doing);
     const version = updates.latest;
     if (!version) {
@@ -3728,6 +3809,7 @@ print(json.dumps([words, missing, os.environ.get("SHELL") or "bash"]))
     const setOpen = (open, cx) => {
       if (!open && this.openBarMenu !== id) return;
       this.openBarMenu = open ? id : null;
+      if (!open) this.morePage = null;
       cx.notify();
     };
     const open = this.openBarMenu === id;
@@ -3780,57 +3862,6 @@ print(json.dumps([words, missing, os.environ.get("SHELL") or "bash"]))
         }, "ghost").justify_start().when(selected, el => el.bg(t.tile).text_color(t.action)));
       }
       return panel;
-    });
-  }
-
-  decisionsMenu(t, roles, compact) {
-    const id = "orbit-lead-decisions";
-    const width = Math.max(0, Math.min(288, (this.viewport?.width || 800) - 24));
-    // Herdr takes plain strings for tooltips. Estimate a line in the padded panel,
-    // preferring word boundaries but also breaking long paths in settings errors.
-    const columns = Math.max(1, Math.floor((width - 22) / 7));
-    const line = new RegExp(`.{1,${columns}}(?:\\s|$)|.{${columns}}`, "gmu");
-    const tip = text => (text.match(line) || []).map(s => s.trimEnd()).join("\n");
-    const icon = orbitIcon(t, "layers");
-    if (!roles) return this.actionButton(t, id, compact ? "" : "Decisions", tip(this.settingsError || "Loading settings…"), null, "ghost", icon);
-    const checked = LEAD_DECISIONS.filter(d => decisionEnabled(roles.lead, d.key));
-    const total = LEAD_DECISIONS.length;
-    const current = DECISION_PRESETS.find(p => LEAD_DECISIONS.every(d => p.enabled(d.key) === checked.includes(d)));
-    const summary = current?.label ?? `${checked.length}/${total}`;
-    const summaryTip = checked.map(d => tip(`${d.label} (${d.key})`)).join("\n") || tip("No decisions delegated to the lead.");
-    const label = `Decisions · ${summary} ▾`;
-    const trigger = toggle => popoverTrigger(t, this, id, compact ? tip(label) + "\n" + summaryTip : summaryTip,
-      toggle, icon, compact ? null : label)
-      .when(checked.some(d => d.sensitive), el => el.text_color(t.attention).border_color(t.attention));
-    const folder = this.folder();
-    return this.barPopover(t, id + "-menu", trigger, panel => {
-      const save = (cx, decisions) => this.saveBarEdit(cx, folder, roles, { decisions });
-      const presets = h_flex().gap(6).flex_none().min_w(0).flex_wrap();
-      for (const preset of DECISION_PRESETS) {
-        const selected = current === preset;
-        const apply = cx => save(cx, Object.fromEntries(LEAD_DECISIONS.map(d => [d.key, preset.enabled(d.key)])));
-        const text = div().min_w(0).whitespace_normal().child((selected ? "✓ " : "") + preset.label);
-        presets.child(this.actionButton(t, "orbit-" + presetId(preset), text, tip(preset.tip), apply)
-          .px(8).min_w(0).max_w("100%").h_auto().min_h(buttonSize.height).aria_selected(selected)
-          .when(selected, el => el.bg(t.selected).text_color(t.action).border_color(t.action))
-          .when(preset.label === "Free", el => el.text_color(t.attention).border_color(t.attention)));
-      }
-      panel.w(Math.max(0, width - 16)).p(4).gap(8).text_size(13).child(presets);
-      const list = v_flex().id(id + "-list").flex_none().min_w(0).gap(2);
-      for (const sensitive of [false, true]) {
-        list.child(div().flex_none().min_w(0).whitespace_normal().pt(6).pb(2)
-          .font_semibold().text_color(sensitive ? t.attention : t.text)
-          .child(sensitive ? "Sensitive" : "The lead decides alone"));
-        for (const d of LEAD_DECISIONS) {
-          if (Boolean(d.sensitive) !== sensitive) continue;
-          const row = id + "-" + d.key;
-          list.child(div().id(row + "-row").flex_none().min_w(0).whitespace_normal()
-            .py(4).px(4).rounded(radius.action).hover(s => s.bg(t.hover)).tooltip(tip(d.tip))
-            .child(toggle(t, row, d.label, checked.includes(d), (value, cx) => save(cx, { [d.key]: value }))));
-        }
-      }
-      return panel.child(list).child(div().flex_none().min_w(0).whitespace_normal().pt(4).text_size(11).text_color(t.dim)
-        .child("Within your request only. Each choice is recorded."));
     });
   }
 
@@ -4045,23 +4076,106 @@ print(json.dumps([words, missing, os.environ.get("SHELL") or "bash"]))
       body: `Could not finish: ${failures.join(", ")}` });
   }
 
-  barMenu(t, roles) {
-    const trigger = toggle => popoverTrigger(t, this, "orbit-more", "Settings, Layout and Exit",
-      toggle, div().text_size(20).child("⋯"));
-    return this.barPopover(t, "orbit-actions", trigger, (panel, close) => panel
-      .child(this.actionButton(t, "orbit-settings", "Settings", "Models, effort and changelog.", cx => {
-        close(cx);
-        this.openSettings();
-      }, "ghost"))
-      .child(this.actionButton(t, "orbit-layout", "Layout", "Recreate missing panes and set the sizes again.", cx => {
-        close(cx);
-        this.ensure(true, cx);
-      }, "ghost"))
-      .child(this.actionButton(t, "orbit-exit", "Exit",
-        "Close the lead, devs and panes of this project. Keeps worktrees, tickets and settings.", cx => {
+  barMenu(t, roles, bar, version) {
+    const trigger = toggle => popoverTrigger(t, this, "orbit-more", "Orbit menu · Integration, Decisions, Settings, Layout and Exit",
+      toggle, div().text_size(18).child("⋯"));
+    const folder = this.folder();
+    return this.barPopover(t, "orbit-actions", trigger, (panel, close) => {
+      if (this.morePage === "decisions" && roles) {
+        const id = "orbit-lead-decisions";
+        const width = Math.max(0, Math.min(288, (this.viewport?.width || 800) - 24));
+        const columns = Math.max(1, Math.floor((width - 22) / 7));
+        const line = new RegExp(`.{1,${columns}}(?:\\s|$)|.{${columns}}`, "gmu");
+        const tip = text => (text.match(line) || []).map(s => s.trimEnd()).join("\n");
+        const checked = LEAD_DECISIONS.filter(d => decisionEnabled(roles.lead, d.key));
+        const current = DECISION_PRESETS.find(p => LEAD_DECISIONS.every(d => p.enabled(d.key) === checked.includes(d)));
+        const save = (cx, decisions) => this.saveBarEdit(cx, folder, roles, { decisions });
+        panel.w(Math.max(0, width - 16)).p(4).gap(6).text_size(12.5)
+          .child(h_flex().items_center().gap(6)
+            .child(this.actionButton(t, "orbit-decisions-back", "← Back", "Back to menu", cx => {
+              this.morePage = null; cx.notify();
+            }, "ghost"))
+            .child(sectionLabel(t, "Lead decisions")));
+        const presets = h_flex().gap(4).flex_none().min_w(0).flex_wrap();
+        for (const preset of DECISION_PRESETS) {
+          const selected = current === preset;
+          const apply = cx => save(cx, Object.fromEntries(LEAD_DECISIONS.map(d => [d.key, preset.enabled(d.key)])));
+          const text = div().min_w(0).whitespace_normal().child((selected ? "✓ " : "") + preset.label);
+          presets.child(this.actionButton(t, "orbit-" + presetId(preset), text, tip(preset.tip), apply)
+            .px(6).min_w(0).max_w("100%").h_auto().min_h(buttonSize.small).aria_selected(selected)
+            .when(selected, el => el.bg(t.selected).text_color(t.action).border_color(t.action))
+            .when(preset.label === "Free", el => el.text_color(t.attention).border_color(t.attention)));
+        }
+        panel.child(presets);
+        const list = v_flex().id(id + "-list").flex_none().min_w(0).gap(2);
+        for (const sensitive of [false, true]) {
+          list.child(div().flex_none().min_w(0).whitespace_normal().pt(4).pb(2)
+            .font_semibold().text_color(sensitive ? t.attention : t.text)
+            .child(sensitive ? "Sensitive" : "The lead decides alone"));
+          for (const d of LEAD_DECISIONS) {
+            if (Boolean(d.sensitive) !== sensitive) continue;
+            const row = id + "-" + d.key;
+            list.child(div().id(row + "-row").flex_none().min_w(0).whitespace_normal()
+              .py(3).px(4).rounded(radius.action).hover(s => s.bg(t.hover)).tooltip(tip(d.tip))
+              .child(toggle(t, row, d.label, checked.includes(d), (value, cx) => save(cx, { [d.key]: value }))));
+          }
+        }
+        return panel.child(list).child(div().flex_none().min_w(0).whitespace_normal().pt(2).text_size(11).text_color(t.dim)
+          .child("Within your request only. Each choice is recorded."));
+      }
+      panel.w(232).gap(4);
+      const currentInt = INTEGRATIONS.find(i => i.value === roles?.lead.integration);
+      if (currentInt) {
+        panel.child(sectionLabel(t, "Integration").px(6).pt(2));
+        const seg = h_flex().gap(4).px(2);
+        for (const { value, label, tip } of INTEGRATIONS) {
+          const selected = currentInt.value === value;
+          seg.child(this.actionButton(t, "orbit-integration-" + value, label, tip, cx => {
+            if (!selected) this.saveBarEdit(cx, folder, roles, { integration: value });
+          }, "ghost").flex_1().justify_center().aria_selected(selected)
+            .when(selected, el => el.bg(t.selected).text_color(t.action).border_color(t.action)));
+        }
+        panel.child(seg);
+      }
+      if (roles) {
+        const checked = LEAD_DECISIONS.filter(d => decisionEnabled(roles.lead, d.key));
+        const current = DECISION_PRESETS.find(p => LEAD_DECISIONS.every(d => p.enabled(d.key) === checked.includes(d)));
+        const summary = current?.label ?? `${checked.length}/${LEAD_DECISIONS.length}`;
+        const decisionsTip = checked.length
+          ? checked.map(d => `${d.label} (${d.key})`).join(", ")
+          : "Ask before deciding";
+        panel.child(this.actionButton(t, "orbit-lead-decisions", `Decisions · ${summary} ›`,
+          decisionsTip, cx => { this.morePage = "decisions"; cx.notify(); },
+          "ghost", orbitIcon(t, "layers")).justify_start()
+          .when(checked.some(d => d.sensitive), el => el.text_color(t.attention).border_color(t.attention)));
+      }
+      const away = this.live?.away;
+      const awayInBar = Boolean(away && (awayActive(away) || !away.returned_at));
+      const updateInBar = Boolean(updates.busy || updates.latest || updates.checking
+        || (updates.result && Date.now() - updates.result.at < CHECK_SHOWN_MS));
+      panel.child(div().h(1).my(2).bg(t.divider))
+        .when(!awayInBar, el => el.child(this.awayButton(t, false).justify_start()))
+        .child(this.actionButton(t, "orbit-dev-slots", bar?.limit ? slotLabel(bar.used, bar.limit) : bar?.connected || "0 devs",
+          `${bar?.capacity || "0 devs"} · Change Max concurrent devs in Settings`, cx => { close(cx); this.openSettings(); },
+          "ghost", div().size(8).rounded_full().bg(bar?.used ? t.working : t.muted)).justify_start().text_color(t.secondary))
+        .when(!updateInBar, el => el.child(this.updateButton(t, true).justify_start()))
+        .child(div().h(1).my(2).bg(t.divider))
+        .child(this.actionButton(t, "orbit-settings", "Settings", "Models, effort and changelog.", cx => {
           close(cx);
-          this.openExit();
-        }, "danger")));
+          this.openSettings();
+        }, "ghost").justify_start())
+        .child(this.actionButton(t, "orbit-layout", "Layout", "Recreate missing panes and set the sizes again.", cx => {
+          close(cx);
+          this.ensure(true, cx);
+        }, "ghost").justify_start())
+        .child(this.actionButton(t, "orbit-exit", "Exit",
+          "Close the lead, devs and panes of this project. Keeps worktrees, tickets and settings.", cx => {
+            close(cx);
+            this.openExit();
+          }, "danger").justify_start());
+      if (version) panel.child(data(t, version.short, 11).id("orbit-version").px(6).pt(2).text_color(t.muted).tooltip(version.tip));
+      return panel;
+    });
   }
 
   renderBar(t, cx) {
@@ -4075,53 +4189,23 @@ print(json.dumps([words, missing, os.environ.get("SHELL") or "bash"]))
     const root = v_flex().id("orbit-bar").size_full().bg(t.backdrop).text_color(t.text)
       .on_size_change((size, cx) => this.measureBar(size, cx));
     const roles = this.ready && !this.settingsError ? this.roles() : null;
-    root.child(this.navigation(t, roles));
     const issue = this.settingsError || this.toolError || (this.statusMissing && `Cannot run orbit-status. Check python3 and ${toolPath("orbit-status")}`);
     const guarded = this.needsConsent() && lead?.program?.shell;
     const updateNotice = updates.space === this.spaceId && updates.notice;
-    const folder = this.folder(), notice = updateNotice || issue || (guarded ? outsideGit : this.notice);
+    const notice = updateNotice || issue || (guarded ? outsideGit : this.notice);
     const noticeColor = updateNotice ? (updates.failed ? t.danger : t.working) : issue ? t.danger : t.attention;
     const limit = awayLimit(roles?.dev.max_concurrent, this.live?.away);
     const used = this.devs(terminals()).length;
     const connected = `${used} dev${used === 1 ? "" : "s"} connected`;
     const capacity = limit ? `${slotLabel(used, limit)} · ${freeSlots(used, limit)}` : connected;
-    const label = notice === unverified ? "Panes not verified · ⋯ → Layout" : notice;
-    const width = this.barSpace(), narrow = width < 720;
+    const noticeLabel = notice === unverified ? "Panes not verified · ⋯ → Layout" : notice;
     const outdated = this.outdated && this.outdated.target === this.owned.lead && engineIn(lead);
-    const compact = width < 960 || (width < 1280 && Boolean(notice || lead?.program?.shell));
     const place = this.live?.batch?.status?.[lead?.terminal]?.place;
     const branch = place?.repo && place.repo === this.project && place.branch;
-    const controls = h_flex().id("orbit-toolbar").flex_1().min_h(0).items_center().gap(narrow ? 4 : 8)
-      .px(narrow ? 8 : 20).overflow_x_scrollbar();
-    if (branch) controls.child(h_flex().id("orbit-branch").min_w(0).max_w(width >= 1280 ? 180 : 108)
-      .gap(8).pr(12).items_center().border_r_1().border_color(t.stroke).tooltip(branch)
-      .child(orbitIcon(t, "git")).when(!narrow, el => el.child(data(t, branch).min_w(0).truncate().text_color(t.secondary))));
-    controls.child(this.integrationMenu(t, roles, narrow || (compact && Boolean(notice || lead?.program?.shell))))
-      .child(this.decisionsMenu(t, roles, compact))
-      .child(this.awayButton(t, compact))
-      .when(Boolean(outdated), el => el.child(this.playbookMenu(t, width < 1280)))
-      .child(h_flex().flex_1().min_w(notice ? 48 : 0).items_center().justify_end()
-        .when(Boolean(notice), el => el.child(div().id("orbit-notice").min_w(0).max_w(540).truncate()
-          .text_size(13).text_color(noticeColor).tooltip(notice).cursor_pointer().on_click((_e, cx) => {
-            if (updateNotice) { updates.notice = null; redraw(); }
-            else { this.notice = null; cx.notify(); }
-          }).child(label))))
-      .when(Boolean(updateNotice && !updates.failed && !issue && engineIn(lead)), el =>
-        el.child(this.actionButton(t, "orbit-update-restart", "Restart lead", "Restart when the lead is idle", cx => {
-          if (this.restartLead(cx, "Orbit updated")) { updates.notice = null; redraw(); }
-        })))
-      .when(Boolean(this.building), el => el.child(badge(t, "Setting up…", t.doing)))
-      .when(Boolean(lead?.program?.shell), el => el.child(this.actionButton(t, "orbit-start", guarded ? "Start anyway" : "Start lead",
-        guarded ? `Start the lead in ${folder}` : roles ? this.leadSummary(roles.lead, cx) : "Reload settings and try again",
-        cx => { if (guarded) this.notice = null; this.startLead(cx, guarded ? folder : null); })
-        .when(guarded, btn => btn.text_color(t.attention).border_color(t.attention))))
-      .child(this.actionButton(t, "orbit-dev-slots", narrow ? String(used) : limit ? slotLabel(used, limit) : connected,
-        `${capacity} · Change Max concurrent devs in Settings`, () => this.openSettings(), "ghost",
-        div().size(8).rounded_full().bg(used ? t.working : t.muted)).text_color(t.secondary))
-      .child(this.actionButton(t, "orbit-new-ticket", narrow ? "" : "New ticket", "New ticket on the Board",
-        () => this.openBoard(false, true), "primary", orbitIcon(t, "plus", t.ink))
-        .accessibility_label("New ticket").when(narrow, btn => btn.w(buttonSize.height).px(0).gap(0)));
-    return root.child(controls);
+    return root.child(this.navigation(t, roles, {
+      cx, lead, issue, guarded, updateNotice, notice, noticeColor, noticeLabel,
+      limit, used, connected, capacity, outdated, branch,
+    }));
   }
 
   // Match the exact instance just like the Board. Keep a report with its own ticket,
@@ -4262,9 +4346,9 @@ print(json.dumps([words, missing, os.environ.get("SHELL") or "bash"]))
     }));
     const groups = h_flex().id("orbit-engine-filters").min_w(0).overflow_x_scroll().gap(8).items_center()
       .children(agents.map((a) => this.teamBadge(t, a)));
-    if (this.stacked !== false) return root.child(row.child(div().flex_1()).child(this.gear(t, "feed")))
+    if (this.stacked !== false) return root.child(row.child(div().flex_1()))
       .child(metricsLine().child(groups));
-    return root.child(row.child(groups.flex_1()).child(this.gear(t, "feed")));
+    return root.child(row.child(groups.flex_1()));
   }
   devProgress(t, { pct, at }, state) {
     const age = ago(at), color = statusPillColor(t, state);
@@ -4379,7 +4463,7 @@ print(json.dumps([words, missing, os.environ.get("SHELL") or "bash"]))
 
   // On one line the identity can shrink, but the limits and controls must stay in view.
   finishBanner(t, root, row, slot, st, width = this.headW ?? Infinity) {
-    const controls = line => line.when(slot === "lead", el => el.child(this.leadTabs(t))).child(this.gear(t, slot));
+    const controls = line => line.when(slot === "lead", el => el.child(this.leadTabs(t)));
     if (!st) return root.child(controls(row.child(div().flex_1())));
     const stacked = slot === "dev" || this.stacked !== false;
     if (st.dropped_args) {

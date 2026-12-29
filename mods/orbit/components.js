@@ -111,11 +111,11 @@ export function navTab(t, view, id, text, active, click, count, { icon, compact,
     .when(active, el => el.relative().child(div().absolute().bottom(0).left(8).right(8).h(2).rounded(1).bg(t.action)));
 }
 
-export const badge = (t, text, color = t.secondary) => label(t, text, 12).flex_none().rounded(6).px(8).py(4)
+export const badge = (t, text, color = t.secondary) => label(t, text, 11.5).flex_none().rounded(5).px(6).py(2)
   .bg(t.tile).text_color(color).font_semibold();
 export const chip = (t, text, selected = false) => badge(t, text, selected ? t.action : t.secondary)
   .rounded(radius.action).border_1().border_color(selected ? t.action : t.stroke);
-export const countPill = (t, count) => data(t, count, 12).flex_none().px(8).py(4).rounded_full().bg(t.selected).text_color(t.text);
+export const countPill = (t, count) => data(t, count, 11.5).flex_none().px(6).py(2).rounded_full().bg(t.selected).text_color(t.text);
 
 export function toggle(t, id, text, checked, change, disabled = false) {
   return Switch.new(id).accessibility_label(text).checked(checked).disabled(disabled)
@@ -157,9 +157,9 @@ const statusStyle = state => Object.hasOwn(statuses, state) ? statuses[state] : 
 export const statusPillColor = (t, state) => t[statusStyle(state)[0]];
 export function statusPill(t, state, text) {
   const [role, icon, title] = statusStyle(state);
-  return row().flex_none().px(8).py(4).rounded_full().bg(t.tile).text_color(t[role])
-    .child(icon === "eye" ? svg("mods/orbit/brand/eye.svg").size(16).text_color(t[role])
-      : icon ? label(t, icon) : activitySignal(t, state)).child(label(t, text || title, 13).font_semibold());
+  return row().flex_none().px(6).py(2).rounded_full().bg(t.tile).text_color(t[role])
+    .child(icon === "eye" ? svg("mods/orbit/brand/eye.svg").size(14).text_color(t[role])
+      : icon ? label(t, icon, 11.5) : activitySignal(t, state)).child(label(t, text || title, 12).font_semibold());
 }
 
 export function engineIcon(t, engine, size = 16) {
@@ -180,7 +180,7 @@ export function agentTile(t, number, size = 36, { engine, caption, history } = {
     .child(label(t, caption, 12).truncate().text_color(t.secondary)));
 }
 
-export const card = (t, selected = false) => v_flex().min_w(0).gap(12).p(16).rounded(radius.card)
+export const card = (t, selected = false) => v_flex().min_w(0).gap(8).p(12).rounded(radius.card)
   .border_1().border_color(selected ? t.action : t.stroke).bg(t.tile).text_color(t.text).font_family(t.type.ui);
 // All three panes reserve the same header height, even while status is loading.
 export function paneBanner(t, id, stacked) {
@@ -192,13 +192,13 @@ export function panelHeader(t, title, { icon, subtitle, actions = [], compact = 
   // A single row for native pane headers with a separate line of metrics.
   if (compact) return row().h(paneHeader.title).gap(buttonSize.gap).flex_none().text_color(t.text).font_family(t.type.ui)
     .when(icon, el => el.child(icon))
-    .child(label(t, title, type.body).flex_none().font_semibold())
+    .child(label(t, title, type.control).flex_none().font_semibold())
     .when(subtitle, el => el.child(label(t, subtitle, type.code).min_w(0).truncate().text_color(t.secondary)))
     .children(actions);
-  return row().flex_none().px(16).py(12).border_b_1().border_color(t.divider).text_color(t.text)
+  return row().flex_none().px(12).py(8).border_b_1().border_color(t.divider).text_color(t.text)
     .when(branded, el => el.child(orbitMark(t)))
     .when(icon, el => el.child(icon))
-    .child(v_flex().flex_1().min_w(0).gap(4).child(label(t, title, type.section).font_semibold().truncate())
+    .child(v_flex().flex_1().min_w(0).gap(2).child(label(t, title, type.section).font_semibold().truncate())
       .when(subtitle, el => el.child(label(t, subtitle).text_color(t.secondary).truncate())))
     .children(actions);
 }

@@ -99,7 +99,7 @@ export class RsiPart {
 
   render(t, view) {
     const body = v_flex().id("rsi-scroll").size_full().min_h(0).overflow_y_scrollbar()
-      .bg(t.backdrop).text_color(t.text).p(20).gap(16).text_size(type.body);
+      .bg(t.backdrop).text_color(t.text).p(12).gap(10).text_size(type.control);
 
     if (this.error) {
       body.child(card(t).border_color(t.danger).child(div().text_color(t.danger).child(this.error)));
@@ -144,17 +144,17 @@ export class RsiPart {
           (_e, cx) => this.runAction("Start run", "run", { bg: true }, cx), "primary"));
     }
 
-    const headerCard = card(t).gap(12)
-      .child(h_flex().items_center().gap(10).flex_wrap()
-        .child(orbitIcon(t, "sparkle", t.action, 18))
-        .child(div().text_size(18).font_bold().child(dash.project || "RSI Project"))
+    const headerCard = card(t).gap(8)
+      .child(h_flex().items_center().gap(8).flex_wrap()
+        .child(orbitIcon(t, "sparkle", t.action, 16))
+        .child(div().text_size(15).font_bold().child(dash.project || "RSI Project"))
         .child(statusPill(t, running ? "working" : st?.status === "failed" ? "blocked" : "idle", summary.badge))
         .child(badge(t, dash.search_mode + " · " + dash.archive_type, t.secondary))
         .child(badge(t, "Harness " + (dash.harnesses?.active || "v000"), t.action))
         .child(div().flex_1())
         .child(controls))
       .child(div().text_color(t.secondary).child(dash.goal || ""))
-      .child(h_flex().gap(16).items_center().flex_wrap()
+      .child(h_flex().gap(12).items_center().flex_wrap()
         .child(v_flex().gap(4).flex_1().min_w(200)
           .child(h_flex().justify_between().text_size(12).text_color(t.muted)
             .child(div().child("Budget spend"))
@@ -172,7 +172,7 @@ export class RsiPart {
       .sort((a, b) => (dash.higher_is_better !== false ? b.primary - a.primary : a.primary - b.primary))
       .slice(0, 6);
     const lockboxRows = run?.lockbox?.results || [];
-    const elitesCard = card(t).gap(10)
+    const elitesCard = card(t).gap(6)
       .child(h_flex().items_center().justify_between()
         .child(sectionLabel(t, "Archive Elites (" + elites.length + ")"))
         .when(lockboxRows.length > 0, (el) => el.child(badge(t, "Lockbox verified (" + lockboxRows.length + ")", t.working))));
@@ -181,7 +181,7 @@ export class RsiPart {
     } else {
       for (const e of elites) {
         const lb = lockboxRows.find((r) => r.entry_id === e.entry_id);
-        elitesCard.child(h_flex().items_center().gap(10).p(8).rounded(radius.action).bg(t.tile)
+        elitesCard.child(h_flex().items_center().gap(8).px(8).py(5).rounded(radius.action).bg(t.tile)
           .child(data(t, e.entry_id, 13).font_semibold().min_w(52))
           .child(data(t, String(e.primary), 13).text_color(t.working).min_w(72))
           .when(lb != null, (el) => el.child(badge(t, "Lockbox " + lb.primary, lb.feasible ? t.working : t.danger)))
@@ -236,7 +236,7 @@ export class RsiPart {
     } else {
       for (const r of rows) {
         const col = toneColor(t, statusTone(r.status));
-        iterCard.child(h_flex().items_center().gap(10).text_size(12).py(4).border_b_1().border_color(t.stroke)
+        iterCard.child(h_flex().items_center().gap(8).text_size(11.5).py(3).border_b_1().border_color(t.stroke)
           .child(data(t, "#" + r.iter, 12).min_w(34).text_color(t.muted))
           .child(data(t, r.parent || "base", 12).min_w(46))
           .child(div().min_w(110).truncate().text_color(t.secondary).child(r.model || ""))

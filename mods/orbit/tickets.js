@@ -1717,9 +1717,9 @@ export class TicketsPart {
     const { id, title, detail, status } = ticket;
     const dev = ticketDev(t, ticket, live, this);
     const activity = this.activityBadge(t, ticket, live), flagged = flaggedBadge(t, ticket);
-    const compact = width < 200, pad = compact ? 8 : 16, size = compact ? type.control : type.body;
+    const compact = width < 200, pad = compact ? 6 : 10, size = compact ? type.control : type.body;
     const el = card(t, this.form?.ticket?.id === id).id(`orbit-tickets-card-${id}`).relative().overflow_hidden().flex_none()
-      .px(pad).py(12).gap(8).min_h(compact ? 132 : 152)
+      .px(pad).py(8).gap(6).min_h(compact ? 88 : 104)
       .on_size_change(({ height }) => this.heights.set(id, height))
       .tooltip(detail ? `${title}\n${detail}` : title)
       .when(!this.form && !this.saving, row => row.cursor_pointer().hover(s => s.bg(t.hover))
@@ -1767,12 +1767,12 @@ export class TicketsPart {
     const column = auto ? columnWidth(this.width, groups.size) : 300;
     let left = 24 - (auto ? 0 : this.scroll.get("horizontal").offset().x);
     for (const [status, tickets] of groups) {
-      let top = 52 - this.scroll.get(status).offset().y;
+      let top = 36 - this.scroll.get(status).offset().y;
       for (const ticket of tickets) {
-        if (ticket.id === id) return { left, top, width: column - 16 };
-        top += (this.heights.get(ticket.id) / zoom || 152) + 8;
+        if (ticket.id === id) return { left, top, width: column - 12 };
+        top += (this.heights.get(ticket.id) / zoom || 104) + 6;
       }
-      left += column + 8;
+      left += column + 6;
     }
   }
 
@@ -1784,7 +1784,7 @@ export class TicketsPart {
       || ticket?.status !== status || this.byId.get(id)?.status === status) return;
     const before = this.cardPosition(this.items, id), after = this.cardPosition(items, id);
     if (!before || !after) return;
-    const height = this.heights.get(id) / (settings().zoom || 1) || 152;
+    const height = this.heights.get(id) / (settings().zoom || 1) || 104;
     const move = this.move = { ticket, before, after, height };
     cx.timer.after(32, cx => {
       if (this.move !== move) return;
@@ -1818,14 +1818,14 @@ export class TicketsPart {
     if (stacked) board.track_scroll(this.scroll.get(list ? "list" : "stack"));
     else if (!auto) board.track_scroll(this.scroll.get("horizontal"));
     if (list) board.w_full().when(!auto, el => el.max_w(1060));
-    board.px(16).pb(16).gap(8);
+    board.px(10).pb(10).gap(6);
     const width = stacked ? (this.width || 400) - 32 : auto ? columnWidth(this.width, groups.size) : 300;
     const compact = width < 200;
     for (const [status, tickets] of groups) {
       const folded = stacked && (!tickets.length || this.collapsed.has(status));
       const working = status === "doing" && tickets.some(item => TicketsPart.matchDev(item, live)?.state === "working");
-      const header = h_flex().id(`orbit-tickets-section-${status}`).h(list ? 40 : 52).px(compact ? 4 : 12)
-        .gap(compact ? 4 : 8).flex_none().items_center().text_size(compact ? 13 : type.body)
+      const header = h_flex().id(`orbit-tickets-section-${status}`).h(list ? 32 : 36).px(compact ? 4 : 8)
+        .gap(compact ? 4 : 6).flex_none().items_center().text_size(compact ? 12 : type.control)
         .when(stacked && tickets.length > 0, el => el.cursor_pointer().hover(s => s.bg(t.hover))
           .on_click((_, cx) => {
             if (folded) this.collapsed.delete(status);
@@ -1848,12 +1848,12 @@ export class TicketsPart {
       else if (auto) group.flex_1().flex_basis(0).min_w(0).min_h(0);
       else group.flex_none().w(300).min_h(0);
       if (!folded && list) group.children(tickets.map(ticket => this.row(t, ticket, live)));
-      else if (!folded) group.child(v_flex().id(`orbit-tickets-column-${status}`).px(8).pb(8).gap(8).items_stretch()
+      else if (!folded) group.child(v_flex().id(`orbit-tickets-column-${status}`).px(6).pb(6).gap(6).items_stretch()
         .when(stacked, el => el.flex_none())
         .when(!stacked, el => el.flex_1().min_h(0).min_w(0).track_scroll(this.scroll.get(status)).overflow_y_scrollbar())
         .children(tickets.map(ticket => !t.reducedMotion && this.move?.ticket.id === ticket.id
           ? div().flex_none().h(this.move.height)
-          : this.card(t, ticket, live, width - 16)))
+          : this.card(t, ticket, live, width - 12)))
         .when(!tickets.length, el => el.child(div().p(12).text_color(t.muted).child("No tickets"))));
       board.child(group);
     }
@@ -1883,9 +1883,9 @@ export class TicketsPart {
         : seg(t, "orbit-tickets-new", "+ New", true, "Add a ticket", add))
       .child(seg(t, "orbit-tickets-done", showDone ? "✓ Show done" : "Show done", showDone, doneTip, toggleDone));
 
-    header.p(16).gap(12)
-      .when(showTitle, el => el.child(h_flex().items_center().gap(8).flex_none().child(orbitMark(t))
-        .child(div().text_size(type.title).font_bold().child("Orbit Board"))))
+    header.px(12).py(8).gap(8)
+      .when(showTitle, el => el.child(h_flex().items_center().gap(6).flex_none().child(orbitMark(t, { size: 22 }))
+        .child(div().text_size(type.section).font_bold().child("Orbit Board"))))
       .child(countLabel().text_size(type.control))
       .child(h_flex().flex_wrap().max_w("100%").bg(t.panel).rounded(radius.card).p(4)
         .children(["board", "list", "decisions"].map(boardView => {
@@ -1983,9 +1983,9 @@ export class TicketsPart {
     if (this.move && !t.reducedMotion) viewport.relative().child(this.movingCard(t, live));
     const form = this.form;
     root.child(h_flex().flex_1().min_w(0).min_h(0).items_stretch().child(viewport)
-      .when(Boolean(this.form) && !modal, (el) => el.child(v_flex().id("orbit-tickets-drawer").flex_none().w(420).max_w("65%").min_w(280)
+      .when(Boolean(this.form) && !modal, (el) => el.child(v_flex().id("orbit-tickets-drawer").flex_none().w(380).max_w("65%").min_w(260)
         .min_h(0).overflow_hidden().border_l_1().border_color(t.stroke).bg(t.panel)
-        .when(!t.reducedMotion, drawer => transition(t, drawer.relative().left(form.entered ? 0 : 420), "left", "drawer"))
+        .when(!t.reducedMotion, drawer => transition(t, drawer.relative().left(form.entered ? 0 : 380), "left", "drawer"))
         .child(editor()))));
     if (modal) root.child(this.decisionDialog(t, decisionSegment(seg), this.decisionDraft));
     if (this.confirmation && !modal) root.child(transition(t, toast(t, "Decision sent").id("orbit-tickets-sent").absolute().right(16).bottom(16)

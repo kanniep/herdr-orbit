@@ -23,7 +23,7 @@ const MAX_UNTRACKED = 400;                  // untracked files whose lines are c
 const MAX_ROWS = 2000;                      // rows of the "Changed" list
 const POLL_MS = 10000, DEBOUNCE_MS = 300;
 const FEW_WORKTREES = 6;                    // more than this: the selector shows the useful ones and "+N"
-const TREE_HEIGHT = 28, CHANGE_HEIGHT = 40;
+const TREE_HEIGHT = 24, CHANGE_HEIGHT = 32;
 const fileIcon = (t) => svg("mods/orbit/brand/file.svg").size(16).flex_none().text_color(t.muted);
 const MARK = { M: "M", T: "M", A: "A", C: "A", "?": "A", D: "D", R: "R", U: "U" };
 
@@ -728,7 +728,7 @@ export class FilesPart {
         .accessibility_label("Hide Inspector").text_size(buttonSize.icon).font_normal());
     // Herdr already labels the pane. Only a standalone overlay needs its own heading.
     const block = paneBanner(t, "orbit-files-header", false);
-    const title = h_flex().flex_none().items_center().gap(buttonSize.gap).h(buttonSize.height).min_w(0)
+    const title = h_flex().flex_none().items_center().gap(buttonSize.gap).h(paneHeader.title).min_w(0)
       .child(paneIcon(t, "inspector"));
     if (props()?.overlay) title.child(div().font_semibold().child("Inspector"));
     if (!this.ready || editing || (!this.local && !w))

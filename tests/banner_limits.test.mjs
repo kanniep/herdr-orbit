@@ -64,7 +64,7 @@ test("the launch warning names the command and shows the fix on compact and stac
       const message = '⚠ ' + command + ' drops arguments. Forward "$@".';
       assert.equal(nodes.find(el => el.kids.includes(message)).attrs.tooltip, message);
     }
-    assert.ok(header.some(el => el.attrs.id === "orbit-gear-lead"));
+    assert.ok(!header.some(el => el.attrs.id === "orbit-gear-lead"));
   }
 });
 
@@ -84,7 +84,7 @@ test("narrow lead and team headings start with one fixed-size themed role icon",
 });
 
 test("lead and team share the title row, chip row, insets and bottom border", () => {
-  assert.equal(paneHeader.height, 52);
+  assert.equal(paneHeader.height, 40);
   for (const width of [320, 960]) for (const slot of ["lead", "feed"]) {
     const [header] = render(slot, width, true)("orbit-head-" + slot);
     assert.equal(header.attrs.h, paneHeader.height);
@@ -93,7 +93,7 @@ test("lead and team share the title row, chip row, insets and bottom border", ()
     assert.equal(header.attrs.gap, paneHeader.gap);
     assert.equal(header.attrs.border_b_1, true);
     assert.equal(header.attrs.border_color, theme.stroke);
-    assert.deepEqual(header.kids.map(row => row.attrs.h), [24, 20]);
+    assert.deepEqual(header.kids.map(row => row.attrs.h), [paneHeader.title, paneHeader.metrics]);
   }
 });
 

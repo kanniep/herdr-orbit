@@ -98,7 +98,7 @@ test("custom accents preserve AA contrast, semantic colors and the original oran
 });
 
 test("font stacks resolve to one installed family in order", () => {
-  assert.equal(type.title, 25);
+  assert.equal(type.title, 20);
   assert.equal(resolveType(["Arial", "Helvetica", "Helvetica Neue"]).ui, "Helvetica Neue");
   assert.equal(resolveType(["Arial", "Helvetica"]).ui, "Helvetica");
   assert.equal(resolveType(["Arial"]).ui, "Arial");
@@ -148,8 +148,8 @@ test("popup lists keep whole rows and frame margins in short and zoomed windows"
 });
 
 test("compact buttons, tabs and popover triggers share desktop sizes and focus rings", () => {
-  assert.deepEqual(buttonSize, { height: 28, small: 24, padding: 8, smallPadding: 5, gap: 4, icon: 16 });
-  assert.equal(type.control, 13);
+  assert.deepEqual(buttonSize, { height: 26, small: 22, padding: 7, smallPadding: 5, gap: 4, icon: 14 });
+  assert.equal(type.control, 12.5);
   function element() {
     const el = new Proxy({ attrs: {} }, { get: (node, key) => node[key] ?? ((value, apply) => {
       if (key === "when" && value) apply(el);

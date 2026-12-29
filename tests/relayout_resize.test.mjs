@@ -21,7 +21,7 @@ function host({ files = true, detail = false } = {}) {
   if (detail) terms.push({ address: "d", state: "live", cwd: "/p",
     labels: { "orbit.role": "dev", "orbit.task": "Task" } });
   const storage = {
-    "orbit.layout": "orbit-8", "orbit.files": JSON.stringify({ "/p": files }),
+    "orbit.layout": "orbit-9", "orbit.files": JSON.stringify({ "/p": files }),
     "orbit.panes": JSON.stringify({ lead: { marker: "l", tab: tab.id }, feed: { marker: "f", tab: tab.id } }),
   };
   let now = 10000, onSize;
@@ -90,16 +90,16 @@ test("a move between screens debounces, sizes existing panes and balances the co
   const h = host();
   h.viewport.width = 1450;
   h.bar(1170);
-  h.sample(400);
+  h.sample(100);
   Object.assign(h.viewport, { width: 1491, height: 1080 });
   h.bar(1211);
-  h.sample(400);
+  h.sample(100);
   assert.ok(!h.view.building);
   h.sample();
   await h.finish();
   assert.deepEqual(h.calls, [
-    ["bar", "up", 3000], ["bar", "down", 110], ["lead", "up", 3000], ["lead", "down", 62],
-    ["files", "right", 3000], ["files", "left", 320], ["feed", "down", 3000], ["feed", "up", 12],
+    ["bar", "up", 3000], ["bar", "down", 44], ["lead", "up", 3000], ["lead", "down", 50],
+    ["files", "right", 3000], ["files", "left", 300], ["feed", "down", 3000], ["feed", "up", 12],
     ["lead", "right", 40],
   ].map((args) => ["pane.resize", ...args]));
   h.bar(1211, 90);
@@ -119,14 +119,14 @@ test("a layout pass in Brief mode gives both attached terminals identical title 
   assert.ok(!h.calls.some(([cmd, pane]) => pane === "lead" && cmd.startsWith("terminal.")));
 });
 
-test("zoom alone resizes the two-row bar without rebuilding the terminal panes", async () => {
+test("zoom alone resizes the single-row bar without rebuilding the terminal panes", async () => {
   const h = host();
   h.win.zoom = 0.56;
   h.sample();
-  h.sample(600);
+  h.sample(200);
   await h.finish();
   assert.ok(h.calls.every(([cmd]) => cmd === "pane.resize"));
-  assert.deepEqual(h.calls[1], ["pane.resize", "bar", "down", 110]);
+  assert.deepEqual(h.calls[1], ["pane.resize", "bar", "down", 44]);
   h.sample(1000);
   assert.ok(!h.view.building);
 });
@@ -135,15 +135,15 @@ test("pane and sidebar drags, small changes and a drag back below threshold leav
   const h = host();
   h.bar(700, 400);
   h.sample(1000);
-  h.viewport.width += 119;
-  h.viewport.height -= 119;
+  h.viewport.width += 79;
+  h.viewport.height -= 79;
   h.bar();
   h.sample(1000);
   h.viewport.width += 100;
   h.bar();
-  h.sample(400);
+  h.sample(100);
   h.viewport.width -= 100;
-  h.sample(200);
+  h.sample(100);
   h.sample(1000);
   assert.ok(!h.view.building);
   assert.deepEqual(h.calls, []);
@@ -156,7 +156,7 @@ test("height alone triggers sizing with Files hidden and keeps the selected dev 
   h.sample(600);
   await h.finish();
   assert.ok(h.calls.every(([cmd, pane]) => cmd === "pane.resize" && pane !== "files"));
-  assert.deepEqual(h.calls.filter(([, pane]) => pane === "feed").map((a) => a.slice(2)), [["up", 3000], ["down", 210]]);
+  assert.deepEqual(h.calls.filter(([, pane]) => pane === "feed").map((a) => a.slice(2)), [["up", 3000], ["down", 198]]);
   assert.ok(h.measured.some(([cmd, op, address]) => cmd === "hc" && op === "get" && address === "d"));
 });
 

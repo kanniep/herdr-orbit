@@ -475,7 +475,7 @@ test("Board width Auto fits columns and the list to the space left by the drawer
   assert.ok(!h.scroll.some(([, method]) => method === "overflow_x_scrollbar"));
   assert.equal(h.elements.get("orbit-tickets-board").overflowX, "overflow_hidden");
   await h.click("new");
-  assert.equal(h.elements.get("orbit-tickets-drawer").width, 420);
+  assert.equal(h.elements.get("orbit-tickets-drawer").width, 380);
   assert.deepEqual(columns(), Array(5).fill([undefined, "flex_1", 0]));
   await h.click("cancel");
   await h.click("view-list");
@@ -592,7 +592,7 @@ test("Board List uses the same drawer and keeps an edit across mode switches", a
   await h.click("view-list");
   for (const action of ["new", "T-2-edit"]) {
     await h.click(action);
-    assert.equal(h.elements.get("orbit-tickets-drawer").width, 420);
+    assert.equal(h.elements.get("orbit-tickets-drawer").width, 380);
     assert.ok(h.labels.includes(action === "new" ? "New ticket" : "Edit T-2"));
     assert.ok(!h.clicks.has("orbit-tickets-new") && !h.clicks.has("orbit-tickets-T-1-edit"));
     h.part.form.title.set_value("Draft");
@@ -616,7 +616,7 @@ test("Board keeps cards to the left of the New and Edit drawer and adapts to the
     assert.equal(body.direction, "row");
     assert.equal(body.children[0], h.elements.get("orbit-tickets-viewport"));
     assert.equal(body.children[1], drawer);
-    assert.equal(drawer.width, 420);
+    assert.equal(drawer.width, 380);
     assert.equal(drawer.children[0], h.elements.get("orbit-tickets-form"));
     assert.ok(h.elements.has("orbit-tickets-board") && h.elements.has("orbit-tickets-header"));
     assert.deepEqual(h.cards(), cards);
@@ -2021,7 +2021,7 @@ test("column add selects its status, Esc returns and history is loaded only on d
     assert.equal(h.part.form.status, status);
     const drawer = h.elements.get("orbit-tickets-drawer");
     assert.equal(drawer.transitions.left, 220);
-    assert.equal(drawer.left, 420);
+    assert.equal(drawer.left, 380);
     h.timers.shift().fn(h.cx);
     h.draw();
     assert.equal(h.elements.get("orbit-tickets-drawer").left, 0);
@@ -2071,12 +2071,12 @@ test("only a saved move animates between scrolled columns, unless motion is redu
       continue;
     }
     const start = h.elements.get(key);
-    assert.equal(start.top, 52);
+    assert.equal(start.top, 36);
     assert.equal(start.transitions.left, 260);
     h.timers.at(-1).fn(h.cx);
     h.draw();
     assert.ok(h.elements.get(key).left > start.left);
-    assert.equal(h.elements.get(key).top, 52 + 190 + 8 - 40);
+    assert.equal(h.elements.get(key).top, 36 + 190 + 6 - 40);
     assert.equal(h.timers.at(-1).ms, 260);
     h.timers.at(-1).fn(h.cx);
     h.draw();

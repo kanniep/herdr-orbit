@@ -350,7 +350,9 @@ test("project maintenance blocks first open, including Files and ticket delivery
 });
 
 test("split markers disambiguate concurrent splits, survive reload and never adopt a user's extra terminal", async () => {
-  const h = host(), v = h.init(space);
+  const h = host();
+  h.storage["orbit.feed"] = JSON.stringify({ [space.folder]: true });
+  const v = h.init(space);
   await h.drain();
   v.ensure(false, h.cx);
   const step = () => h.tick(150, 2);
@@ -392,7 +394,7 @@ test("restored tabs retry pinned panes when terminal data arrives late", async (
     h.panes.push({ tab: "tab", pane: "hl", mod: "orbit", name: "Tech lead" },
       { tab: "tab", pane: "hf", mod: "orbit", name: "Dev team" },
       { tab: "tab", pane: "files", mod: "orbit", name: "Orbit files" });
-    h.storage["orbit.layout"] = "orbit-8";
+    h.storage["orbit.layout"] = "orbit-9";
     if (pinned) h.storage["orbit.panes"] = JSON.stringify({
       lead: { tab: "tab", pane: "lead", terminal: "t-lead", marker: "marker", created: h.now },
       feed: { tab: "tab", pane: "feed", terminal: "t-feed", marker: null, created: h.now },
@@ -440,7 +442,7 @@ test("Orbit recognises Files, verifies the feed and preserves custom titles", as
     const files = { tab: "tab", pane: "files", mod: "orbit", name: "Orbit files" };
     h.panes.push(files, { tab: "tab", pane: "hl", mod: "orbit", name: "🧑‍💼 Tech Lead Dev" },
       { tab: "tab", pane: "hf", mod: "orbit", name: "🧑‍💻 Dev Team" });
-    h.storage["orbit.layout"] = "orbit-8";
+    h.storage["orbit.layout"] = "orbit-9";
     h.run = (cmd, args) => {
       if (cmd === "tab.rename") tab.name = args.name;
       if (cmd === "pane.rename") h.panes.find(p => p.pane === args.pane).name = args.name;
@@ -742,7 +744,9 @@ test("Settings requests are only recorded after acceptance and a remote switch i
 });
 
 test("the end of a layout build does not take focus back from a clicked terminal", async () => {
-  const h = host(), view = h.init(space);
+  const h = host();
+  h.storage["orbit.feed"] = JSON.stringify({ [space.folder]: true });
+  const view = h.init(space);
   await h.drain();
   h.run = (cmd, args) => {
     if (cmd === "pane.split") {
@@ -1032,7 +1036,9 @@ test("Orbit selects the current destination and New ticket preserves an open Boa
   assert.equal(h.controls["orbit-overview"].aria_selected, true);
   assert.equal(h.controls["orbit-board"].aria_selected, false);
   assert.equal(h.controls["orbit-new-ticket"].bg, ui.primary);
-  click("preferences");
+  h.controls["orbit-actions"].on_open_change(true, h.cx);
+  view.renderBar(ui);
+  click("settings");
   assert.equal(h.overlay.props.part, "settings");
   click("decisions");
   publishBoard(h);
@@ -1085,12 +1091,11 @@ test("compact Orbit uses the pane width at host zoom, keeps labels in tips and i
   resize(320);
   render();
   for (const label of ["Overview", "Board", "Decisions", "New ticket", "I'm away"]) assert.ok(!h.labels.includes(label));
-  assert.match(h.tips["orbit-integration"], /Integration · Ask/);
-  assert.match(h.tips["orbit-away"], /I'm away/);
+  assert.match(h.tips["orbit-more"], /Orbit menu/);
   assert.match(h.tips["orbit-new-ticket"], /New ticket/);
   assert.equal(h.tips["orbit-branch"], "feature/landing");
-  h.controls["orbit-integration"].on_key_down({ keystroke: "enter" }, h.cx);
-  assert.equal(view.openBarMenu, "orbit-integrations");
+  h.controls["orbit-more"].on_key_down({ keystroke: "enter" }, h.cx);
+  assert.equal(view.openBarMenu, "orbit-actions");
   resize(740);
   view.project = "/other";
   render();
@@ -1145,7 +1150,7 @@ test("restoring and closing Board leaves the cockpit verified and the launcher s
     h.add("lead");
     h.add("feed", shell);
     h.storage["orbit.panes"] = JSON.stringify({ lead: { marker: "lead", tab: "tab" }, feed: { marker: "feed", tab: "tab" } });
-    h.storage["orbit.layout"] = "orbit-8";
+    h.storage["orbit.layout"] = "orbit-9";
     for (const name of ["Tech lead", "Dev team", "Inspector"])
       h.panes.push({ tab: "tab", pane: name, name, mod: "orbit" });
     const main = h.init(space);
@@ -1420,24 +1425,25 @@ test("the bar shows Integration and groups Settings, Layout and Exit under More"
     view.renderBar(ui);
     return h.labels;
   };
-  const bar = ["Orbit", "project", "Overview", "Board", "12", "Decisions", "0", "RSI", "v1.2.3", "Check for updates", "⋯",
-    "Integration · Ask ▾", "Decisions · Cautious ▾", "I'm away", "0 devs connected", "New ticket"];
+  const bar = ["Orbit", "project", "Overview", "Board", "12", "Decisions", "0", "RSI", "New ticket", "⋯"];
   assert.deepEqual(render(), bar);
   assert.match(h.tips["orbit-title"], /v1.2.3 · abcdef0\*/);
   assert.equal(h.clicks["orbit-swap"], undefined);
   assert.equal(h.tips["orbit-board"], "Open Orbit Board");
-  assert.equal(h.tips["orbit-more"], "Settings, Layout and Exit");
-  for (const id of ["integration", "lead-decisions", "board", "files", "more"]) {
+  assert.match(h.tips["orbit-more"], /Settings, Layout and Exit/);
+  for (const id of ["board", "feed", "files", "more"]) {
     const button = h.controls["orbit-" + id];
     assert.equal(button.flex_none, true);
-    assert.equal(button.h, 28);
+    assert.equal(button.h, 26);
     assert.equal(button.border_1, true);
     assert.equal(button.hover({ bg: color => color }), "highlight");
   }
   assert.equal(h.controls["orbit-more"].border_color, "#00000000");
-  assert.equal(h.controls["orbit-files"].bg, "filled");
+  assert.equal(h.controls["orbit-feed"].bg, undefined);
+  assert.equal(h.controls["orbit-files"].bg, undefined);
   const open = value => h.controls["orbit-actions"].on_open_change(value, h.cx);
-  const actions = [...bar.slice(0, 11), "Settings", "Layout", "Exit", ...bar.slice(11)];
+  const actions = [...bar, ..."INTEGRATION", "Ask", "Local", "Push", "Decisions · Cautious ›", "I'm away",
+    "0 devs connected", "Check for updates", "Settings", "Layout", "Exit", "v1.2.3"];
   open(true);
   assert.deepEqual(render(), actions);
   assert.equal(h.tips["orbit-exit"], "Close the lead, devs and panes of this project. Keeps worktrees, tickets and settings.");
@@ -1458,8 +1464,99 @@ test("the bar shows Integration and groups Settings, Layout and Exit under More"
   h.clicks["orbit-files"]({}, h.cx);
   delete h.controls["orbit-files"];
   assert.deepEqual(render(), bar);
+  assert.equal(h.controls["orbit-files"].bg, "filled");
+  h.clicks["orbit-files"]({}, h.cx);
+  delete h.controls["orbit-files"];
+  assert.deepEqual(render(), bar);
   assert.equal(h.controls["orbit-files"].bg, undefined);
   assert.equal(h.controls["orbit-files"].border_color, "#00000000");
+  h.clicks["orbit-feed"]({}, h.cx);
+  delete h.controls["orbit-feed"];
+  assert.deepEqual(render(), bar);
+  assert.equal(h.controls["orbit-feed"].bg, "filled");
+  h.clicks["orbit-feed"]({}, h.cx);
+  delete h.controls["orbit-feed"];
+  assert.deepEqual(render(), bar);
+  assert.equal(h.controls["orbit-feed"].bg, undefined);
+  assert.equal(h.controls["orbit-feed"].border_color, "#00000000");
+});
+
+test("closing the Dev team pane persists hidden state, clears stale pick, and anchors Files to lead", async () => {
+  const h = host(), { view, pane: lead } = await h.main();
+  const feed = h.add("feed", shell);
+  view.owned.feed = { marker: "feed", tab: "tab" };
+  h.panes.push(
+    { tab: "tab", pane: "head-lead", mod: "orbit", name: "Tech lead" },
+    { tab: "tab", pane: "head-feed", mod: "orbit", name: "Dev team" },
+  );
+  h.storage["orbit.layout"] = "orbit-9";
+  const calls = [];
+  let nextPane = 1;
+  h.run = (cmd, args) => {
+    calls.push([cmd, args]);
+    if (cmd === "pane.close") {
+      const i = h.panes.findIndex(p => p.pane === args.pane);
+      if (i >= 0) h.panes.splice(i, 1);
+    } else if (cmd === "pane.split" && args.mod) {
+      h.panes.push({ tab: "tab", pane: "new-" + nextPane++, mod: args.mod, name: "Orbit" });
+    } else if (cmd === "pane.rename") {
+      const p = h.panes.find(p => p.pane === args.pane);
+      if (p) p.name = args.name;
+    }
+  };
+  // Seed seen flags as the 1500ms repair timer does, and attach a stale dev pick.
+  view.feedSeen = true;
+  view.feedHeadSeen = true;
+  view.pick = "t3";
+  view.feedPane = feed.pane.pane;
+  view.feedShows = "t3";
+  view.live.shown = { pane: feed.pane.pane, address: "t3" };
+  const runBuild = () => {
+    const task = h.timers.filter(t => t.ms === 150 && !t.done).at(-1);
+    for (let i = 0; i < 40 && task && !task.done; i++) {
+      h.now += 650;
+      task.fn(h.cx);
+    }
+  };
+  // Actually fire the 1500ms repair timer after removing the bottom feed pane.
+  h.panes.splice(h.panes.indexOf(feed.pane), 1);
+  view.builtAt = 0;
+  view.setFilesWanted(false);
+  const repair = h.timers.filter(t => t.ms === 1500).at(-1);
+  assert.ok(repair, "1500ms repair timer should exist");
+  repair.fn(h.cx);
+  runBuild();
+  assert.equal(view.feedWanted(), false);
+  assert.equal(JSON.parse(h.storage["orbit.feed"])[space.folder], false);
+  assert.equal(view.pick, null);
+  assert.equal(view.feedPane, null);
+  assert.equal(view.feedShows, null);
+  assert.equal(view.live.shown, undefined);
+  assert.ok(calls.some(([cmd, args]) => cmd === "pane.close" && args.pane === "head-feed"));
+  assert.ok(!h.panes.some(p => p.pane === "head-feed"));
+  assert.ok(!calls.some(([cmd, args]) => cmd === "pane.split" && !args.mod));
+  // Subsequent repair ticks do not rebuild feed.
+  calls.length = 0;
+  view.builtAt = 0;
+  view.building = null;
+  repair.fn(h.cx);
+  assert.equal(view.building, null);
+  assert.deepEqual(calls.filter(([cmd]) => cmd.startsWith("pane.") && cmd !== "pane.rename"), []);
+  // Opening Files while Dev team is hidden splits right of lead.
+  view.setFilesWanted(true);
+  view.ensure(true, h.cx);
+  runBuild();
+  assert.ok(calls.some(([cmd, args]) => cmd === "pane.split" && args.direction === "right" && args.pane === lead.pane && args.props?.part === "files"));
+  // Toggling Dev team back on persists true, and toggling off clears stale pick.
+  view.building = null;
+  view.pick = "t9";
+  view.toggleFeed(h.cx);
+  assert.equal(view.feedWanted(), true);
+  assert.equal(JSON.parse(h.storage["orbit.feed"])[space.folder], true);
+  view.building = null;
+  view.toggleFeed(h.cx);
+  assert.equal(view.feedWanted(), false);
+  assert.equal(view.pick, null);
 });
 
 test("a long bar notice can shrink to zero and keeps its full tooltip beside Start lead", async () => {
@@ -1469,7 +1566,7 @@ test("a long bar notice can shrink to zero and keeps its full tooltip beside Sta
   pane.program = shell;
   const notice = view.notice = "Long notice ".repeat(100);
   view.renderBar(ui, h.cx);
-  assert.deepEqual(h.labels.slice(-4), [notice, "Start lead", "0 devs connected", "New ticket"]);
+  assert.deepEqual(h.labels.slice(-4), [notice, "Start lead", "New ticket", "⋯"]);
   assert.equal(h.controls["orbit-notice"].min_w, 0);
   assert.equal(h.controls["orbit-notice"].truncate, true);
   assert.equal(h.tips["orbit-notice"], notice);
@@ -1478,10 +1575,17 @@ test("a long bar notice can shrink to zero and keeps its full tooltip beside Sta
   assert.equal(view.notice, null);
 });
 
-function assertRelease(labels, version, status) {
-  assert.deepEqual(labels.slice(0, 2), ["Orbit", "project"]);
-  assert.equal(labels[labels.indexOf(status) - 1], version);
-  assert.ok(labels.includes(status), status);
+function assertRelease(h, version, status) {
+  const bar = h.render();
+  assert.deepEqual(bar.slice(0, 2), ["Orbit", "project"]);
+  const inBar = status !== "Check for updates";
+  if (inBar) assert.ok(bar.includes(status), status);
+  h.controls["orbit-actions"].on_open_change(true, h.cx);
+  const menu = h.render();
+  assert.ok(menu.includes(version), version);
+  assert.ok(menu.includes(status), status);
+  h.controls["orbit-actions"].on_open_change(false, h.cx);
+  return bar;
 }
 
 async function updateHost() {
@@ -1519,10 +1623,13 @@ async function updateHost() {
   };
   h.click = id => h.clicks[id]({}, h.cx);
   h.poll = async ms => { h.now += ms; h.tick(4000); await h.drain(); };
-  h.settings = async () => {
+  h.openMenu = () => {
     h.render();
     h.controls["orbit-actions"].on_open_change(true, h.cx);
-    h.render();
+    return h.render();
+  };
+  h.settings = async () => {
+    h.openMenu();
     h.click("orbit-settings");
     const popup = h.init(h.overlay.props);
     await h.drain();
@@ -1538,7 +1645,7 @@ test("bar and Settings follow linked VERSION even after an update check", async 
   h.files[manifest] = JSON.stringify(info);
   h.files[path] = "0.1.3\n";
   await h.view.loadSettings();
-  assertRelease(h.render(), "v0.1.3", "Check for updates");
+  assertRelease(h, "v0.1.3", "Check for updates");
   assert.doesNotMatch(h.tips["orbit-title"], /abcdef0/);
   await h.poll(4000);
   assert.ok(h.render().includes("Update to v0.1.5"));
@@ -1549,18 +1656,18 @@ test("bar and Settings follow linked VERSION even after an update check", async 
   h.files[path] = "0.1.5\n";
   h.check = { current: "0.1.5", latest: "0.1.5", available: false };
   await h.poll(4000);
-  assertRelease(h.render(), "v0.1.5", "Check for updates");
+  assertRelease(h, "v0.1.5", "Check for updates");
   assert.ok(h.render(popup).includes("v0.1.5"));
   await h.poll(4000);
   assert.ok(h.render(popup).includes("installed"));
   assert.ok(!h.labels.includes("new"));
   h.read = name => { if (name === path) throw Error("unreadable"); };
   await h.view.loadSettings();
-  assertRelease(h.render(), "v0.1.1", "Check for updates");
+  assertRelease(h, "v0.1.1", "Check for updates");
   h.read = null;
   h.files[manifest] = JSON.stringify({ ...info, mode: "copy" });
   await h.view.loadSettings();
-  assertRelease(h.render(), "v0.1.1", "Check for updates");
+  assertRelease(h, "v0.1.1", "Check for updates");
 });
 
 test("only an available release shows Update, with new notes shared across hourly checks", async () => {
@@ -1568,7 +1675,7 @@ test("only an available release shows Update, with new notes shared across hourl
   const hidden = () => assert.ok(!h.render().some(label => label.startsWith("Update to")));
   hidden();
   await h.poll(4000);
-  assertRelease(h.render(), "v0.1.3", "Update to v0.1.5");
+  assertRelease(h, "v0.1.3", "Update to v0.1.5");
   assert.equal(h.controls["orbit-update"].flex_none, true);
   assert.equal(h.controls["orbit-update"].border_color, "blue");
   assert.match(h.tips["orbit-update"], /Newest change[\s\S]*Another change/);
@@ -1609,11 +1716,10 @@ test("bar click applies once, updates the notice and offers a separate idle rest
   h.render();
   h.click("orbit-update");
   h.click("orbit-update");
-  assertRelease(h.render(), "v0.1.3", "Updating…");
+  assertRelease(h, "v0.1.3", "Updating…");
   await h.drain();
   assert.equal(h.updates.filter(cmd => cmd === "apply").length, 1);
-  const labels = h.render();
-  assertRelease(labels, "v0.1.5", "Check for updates");
+  const labels = assertRelease(h, "v0.1.5", "Check for updates");
   assert.ok(labels.includes("Updated to v0.1.5. Restart the lead to use it."));
   assert.ok(!labels.includes("Update to v0.1.5"));
   assert.deepEqual(h.keys, []);
@@ -1634,9 +1740,8 @@ test("a lost apply (mod reloaded during install) stops showing Updating after th
   assert.ok(h.render().includes("Updating…"));
   h.check = { current: "0.1.5", latest: "0.1.5", checked_at: 456, available: false, error: null };
   await h.poll(200000);
-  const labels = h.render();
+  const labels = assertRelease(h, "v0.1.5", "Check for updates");
   assert.ok(!labels.includes("Updating…"));
-  assertRelease(labels, "v0.1.5", "Check for updates");
 });
 
 test("an apply started by an earlier copy of the module (reloaded by install.sh) stops showing Updating at once", async () => {
@@ -1653,9 +1758,8 @@ test("an apply started by an earlier copy of the module (reloaded by install.sh)
   h.updatesStore.owner = {}; // install.sh reloaded the module: the apply belongs to the old copy
   h.check = { current: "0.1.5", latest: "0.1.5", checked_at: 456, available: false, error: null };
   await h.poll(4000);
-  const labels = h.render();
+  const labels = assertRelease(h, "v0.1.5", "Check for updates");
   assert.ok(!labels.includes("Updating…"));
-  assertRelease(labels, "v0.1.5", "Check for updates");
 });
 
 test("a late hourly check cannot restore an update after a successful click", async () => {
@@ -1743,7 +1847,7 @@ test("Check for updates runs a fresh check and shows Up to date for five seconds
   const h = await updateHost();
   h.check = { current: "0.1.3", latest: "0.1.3", checked_at: 1797497030, available: false, error: null };
   await h.poll(4000);
-  assertRelease(h.render(), "v0.1.3", "Check for updates");
+  assertRelease(h, "v0.1.3", "Check for updates");
   assert.equal(h.controls["orbit-check"].flex_none, true);
   assert.equal(h.tips["orbit-check"], "Check for updates");
   let finish;
@@ -1752,18 +1856,19 @@ test("Check for updates runs a fresh check and shows Up to date for five seconds
     const result = exec(cmd, args);
     return args[1] === "check" ? new Promise(resolve => { finish = () => resolve(result); }) : result;
   };
+  h.openMenu();
   h.click("orbit-check");
-  assertRelease(h.render(), "v0.1.3", "Checking…");
+  assertRelease(h, "v0.1.3", "Checking…");
   h.click("orbit-check"); // a second click while checking starts nothing
   await Promise.resolve();
   finish();
   await h.drain();
   assert.deepEqual(h.updateArgs, [["check"], ["check", "--max-age", "0"]]);
-  assertRelease(h.render(), "v0.1.3", "✓ Up to date");
+  assertRelease(h, "v0.1.3", "✓ Up to date");
   assert.match(h.tips["orbit-check"], /^Checked \d\d:\d\d$/);
   h.now += 5000;
   h.tick(5000);
-  assertRelease(h.render(), "v0.1.3", "Check for updates");
+  assertRelease(h, "v0.1.3", "Check for updates");
   assert.ok(!h.updates.includes("apply"));
 });
 
@@ -1772,15 +1877,15 @@ test("Check for updates reports a failure with its reason, then offers the check
   h.check = { current: "0.1.3", latest: null, checked_at: 1797497030, available: false,
     error: "Could not read release tags from origin. Check the remote and connection." };
   await h.poll(4000);
-  h.render();
+  h.openMenu();
   h.click("orbit-check");
   await h.drain();
-  assertRelease(h.render(), "v0.1.3", "Check failed");
+  assertRelease(h, "v0.1.3", "Check failed");
   assert.equal(h.tips["orbit-check"], h.check.error);
   h.now += 5000;
-  assert.ok(h.render().includes("Check for updates"));
+  assert.ok(h.openMenu().includes("Check for updates"));
   h.checkFailure = "orbit-update: Not a Git clone: /src";
-  h.render();
+  h.openMenu();
   h.click("orbit-check");
   await h.drain();
   assert.ok(h.render().includes("Check failed"));
@@ -1801,16 +1906,16 @@ test("a found release turns Check for updates into Update to vX in the bar and t
   assert.ok(h.render(popup).includes("Checking…"));
   assert.ok(h.render().includes("Checking…"));
   await h.drain();
-  assertRelease(h.render(), "v0.1.3", "Update to v0.1.5");
+  assertRelease(h, "v0.1.3", "Update to v0.1.5");
   assert.match(h.tips["orbit-update"], /Newest change/);
   assert.ok(h.render(popup).includes("Update to v0.1.5"));
   assert.ok(!h.labels.includes("Check for updates"));
   assert.ok(!h.updates.includes("apply"));
 });
 
-test("the installed version stays beside the update action at every width, with full metadata", async () => {
+test("the installed version stays in the menu with full metadata at every width", async () => {
   const h = await updateHost();
-  h.render();
+  h.openMenu();
   assert.equal(h.controls["orbit-version"], undefined);
   h.files["/app/data/orbit/install.json"] = JSON.stringify({
     version: "0.1.3", mode: "copy", commit: "abcdef0", commit_date: "2026-01-02T12:00:00Z",
@@ -1821,30 +1926,32 @@ test("the installed version stays beside the update action at every width, with 
     await h.poll(3600000);
     for (const width of [380, 640, 1100, 1440]) {
       h.view.barWidth = width;
-      const labels = h.render();
-      const action = available ? width < 1200 ? "↑" : "Update to v0.1.5" : width < 1200 ? "↻" : "Check for updates";
+      const labels = h.openMenu();
+      const action = available ? (width < 1200 ? "↑" : "Update to v0.1.5") : "Check for updates";
       assert.equal(labels.filter(text => text === "v0.1.3").length, 1);
-      assert.equal(labels[labels.indexOf(action) - 1], "v0.1.3");
+      assert.ok(labels.includes(action));
       assert.equal(h.tips["orbit-version"], h.tips["orbit-title"]);
       assert.match(h.tips["orbit-version"], /abcdef0.*copy install/);
       assert.equal(h.controls["orbit-version"].text_color, ui.muted);
-      assert.equal(h.controls["orbit-version"].truncate, true);
-      assert.equal(h.controls["orbit-version"].min_w, 0);
     }
   }
 });
 
-test("a narrow window shows Check for updates as an icon with the same tooltip", async () => {
+test("a narrow window shows Update as an icon in the bar and full Check for updates in the menu", async () => {
   const h = await updateHost();
   h.check = { current: "0.1.3", latest: "0.1.3", checked_at: 1, available: false, error: null };
   await h.poll(4000);
   h.view.viewport = { width: 1100, height: 800 };
-  h.render();
-  assert.ok(h.labels.includes("↻"));
+  assert.ok(h.openMenu().includes("Check for updates"));
   assert.equal(h.tips["orbit-check"], "Check for updates");
+  h.check = { current: "0.1.3", latest: "0.1.5", checked_at: 2, available: true, error: null };
+  await h.poll(3600000);
+  h.render();
+  assert.ok(h.labels.includes("↑"));
+  assert.match(h.tips["orbit-update"], /Update to v0.1.5/);
   h.view.viewport = { width: 1280, height: 800 };
   h.render();
-  assert.ok(h.labels.includes("Check for updates"));
+  assert.ok(h.labels.includes("Update to v0.1.5"));
 });
 
 const catalog = "/app/data/orbit/agents.json", config = "/app/data/orbit/config.json", state = "/app/data/orbit/state.json";
@@ -2033,6 +2140,8 @@ test("Settings validates, saves and clears the project dev limit without restart
     h.props = space;
     h.tick(200);
     await h.drain();
+    view.renderBar(ui);
+    h.controls["orbit-actions"].on_open_change(true, h.cx);
     h.labels.length = 0;
     view.renderBar(ui);
     assert.equal(h.labels.includes("0/4 devs"), Boolean(after));
@@ -2124,15 +2233,15 @@ test("the Integration menu saves only this project's level and refreshes open di
   const levels = { ask: "Ask", merge: "Local", push: "Push" };
   for (const value of ["merge", "push", "ask"]) {
     const current = project.lead.integration ?? "ask";
-    assert.ok(render().includes(`Integration · ${levels[current]} ▾`));
-    h.controls["orbit-integrations"].on_open_change(true, h.cx);
+    render();
+    h.controls["orbit-actions"].on_open_change(true, h.cx);
     const labels = [...render()];
     settings.renderSettings(theme);
     for (const [key, label] of Object.entries(levels)) {
-      assert.ok(labels.includes(key === current ? "✓ " + label : label));
+      assert.ok(labels.includes(label));
+      assert.equal(h.controls["orbit-integration-" + key].aria_selected, key === current);
       assert.equal(h.tips["orbit-integration-" + key], h.tips["s-lead-integration-" + key]);
     }
-    assert.equal(h.tips["orbit-integration"], h.tips["s-lead-integration-" + current]);
     const rev = h.shared["orbit.settings.rev"];
     h.clicks["orbit-integration-" + value]({}, h.cx);
     await h.drain();
@@ -2140,12 +2249,11 @@ test("the Integration menu saves only this project's level and refreshes open di
     assert.deepEqual(JSON.parse(h.files[state]), { projects });
     assert.notEqual(h.shared["orbit.settings.rev"], rev);
     assert.equal(h.shared["orbit.restart"], undefined);
-    assert.ok(render().includes(`Integration · ${levels[value]} ▾`));
-    assert.ok(h.labels.includes("Decisions · Cautious ▾"));
+    render();
+    assert.equal(h.controls["orbit-integration-" + value].aria_selected, true);
+    assert.ok(h.labels.includes("Decisions · Cautious ›"));
     assert.equal(h.controls["orbit-integration-auto"], undefined);
     assert.match(h.tips["orbit-integration-merge"], /unpushed.*never prompts.*only on request/);
-    assert.ok(!h.labels.some(s => s.startsWith("✓ ")));
-    assert.equal(h.controls["orbit-integration"].border_color, "#00000000");
     h.tick(200);
     h.tick(500, 2); // Settings
     h.tick(500, 3); // I'm away
@@ -2181,11 +2289,23 @@ async function decisionsBar(lead) {
   };
   render();
   assert.ok(!h.labels.includes("Sensitive"));
-  h.controls[decisionId + "-menu"].on_open_change(true, h.cx);
+  h.controls["orbit-actions"].on_open_change(true, h.cx);
+  const menuLabels = [...render()];
+  const summaryLabel = menuLabels.find(s => s.startsWith("Decisions · "));
+  const summaryTip = h.tips[decisionId];
+  const summaryBorder = h.controls[decisionId].border_color;
+  h.clicks[decisionId]({}, h.cx);
   render();
   const toggle = (key, value) => h.controls[decisionId + "-" + key].on_change(value, h.cx);
   const preset = name => h.clicks[decisionId + "-preset-" + name]({}, h.cx);
-  return { h, view, render, projects, toggle, preset };
+  const backToSummary = () => {
+    h.clicks["orbit-decisions-back"]({}, h.cx);
+    const labels = [...render()];
+    h.clicks[decisionId]({}, h.cx);
+    render();
+    return labels;
+  };
+  return { h, view, render, projects, toggle, preset, summaryLabel, summaryTip, summaryBorder, backToSummary };
 }
 
 test("Decisions shows both groups, strict booleans and legacy defaults", async () => {
@@ -2197,7 +2317,7 @@ test("Decisions shows both groups, strict booleans and legacy defaults", async (
     [{ integration: "auto", decisions: { product: null, repo_changes: false, public: true } }, ["public"]],
     [{ integration: "merge", decisions: { product: true, scope: true } }, ["product", "scope"]],
   ]) {
-    const { h } = await decisionsBar(lead);
+    const { h, summaryLabel, summaryTip, summaryBorder } = await decisionsBar(lead);
     const labels = Object.values(decisionLabels);
     const group = h.labels.filter(s => labels.includes(s) || ["The lead decides alone", "Sensitive"].includes(s));
     assert.deepEqual(group, ["The lead decides alone", ...labels.slice(0, 9), "Sensitive", ...labels.slice(9)]);
@@ -2205,10 +2325,10 @@ test("Decisions shows both groups, strict booleans and legacy defaults", async (
       const id = decisionId + "-" + key;
       assert.equal(h.controls[id].checked, expected.includes(key), key);
       assert.match(h.tips[id + "-row"], /^.{1,38}(\n.{1,38})*$/);
-      assert.equal(h.tips[decisionId].includes("(" + key + ")"), expected.includes(key));
+      assert.equal(summaryTip.includes("(" + key + ")"), expected.includes(key));
     }
-    assert.ok(h.labels.includes(`Decisions · ${expected.length ? expected.length + "/14" : "Cautious"} ▾`));
-    assert.equal(h.controls[decisionId].border_color, expected.includes("public") ? "yellow" : "#00000000");
+    assert.equal(summaryLabel, `Decisions · ${expected.length ? expected.length + "/14" : "Cautious"} ›`);
+    assert.equal(summaryBorder, expected.includes("public") ? "yellow" : "#00000000");
     assert.equal(h.shared["orbit.settings.rev"], undefined);
   }
 });
@@ -2266,17 +2386,17 @@ test("compact Decisions wraps presets and tooltips while preserving checkbox exp
   }
   assert.equal(h.controls[row].min_w, 0);
   assert.ok(h.controls[row].whitespace_normal);
-  for (const id of [row, decisionId, decisionId + "-preset-free"]) {
+  for (const id of [row, decisionId + "-preset-free"]) {
     assert.match(h.tips[id], /\n/);
     assert.ok(h.tips[id].split("\n").every(s => s.length <= 20));
   }
   assert.equal(h.tips[row].replaceAll("\n", " "), explanation);
-  assert.equal(h.tips[decisionId].replaceAll("\n", " "), "Decisions · 1/14 ▾ Implement investigations (investigations)");
+  assert.equal(h.tips[decisionId], "Implement investigations (investigations)");
 });
 
 test("Decisions saves quick checkbox edits and explicit presets without touching other project settings", async () => {
   const lead = { integration: "auto", watch: false, decisions: { future: true } };
-  const { h, render, projects, toggle, preset } = await decisionsBar(lead);
+  const { h, render, projects, toggle, preset, backToSummary } = await decisionsBar(lead);
   assert.ok(["Cautious", "Product", "Free"].every(name => h.labels.includes(name)));
   lead.decisions.closures = true; // An independent edit since the menu opened.
   h.files[state] = JSON.stringify({ projects });
@@ -2286,20 +2406,20 @@ test("Decisions saves quick checkbox edits and explicit presets without touching
   lead.integration = "push";
   Object.assign(lead.decisions, { product: true, repo_changes: true, conflicts: true, git_history: true });
   assert.deepEqual(JSON.parse(h.files[state]), { projects });
-  assert.ok(render().includes("Decisions · 5/14 ▾"));
+  assert.ok(backToSummary().includes("Decisions · 5/14 ›"));
   assert.equal(h.controls[decisionId].border_color, "yellow");
   assert.match(h.tips[decisionId], /git_history/);
   toggle("product", false);
   await h.drain();
   lead.decisions.product = false;
   assert.deepEqual(JSON.parse(h.files[state]), { projects });
-  assert.ok(render().includes("Decisions · 4/14 ▾"));
+  assert.ok(backToSummary().includes("Decisions · 4/14 ›"));
   for (const summary of ["Free", "Cautious", "Product"]) {
     const name = summary.toLowerCase();
     const rev = h.shared["orbit.settings.rev"];
     preset(name);
     await h.drain();
-    assert.ok(render().includes(`Decisions · ${summary} ▾`));
+    assert.ok(backToSummary().includes(`Decisions · ${summary} ›`));
     assert.ok(h.labels.includes("Sensitive"), "menu stays open");
     assert.ok(h.labels.includes("✓ " + summary));
     assert.equal(h.controls[decisionId + "-preset-" + name].aria_selected, true);
@@ -2370,12 +2490,12 @@ test("enabling choices or raising integration rechecks open lead questions once 
 });
 
 test("Decisions leaves the display and revision intact on failed writes", async () => {
-  const { h, render, toggle, projects } = await decisionsBar({});
+  const { h, toggle, projects, backToSummary } = await decisionsBar({});
   h.conflict = true;
   toggle("money", true);
   await h.drain();
   assert.deepEqual(JSON.parse(h.files[state]), { projects });
-  assert.ok(render().includes("Decisions · Cautious ▾"));
+  assert.ok(backToSummary().includes("Decisions · Cautious ›"));
   assert.equal(h.tips["orbit-notice"], "changed");
   assert.equal(h.shared["orbit.settings.rev"], undefined);
 });
@@ -2388,7 +2508,7 @@ test("an unsaved Settings choice retains conflict protection after a bar change"
   settings.renderSettings(ui);
   h.clicks["s-lead-integration-push"]({}, h.cx);
   view.renderBar(ui);
-  h.controls["orbit-integrations"].on_open_change(true, h.cx);
+  h.controls["orbit-actions"].on_open_change(true, h.cx);
   view.renderBar(ui);
   h.clicks["orbit-integration-merge"]({}, h.cx);
   await h.drain();
@@ -2407,14 +2527,14 @@ test("a failed Integration write leaves the bar and revision unchanged and shows
   const { view } = await h.main();
   h.conflict = true;
   view.renderBar(ui);
-  h.controls["orbit-integrations"].on_open_change(true, h.cx);
+  h.controls["orbit-actions"].on_open_change(true, h.cx);
   view.renderBar(ui);
   h.clicks["orbit-integration-push"]({}, h.cx);
   await h.drain();
   h.labels.length = 0;
   view.renderBar(ui);
   assert.equal(h.tips["orbit-notice"], "changed");
-  assert.ok(h.labels.includes("Integration · Ask ▾"));
+  assert.equal(h.controls["orbit-integration-ask"].aria_selected, true);
   assert.equal(h.files[state], undefined);
   assert.equal(h.shared["orbit.settings.rev"], undefined);
 });
@@ -2827,6 +2947,8 @@ test("I'm away selects ready tickets, respects Settings, validates local time an
   h.files[state] = JSON.stringify({ projects: { "/project": { lead: { integration: "push" }, dev: { max_concurrent: 3 } } } });
   const { view } = await h.main();
   view.renderBar(ui, h.cx);
+  h.controls["orbit-actions"].on_open_change(true, h.cx);
+  view.renderBar(ui, h.cx);
   h.clicks["orbit-away"]({}, h.cx);
   const ready = ["T-1", "T-2"].map(id => ({ id, title: "Work", assignee: "dev", snapshot: "hash" + id }));
   const calls = [];
@@ -2924,7 +3046,11 @@ test("away bar expires locally, Stop names the revision and the summary links in
   await h.drain();
   view.renderBar(ui, h.cx);
   assert.ok(h.labels.some(s => /^Away until .* · 1 ticket$/.test(s)));
+  h.controls["orbit-actions"].on_open_change(true, h.cx);
+  view.renderBar(ui, h.cx);
   assert.ok(h.labels.includes("0/2 devs"));
+  h.controls["orbit-actions"].on_open_change(false, h.cx);
+  view.renderBar(ui, h.cx);
   h.clicks["orbit-away"]({}, h.cx);
   const actions = [];
   h.exec = (_, args) => {
@@ -2986,6 +3112,8 @@ test("I'm away shows Push for legacy settings and points to Decisions", async ()
   const h = host();
   h.files[state] = JSON.stringify({ projects: { "/project": { lead: { integration: "auto" } } } });
   const { view } = await h.main();
+  view.renderBar(ui, h.cx);
+  h.controls["orbit-actions"].on_open_change(true, h.cx);
   view.renderBar(ui, h.cx);
   h.clicks["orbit-away"]({}, h.cx);
   h.exec = (_, args) => args[3] === "away" ? { code: 0, stdout: JSON.stringify({ ready: [], mandates: [] }) } : undefined;
@@ -3184,6 +3312,8 @@ test("a linked VERSION change refreshes the outdated badge without a second remi
   h.files["/src/VERSION"] = stamp.current_version = "0.1.35";
   await tick(20);
   assert.equal(sync.length, count + 1);
+  render();
+  h.controls["orbit-actions"].on_open_change(true, h.cx);
   assert.ok(render().includes("v0.1.35"));
   assert.match(h.tips["orbit-outdated"], /v0.1.20 → installed v0.1.35/);
   assert.equal(h.keys.length, 1);
@@ -3234,8 +3364,8 @@ async function briefHost() {
 test("Brief defaults to Terminal, remembers the project, and only resizes/refocuses the same pane", async () => {
   const { h, view, render, select, term } = await briefHost();
   assert.equal(h.controls["lead-terminal"].aria_selected, true);
-  assert.equal(h.controls["orbit-head-lead"].h, 52);
-  assert.equal(h.controls["lead-terminal"].h, 24);
+  assert.equal(h.controls["orbit-head-lead"].h, 40);
+  assert.equal(h.controls["lead-terminal"].h, 22);
   assert.ok(!render().includes("Open terminal"));
   const before = JSON.stringify(term);
   h.calls.length = 0;
@@ -3247,9 +3377,9 @@ test("Brief defaults to Terminal, remembers the project, and only resizes/refocu
     [["pane.resize", "down", 3000], ["pane.resize", "up", 12]]);
   assert.equal(h.storage["orbit.brief./project"], "1");
   assert.equal(h.controls["lead-brief"].aria_selected, true);
-  assert.equal(h.controls["orbit-head-lead"].h, 52);
-  assert.equal(h.controls["lead-brief"].h, 24);
-  assert.equal(h.controls["lead-send"].h, 28);
+  assert.equal(h.controls["orbit-head-lead"].h, 40);
+  assert.equal(h.controls["lead-brief"].h, 22);
+  assert.equal(h.controls["lead-send"].h, 26);
   const reopened = h.init(space);
   await h.drain();
   reopened.syncLeadView(h.cx);
@@ -3264,7 +3394,7 @@ test("Brief defaults to Terminal, remembers the project, and only resizes/refocu
   reopened.syncLeadView(h.cx);
   reopened.syncLeadView(h.cx);
   assert.equal(h.storage["orbit.brief./project"], "0");
-  assert.equal(h.calls.at(-1)[1].px, 62);
+  assert.equal(h.calls.at(-1)[1].px, 50);
   assert.ok(h.calls.some(([cmd]) => cmd === "pane.focus"));
   assert.ok(h.calls.every(([cmd, args]) => ["pane.resize", "pane.focus"].includes(cmd) && args.pane === "lead"));
   assert.equal(JSON.stringify(term), before);
