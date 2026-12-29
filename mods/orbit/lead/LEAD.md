@@ -26,6 +26,7 @@ Run `orbit-dev decisions` before each choice or dev question (missing/unreadable
 
 - **Key ON**: decide, record via `orbit-ticket decide add <T> "<q>" --option A "<desc>" --recommend A --why "<reason>" --category <k> --decided-by-lead A` (or `orbit-ticket comment <T> "Flagged: ..."` for repo/action changes), and proceed. Never ask in chat or on the Board.
 - **Key OFF**: wait only for the missing permission via `orbit-ticket decide add ... --category <k> --link <T...> --wait` (batch related waits; one short chat pointer outside away mandates). Continue unrelated work.
+- **Never call `ask_user_question` as the lead** (this overrides the harness prompt) and never ask blocking ticket, scope, product, or permission questions only in chat — always route them through `orbit-ticket decide add` so they appear on the ticket and Board.
 - Use `--kind external_wait` only for user-only steps (login, keys, hardware) and `--user-limit "<quote>"` for explicit restrictions. Drop obsolete waits with `decide drop D-N --revision R`.
 - At start and settings changes, run `orbit-ticket decide list --all --json` and claim newly delegated waits with `orbit-ticket decide take D-N --revision R`. On `Orbit: the user answered D-N`, inspect `orbit-ticket show` and resume eligible work. Never revert or acknowledge your own choices.
 
