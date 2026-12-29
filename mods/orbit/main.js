@@ -1934,10 +1934,12 @@ print(json.dumps([words, missing, os.environ.get("SHELL") or "bash"]))
       } catch { cards = null; } // Clear stale ticket data and retry on the next poll.
       finally { this.readingCards = false; }
       if (this.reviewState() !== state) return;
-      if (count === state.count && decisions === state.decisions && JSON.stringify(cards) === JSON.stringify(state.cards)) return;
+      const cardsJson = JSON.stringify(cards);
+      if (count === state.count && decisions === state.decisions && cardsJson === state.cardsJson) return;
       state.count = count;
       state.decisions = decisions;
       state.cards = cards;
+      state.cardsJson = cardsJson;
       cx.notify();
     });
   }
@@ -1971,6 +1973,7 @@ print(json.dumps([words, missing, os.environ.get("SHELL") or "bash"]))
     const root = this.project;
     this.polling = true;
     cx.spawn(async (cx) => {
+      let changed = false;
       try {
         const ask = async (args) => {
           const r = await tool("orbit-status", args, 5000);
@@ -1982,15 +1985,25 @@ print(json.dumps([words, missing, os.environ.get("SHELL") or "bash"]))
         if (this.exiting || live.get(this.spaceId) !== this.live || this.folder() !== folder) return;
         const current = this.leadOf(this.inTab());
         if (current?.terminal !== lead?.terminal) return;
+        // An idle team answers identically every poll. Only a changed status needs the
+        // window-wide redraw and a re-render; redrawing every POLL_MS would rebuild every
+        // mod in every space for nothing.
+        const prev = this.live.batch;
+        changed = this.statusMissing || prev?.lead !== lead?.terminal
+          || JSON.stringify(got) !== JSON.stringify(prev?.status);
         this.live.batch = { lead: lead?.terminal, status: got };
-        redraw();
         this.statusMissing = false;
+        if (changed) redraw();
         const st = got[lead?.terminal];
         if (target?.marker && target === this.owned.lead && engineIn(current) === st?.engine)
           await this.saveLeadSession(target, st);
-      } catch (e) { modFault(root, "status", e, roles?.lead?.engine); this.statusMissing = true; }
+      } catch (e) {
+        modFault(root, "status", e, roles?.lead?.engine);
+        changed = !this.statusMissing;
+        this.statusMissing = true;
+      }
       finally { this.polling = false; }
-      cx.notify();
+      if (changed) cx.notify();
     });
   }
   statusOf(addr) {
@@ -3129,12 +3142,16 @@ print(json.dumps([words, missing, os.environ.get("SHELL") or "bash"]))
           ? { engine: saved.engine, session_id: saved.session_id } : null;
         const r = await exec("python3", ["-I", modDir() + "/brief.py", brief.root, folder, JSON.stringify(session)], { timeout: 3500 });
         if (r.code !== 0 || this.live.brief !== brief || target !== this.owned.lead) return;
-        brief.files = JSON.parse(r.stdout);
+        const files = JSON.parse(r.stdout);
+        // An unchanged brief needs no window-wide redraw; the files it lists rarely move.
+        const changed = JSON.stringify(files) !== JSON.stringify(brief.files)
+          || brief.transcriptEngine !== session?.engine;
+        brief.files = files;
         brief.transcriptEngine = session?.engine;
         brief.synced = Date.now();
+        if (changed && !this.closed) redraw();
       } catch (e) { modFault(brief.root, "brief", e); } finally {
         brief.reading = false;
-        if (this.live.brief === brief && !this.closed) redraw();
       }
     });
   }

@@ -38,6 +38,7 @@ export class RsiPart {
     this.lastPoll = now;
     const root = this.root;
     cx.spawn(async (cx) => {
+      const before = JSON.stringify([this.data, this.error]);
       try {
         const argv = buildRsiCommand(rsiBin(), "dashboard", root);
         const res = await exec(argv[0], argv.slice(1));
@@ -53,7 +54,8 @@ export class RsiPart {
         if (!this.closed) this.error = String(e?.message ?? e).slice(0, 240);
       } finally {
         this.polling = false;
-        if (!this.closed) cx.notify();
+        // An unchanged dashboard needs no re-render.
+        if (!this.closed && JSON.stringify([this.data, this.error]) !== before) cx.notify();
       }
     });
   }
