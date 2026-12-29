@@ -24,6 +24,7 @@ const closed = (status) => status === "done" || status === "canceled";
 const needsReason = (status) => status === "blocked" || status === "canceled";
 const LIST_ORDER = { blocked: 0, review: 1, doing: 2, todo: 3, backlog: 4, done: 5, canceled: 5 };
 const POLL_MS = 2000;
+const EMPTY_POLL_MS = 30000;
 const DEV_START_MS = 2 * 60 * 1000;
 const message = (e) => String(e?.message ?? e).slice(0, 200);
 const norm = (p) => String(p || "").replace(/\/+$/, "");
@@ -765,6 +766,9 @@ export class TicketsPart {
           cx.notify();
         }
         this.synced = new Date().toLocaleTimeString();
+        // A board without tickets answers identically every poll. Back off the CLI read until one
+        // appears (a write or new ticket resets lastAt) instead of spawning it every POLL_MS.
+        if (!this.items?.length) this.lastAt = Date.now() + EMPTY_POLL_MS - POLL_MS;
       } catch (e) {
         const error = `Cannot read tickets.json: ${message(e)}` + (this.synced ? " · Last sync " + this.synced : "");
         if (this.error !== error) { this.error = error; cx.notify(); }

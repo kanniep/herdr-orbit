@@ -1835,6 +1835,21 @@ test("Save fails closed on a disappeared ticket and cancels Pause when the bindi
   assert.ok(!h.commands.some(c => c[0] === "hc" || c[2] === "set"));
 });
 
+test("a project without tickets reads the board rarely until one appears", async () => {
+  const h = host();
+  h.items = [];
+  await h.open("board");
+  const boardCalls = () => h.commands.filter(c => c[2] === "board").length;
+  assert.equal(boardCalls(), 1);
+  h.commands.length = 0;
+  for (let i = 0; i < 14; i++) { h.now += 2000; h.part.poll(h.cx); await h.render(); }
+  assert.equal(boardCalls(), 0);
+  h.items = [ticket(1, "todo", { title: "First ticket" })];
+  h.now += 2000; h.part.poll(h.cx); await h.render();
+  assert.equal(boardCalls(), 1);
+  assert.ok(h.labels.includes("First ticket"));
+});
+
 test("activity alone updates an open editor and invalid or cleared signals are ignored", async () => {
   const h = host();
   h.items = [ticket(1, "todo", { assignee: "dev" })];
