@@ -45,8 +45,9 @@ export class RsiPart {
         if (res.code !== 0) {
           this.error = (res.stderr || res.stdout || "orbit-rsi dashboard failed").trim().slice(0, 240);
         } else {
-          this.data = JSON.parse(res.stdout);
-          this.error = null;
+          const parsed = JSON.parse(res.stdout);
+          this.data = parsed;
+          this.error = parsed?.config_error ? String(parsed.config_error).slice(0, 280) : null;
         }
       } catch (e) {
         if (!this.closed) this.error = String(e?.message ?? e).slice(0, 240);

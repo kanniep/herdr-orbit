@@ -253,3 +253,38 @@ def test_validate_diff_enforces_line_and_file_limits(tmp_path):
         for i in range(4)
     )
     assert validate_diff(many, cfg, repo).code == "too_many_files"
+
+
+def test_load_config_without_tomllib_parses_init_scaffold(tmp_path, monkeypatch):
+    import subprocess
+    import rsi.config as cfg_mod
+    from rsi.loop import scaffold_init
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    scaffold_init(repo)
+
+    monkeypatch.setattr(cfg_mod, "tomllib", None)
+    cfg = load_config(repo)
+    assert cfg.project.name == "repo"
+    assert cfg.referee.command == ["./referee/grade.py"]
+    assert cfg.budget.max_cost_usd == 5.0
+    assert cfg.outer_loop.enabled is True
+    assert cfg.search.higher_is_better is True
+
+
+def test_dashboard_surfaces_config_error_when_rsi_toml_malformed(tmp_path):
+    import subprocess
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    (repo / "rsi.toml").write_text("version = 99\n", encoding="utf-8")
+
+    bin_rsi = MOD_ROOT / "bin" / "orbit-rsi"
+    res = subprocess.run([sys.executable, str(bin_rsi), "dashboard", "--root", str(repo), "--json"],
+                         capture_output=True, text=True, check=True)
+    payload = json.loads(res.stdout)
+    assert payload["configured"] is False
+    assert "version" in payload["config_error"].lower()

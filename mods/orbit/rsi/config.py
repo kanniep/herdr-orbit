@@ -15,7 +15,10 @@ from typing import Any
 try:
     import tomllib  # Python 3.11+
 except ModuleNotFoundError:  # pragma: no cover
-    tomllib = None
+    try:
+        import tomli as tomllib  # type: ignore[no-redef]
+    except ModuleNotFoundError:
+        tomllib = None
 
 
 MANDATORY_IMMUTABLE_PATHS = ("rsi.toml", "rsi.json", "referee/**", ".git/**")
@@ -194,6 +197,165 @@ def _check_enum(val: str, allowed: tuple[str, ...], label: str) -> str:
     return val
 
 
+def _strip_toml_comment(line: str) -> str:
+    in_double = False
+    in_single = False
+    escaped = False
+    for idx, ch in enumerate(line):
+        if in_double:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == '"':
+                in_double = False
+        elif in_single:
+            if ch == "'":
+                in_single = False
+        else:
+            if ch == '"':
+                in_double = True
+            elif ch == "'":
+                in_single = True
+            elif ch == "#":
+                return line[:idx]
+    return line
+
+
+def _split_toml_items(raw: str) -> list[str]:
+    items: list[str] = []
+    buf: list[str] = []
+    in_double = False
+    in_single = False
+    escaped = False
+    depth = 0
+    for ch in raw:
+        if in_double:
+            buf.append(ch)
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == '"':
+                in_double = False
+        elif in_single:
+            buf.append(ch)
+            if ch == "'":
+                in_single = False
+        else:
+            if ch == '"':
+                in_double = True
+                buf.append(ch)
+            elif ch == "'":
+                in_single = True
+                buf.append(ch)
+            elif ch in "[{":
+                depth += 1
+                buf.append(ch)
+            elif ch in "]}":
+                depth -= 1
+                buf.append(ch)
+            elif ch == "," and depth == 0:
+                item = "".join(buf).strip()
+                if item:
+                    items.append(item)
+                buf = []
+            else:
+                buf.append(ch)
+    if depth != 0 or in_double or in_single:
+        raise ValueError("unterminated TOML collection or string")
+    tail = "".join(buf).strip()
+    if tail:
+        items.append(tail)
+    return items
+
+
+def _parse_toml_value(raw: str) -> Any:
+    val = raw.strip()
+    if not val:
+        raise ValueError("empty TOML value")
+    if val.startswith('"') and val.endswith('"') and len(val) >= 2:
+        return json.loads(val)
+    if val.startswith("'") and val.endswith("'") and len(val) >= 2:
+        return val[1:-1]
+    if val == "true":
+        return True
+    if val == "false":
+        return False
+    if val.startswith("[") and val.endswith("]"):
+        inner = val[1:-1].strip()
+        return [] if not inner else [_parse_toml_value(part) for part in _split_toml_items(inner)]
+    if val.startswith("{") and val.endswith("}"):
+        inner = val[1:-1].strip()
+        out: dict[str, Any] = {}
+        if not inner:
+            return out
+        for part in _split_toml_items(inner):
+            if "=" not in part:
+                raise ValueError(f"invalid inline table entry: {part!r}")
+            k, v = part.split("=", 1)
+            out[_unquote_toml_key(k.strip())] = _parse_toml_value(v)
+        return out
+    num = val.replace("_", "")
+    if re.fullmatch(r"[+-]?\d+", num):
+        return int(num)
+    if re.fullmatch(r"[+-]?(?:\d+\.\d*|\d*\.\d+)(?:[eE][+-]?\d+)?|[+-]?\d+[eE][+-]?\d+", num):
+        return float(num)
+    raise ValueError(f"unsupported TOML value: {val!r} (Python 3.11+ required for full TOML syntax)")
+
+
+def _unquote_toml_key(key: str) -> str:
+    if (key.startswith('"') and key.endswith('"')) or (key.startswith("'") and key.endswith("'")):
+        return key[1:-1]
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", key):
+        raise ValueError(f"invalid TOML key: {key!r}")
+    return key
+
+
+def _parse_simple_toml(text: str) -> dict[str, Any]:
+    """Minimal TOML subset parser for Python < 3.11 (tables, scalars, arrays, inline tables)."""
+    root: dict[str, Any] = {}
+    target = root
+    lines = [_strip_toml_comment(line).strip() for line in text.splitlines()]
+    i = 0
+    while i < len(lines):
+        line = lines[i]
+        i += 1
+        if not line:
+            continue
+        if line.startswith("[") and line.endswith("]") and not line.startswith("[["):
+            header = line[1:-1].strip()
+            parts = [_unquote_toml_key(p.strip()) for p in header.split(".")]
+            cur = root
+            for part in parts:
+                nxt = cur.setdefault(part, {})
+                if not isinstance(nxt, dict):
+                    raise ValueError(f"TOML key collision at {header!r}")
+                cur = nxt
+            target = cur
+            continue
+        if "=" not in line:
+            raise ValueError(f"invalid TOML line: {line!r} (Python 3.11+ required for full TOML syntax)")
+        key_raw, val_raw = line.split("=", 1)
+        val_buf = val_raw.strip()
+        while val_buf.count("[") > val_buf.count("]") or val_buf.count("{") > val_buf.count("}"):
+            if i >= len(lines):
+                raise ValueError(f"unterminated TOML value for {key_raw.strip()!r}")
+            nxt = lines[i]
+            i += 1
+            if nxt:
+                val_buf += " " + nxt
+        key_parts = [_unquote_toml_key(p.strip()) for p in key_raw.strip().split(".")]
+        cur = target
+        for part in key_parts[:-1]:
+            nxt = cur.setdefault(part, {})
+            if not isinstance(nxt, dict):
+                raise ValueError(f"TOML key collision at {key_raw.strip()!r}")
+            cur = nxt
+        cur[key_parts[-1]] = _parse_toml_value(val_buf)
+    return root
+
+
 def load_config(root: Path | str, config_path: Path | str | None = None) -> RsiConfig:
     root_path = Path(root).resolve()
     if config_path is not None:
@@ -217,9 +379,10 @@ def load_config(root: Path | str, config_path: Path | str | None = None) -> RsiC
         if cfg_file.suffix == ".json":
             data = json.loads(text)
         else:
-            if tomllib is None:
-                raise ConfigError("Python 3.11+ is required to parse rsi.toml (or use rsi.json)")
-            data = tomllib.loads(text)
+            if tomllib is not None:
+                data = tomllib.loads(text)
+            else:
+                data = _parse_simple_toml(text)
     except Exception as exc:
         if isinstance(exc, ConfigError):
             raise

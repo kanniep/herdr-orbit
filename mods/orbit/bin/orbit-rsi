@@ -228,7 +228,9 @@ def cmd_dashboard(args: argparse.Namespace) -> int:
     }
     try:
         cfg = load_config(root)
-    except ConfigError:
+    except ConfigError as exc:
+        if (root / "rsi.toml").is_file() or (root / "rsi.json").is_file():
+            payload["config_error"] = str(exc)
         print(json.dumps(payload, indent=2))
         return 0
 
