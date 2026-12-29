@@ -2,6 +2,10 @@
 
 Every push to main bumps the patch version; entries come from commit subjects.
 
+## [0.1.74] - 2026-12-29
+
+- Streamline Orbit bar, opt-in Dev team/Files panes, and tighten UI density (3292279)
+
 ## [0.1.73] - 2026-12-29
 
 - Forbid lead ask_user_question and route choices through orbit-ticket decide (87218c1)
