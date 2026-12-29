@@ -2,6 +2,11 @@
 
 Every push to main bumps the patch version; entries come from commit subjects.
 
+## [0.1.77] - 2026-12-29
+
+- Skip window redraws and re-renders when polled state is unchanged (e5c8e1c)
+- Switch Board/Decisions/RSI in-place, resize ticket description, compact README (bf52653)
+
 ## [0.1.76] - 2026-12-29
 
 - Add acceptance criteria, diff-first review, and pre-mortem prompts (23e7591)
