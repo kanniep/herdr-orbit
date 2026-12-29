@@ -373,6 +373,7 @@ def build_meta_proposer_prompt(
         f"- Raw worker prompts: {run_dir / 'prompts'}",
         f"- Raw worker JSONL execution transcripts: {run_dir / 'sessions'}",
         f"- Prior harness versions & A/B manifests: {harnesses_dir}",
+        "Before editing, list the ways your harness change could fail to generalize beyond these traces.",
         "",
         "## Editable Harness Assets in Current Directory (cwd)",
         f"1. strategy.md — concise domain & search playbook injected into inner workers (HARD CAP: <= {cfg.outer_loop.max_strategy_lines} lines). Focus on structural/algorithmic strategies, failure diagnostics from raw traces, and verification patterns.",

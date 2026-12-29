@@ -439,7 +439,8 @@ def _drop_option(argv: list[str], names: tuple[str, ...], value: str | None = No
 
 
 DEV_APPEND_PROMPT = (
-    "You are a Orbit dev worker driven by a tech lead, not an interactive human. "
+    "You are an Orbit dev worker driven by a tech lead, not an interactive human. "
+    "Before committing to an approach, list the ways it could go wrong. "
     "Never call ask_user_question; ask blocking questions in plain text."
 )
 

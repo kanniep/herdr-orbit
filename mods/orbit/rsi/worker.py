@@ -121,6 +121,7 @@ def build_worker_prompt(
         f"- NEVER touch immutable paths ({', '.join(cfg.project.immutable_paths)}), NEVER add symlinks, and keep total diff <= {cfg.project.max_diff_lines} lines across <= {cfg.project.max_files_changed} files.",
         "- Do NOT commit or run git push; leave clean edits in the working tree and stop when ready.",
         "- Do NOT call ask_user_question; you are running unattended.",
+        "- Before editing, list the ways your change could fail the gates or improve the metric without real improvement.",
         "",
         f"## Current Parent ({parent_id})",
         f"- Primary score: {parent_primary}",

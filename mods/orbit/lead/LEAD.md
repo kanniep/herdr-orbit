@@ -64,6 +64,7 @@ Copy git-ignored env/config files the task needs into the worktree. Always write
 # <Short title>
 
 Goal: <concrete outcome, 1–2 sentences>.
+Acceptance: <2–4 verifiable criteria the review will check against>.
 Worktree: <abs path>. Branch: orbit/<slug>. Commit there, never push.
 Scope: <allowed files/dirs>. Everything else read-only.
 Conventions: read <abs paths to AGENTS.md / CONTRIBUTING.md> first.
@@ -80,7 +81,7 @@ Report: write <abs path>/.orbit/runs/<slug>/report.json last:
 ### Investigations (`--kind investigation`)
 
 - Record base branch, full base OID, and dev address from `orbit-dev ls` in the brief. Work read-only by default (no commits/pushes). Write `<run-dir>/findings.md` and point `report.json`'s `"report"` field to it.
-- Use `start` + `ask` with `--expect <run-dir>/report.json`, read `orbit-ticket report <ID>`, verify evidence and clean `git status`, and never integrate an investigation.
+- Use `start` + `ask` with `--expect <run-dir>/report.json`, read `orbit-ticket report <ID>`, verify its evidence against the worktree before accepting the recommendation (the conclusion is a claim), check clean `git status`, and never integrate an investigation.
 - To implement: check `investigations` (§1). Convert via `orbit-ticket set <ID> --if-status review --if-ready --kind change --status todo --comment "<report path>"`, write `implement.md`, and reuse the idle dev with `orbit-dev ask <slug> --if-clean <base-oid> ...` (or create a fresh slug/worktree if dirty, moved, or gone).
 
 ## 4. Dispatch & Model Selection
@@ -122,9 +123,9 @@ Dispatch all ready tasks in parallel in the background within the slot limit, e.
 
 ## 5. Review, CI & Integration
 
-1. Read `report.json`, full log and diff: `git -C <wt> log --oneline <base>..`, `git -C <wt> diff <base>...`.
-2. Re-run affected checks yourself concurrently in the worktree (a dev-only green is not green). Verify scope, no stray debug code, no secrets.
-3. For follow-up rounds, re-check `orbit-ticket show <ID>`, write `round-N.md`, and `orbit-dev ask <slug>`. Re-split after two failed rounds on the same issue.
+1. Read goal + Acceptance criteria + full diff (`git -C <wt> log --oneline <base>..`, `git -C <wt> diff <base>...`) before report.json and the dev log — their claims are claims. You wrote the brief; matching your plan is not correctness.
+2. Verify each criterion against the diff with cited evidence, then ask what the diff breaks that the criteria don't mention (behavior change without test change is a finding). Before approving, list the ways this diff could still be wrong and check each against the code.
+3. Re-run affected checks yourself concurrently in the worktree (a dev-only green is not green). Verify scope, no stray debug code, no secrets. Comment the verdict: evidence, pre-mortem results, residual risk. Unresolved → re-check `orbit-ticket show <ID>`, write `round-N.md`, and `orbit-dev ask <slug>`; re-split after two failed rounds on the same issue.
 4. Check `orbit-dev integration` before integrating (read error = `ask`):
    - `ask`: request merge approval (`--category integration --integration merge`); push needs separate approval (`--integration push`).
    - `merge`: merge locally into `<base>` and report unpushed commits (never ask to push).
