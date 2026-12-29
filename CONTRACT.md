@@ -347,6 +347,13 @@ available. Any other `--engine` key is refused with exit 2.
 Use `--engine pi-bolt` with `start` or `run`. A `start --dry-run` without `--cwd` previews the current
 directory. Every launch uses the Pi-Bolt flags below.
 
+`--tier low|mid|high` (or the model setting `auto`) auto-routes the model: among enabled models in
+that cost tier, pick the one with the fewest active devs, then the least-loaded provider, then the
+least recently used (launch timestamps in `$XDG_CACHE_HOME/orbit/dev-model-usage.json`), breaking
+ties by id. Tiers use blended cost (input+output)/2 per 1M tokens: `low` ≤ 1.5, `mid` ≤ 6, `high`
+above; the default tier is `mid`. An explicit `--model` always wins. A reused slug keeps its recorded
+`orbit.model` instead of re-routing.
+
 | Engine | always | model | effort | fresh / resume |
 |---|---|---|---|---|
 | `pi-bolt` | `--herdr-pi` | `--model <id>` | `--thinking <level>` | `--session-id <uuid>` / `--session <uuid>` |
@@ -667,12 +674,13 @@ Reject aliases instead of normalizing or truncating them.
 | `orbit.instance` | unique random value per launch |
 | `orbit.lead` | the lead's hc terminal id (`$HC_TERMINAL_ID`), may be absent |
 | `orbit.project` | the repository's main checkout (also for a worktree) |
+| `orbit.model` | the resolved model id (explicit or auto-routed), omitted when no model is set |
 
 Use the terminal name only for discovery. Verify the dev role, project, full slug and presence of a task title.
 Resolve the project from `--cwd` for launch and from the calling directory for standalone commands. Refuse
 collisions and incomplete identity labels, including old devs without a slug. Address subsequent reads, input,
 kill and removal by the verified hc address. Check the instance on subsequent lookups. Reuse requires the same
-engine, working directory and launch settings.
+engine, working directory and launch settings. An auto-routed launch reuses the slug's recorded model.
 
 - `start` and `run` reserve the lowest positive number unused by another live dev in the same
   `orbit.project`. Prefer the same slug's previous number if free, first from its terminal, then
@@ -1429,12 +1437,18 @@ Prints `[{"id": "…", "label": "…"}]`. With `--details`, prints an object wit
 `modelThinkingLevels`). Each model supplies `id`, `label`,
 `efforts` (the thinking levels when the model reasons, empty for Default only), `window` in tokens and
 `enabled`, plus `max_output`, `input` modalities, `cost` (`input`, `output`, `cache_read`,
-`cache_write` in USD per 1M tokens) and `default_effort` when known.
+`cache_write` in USD per 1M tokens) and `default_effort` when known. With known cost, entries also
+carry `cost_blended` ((input+output)/2) and a computed `tier` (`low` ≤ $1.5, `mid` ≤ $6, `high`
+above). Enabled models sort by blended cost ascending (unknown cost last). With `--details`, entries
+carry `active_devs` and the result `provider_active`: live dev counts per model and provider from
+Herdr's `orbit.model` labels, omitted when Herdr is unreachable.
 `--enabled` restricts the list to Pi-Bolt's `enabledModels` when non-empty (falling back to the full
 catalog when unset). `--refresh` clears the cached `pi-bolt --list-models` result. Settings rereads
 lists asynchronously on open and when refreshing.
 When `enabledModels` is non-empty, `orbit-dev start` / `run` validates an explicit `--model` flag
 against it (resolving a unique bare model name to its `provider/model` ID) and exits 2 if unlisted.
+`--model auto` or `--tier low|mid|high` routes to an enabled model instead; it exits 2 when
+`enabledModels` is empty or no enabled model falls in the tier.
 The effort vocabulary is `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`.
 
 ## `orbit-open [--menu] [--home DIR]`

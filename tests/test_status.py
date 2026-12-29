@@ -207,6 +207,8 @@ def test_model_choices_uses_enabled_models_and_list_models_cache(env, monkeypatc
     assert cs.model_choices() == choices
     assert len(calls) == 1
     details = cs.model_choices(details=True)
+    assert calls[-1] == ["hc", "ls", "--json"]  # details also probes Herdr for active dev counts
+    assert "provider_active" not in details  # the fake hc stdout is not terminal JSON
     assert details["source"] == "pi-bolt"
     assert details["effort_fallback"] is False
     assert "off" in details["efforts"] and "max" in details["efforts"]
@@ -296,7 +298,54 @@ def test_main_prints_json(env, monkeypatch):
     assert cs.main(["--bad"]) == 2
 
 
+def test_active_dev_counts_reads_orbit_model_labels(env, monkeypatch):
+    terms = {"terminals": [{"name": "dr-a", "address": "t1"}, {"name": "dr-b", "address": "t2"},
+                           {"name": "dr-c", "address": "t3"}, {"name": "shell", "address": "t4"}]}
+    monkeypatch.setattr(cs.subprocess, "run",
+                        lambda argv, **kw: SimpleNamespace(returncode=0, stdout=json.dumps(terms)))
+    infos = {"t1": {"labels": {"orbit.role": "dev", "orbit.model": "p/m"}},
+             "t2": {"labels": {"orbit.role": "dev", "orbit.model": "p/m"}},
+             "t3": {"labels": {"orbit.role": "dev"}}}  # older dev without a model label
+    monkeypatch.setattr(cs, "_hc_get", lambda addr: infos.get(addr))
+    assert cs._active_dev_counts() == ({"p/m": 2}, {"p": 2})
+    monkeypatch.setattr(cs.subprocess, "run", lambda argv, **kw: SimpleNamespace(returncode=1, stdout=""))
+    assert cs._active_dev_counts() is None
+
+
+def test_model_choices_tiers_cost_sort_and_active_devs(env, monkeypatch):
+    (env.agent / "models-store.json").write_text(json.dumps({
+        "google": {"models": [{"id": "gemini-carbon", "name": "Gemini Carbon", "reasoning": True,
+                               "cost": {"input": 4, "output": 20}}]},
+        "hwc-maas": {"models": [{"id": "glm", "name": "GLM", "reasoning": True,
+                                 "cost": {"input": 1.4, "output": 4.4}}]},
+        "alibaba-maas": {"models": [{"id": "deepseek-flash", "name": "DeepSeek Flash", "reasoning": True,
+                                     "cost": {"input": 0.3, "output": 1.2}}]},
+    }))
+    enabled = ["google/gemini-carbon", "hwc-maas/glm", "alibaba-maas/deepseek-flash"]
+    (env.agent / "settings.json").write_text(json.dumps({"enabledModels": enabled}))
+    monkeypatch.setattr(cs, "_list_models", lambda *a, **k: [])
+    monkeypatch.setattr(cs, "_active_dev_counts",
+                        lambda: ({"alibaba-maas/deepseek-flash": 2}, {"alibaba-maas": 2}))
+    details = cs.model_choices(details=True, enabled_only=True)
+    assert [m["id"] for m in details["models"]] == [
+        "alibaba-maas/deepseek-flash", "hwc-maas/glm", "google/gemini-carbon"]  # cheapest first
+    assert {m["id"]: m["tier"] for m in details["models"]} == {
+        "alibaba-maas/deepseek-flash": "low", "hwc-maas/glm": "mid", "google/gemini-carbon": "high"}
+    assert {m["id"]: m["cost_blended"] for m in details["models"]} == {
+        "alibaba-maas/deepseek-flash": 0.75, "hwc-maas/glm": 2.9, "google/gemini-carbon": 12.0}
+    assert details["models"][0]["active_devs"] == 2
+    assert details["models"][1]["active_devs"] == 0
+    assert details["provider_active"] == {"alibaba-maas": 2}
+    assert details["enabled_models"] == enabled  # raw settings order preserved
+    # Herdr unreachable: counts are omitted, not zeroed.
+    monkeypatch.setattr(cs, "_active_dev_counts", lambda: None)
+    details = cs.model_choices(details=True, enabled_only=True)
+    assert all("active_devs" not in m for m in details["models"])
+    assert "provider_active" not in details
+
+
 def test_model_choices_includes_models_json_cost_and_enabled_filter(env, monkeypatch):
+    monkeypatch.setattr(cs, "_active_dev_counts", lambda: None)  # keep Herdr out of this test
     (env.agent / "models-store.json").write_text(json.dumps({
         "google": {"models": [
             {"id": "gemini-carbon", "name": "Gemini Carbon", "contextWindow": 1048576,

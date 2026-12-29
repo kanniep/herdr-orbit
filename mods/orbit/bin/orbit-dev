@@ -6,7 +6,8 @@ drives, each in its own worktree, watched live in the Orbit tab. A dev is a herd
 lead talks to it with `hc send` / `hc keys` and follows its agent status (`hc get`: status.state, turn). CONTRACT.md
 is the source of truth for settings, commands and labels.
 
-    orbit-dev start <name> --cwd DIR [--task T] [--engine pi-bolt] [--model M] [--effort E] [--dry-run]
+    orbit-dev start <name> --cwd DIR [--task T] [--engine pi-bolt] [--model M] [--effort E]
+                      [--tier low|mid|high] [--dry-run]
     orbit-dev ask   <name> --file PROMPT.md [--if-clean BASE_OID] [--expect OUT] [--log LOG] [--timeout S]
     orbit-dev run   <name> --cwd DIR --file PROMPT.md [start options] [--expect OUT] [--log LOG]
                       [--timeout S] [--keep]
@@ -53,6 +54,10 @@ $HERDR_APP_HOME/data/orbit/ (default ~/.config/herdr-app/data/orbit/):
     max_concurrent  state dev.max_concurrent (per project only), empty = unlimited.
     engine  always pi-bolt (Pi-Bolt). The only dev and lead engine.
     model   --model  > dev.agents.pi-bolt.model > dev.model > the engine's default
+            The value 'auto' (or --tier) routes to an enabled model: least-loaded, then least
+            provider load, then least-recently-used, within the tier (--tier, else mid). Tiers
+            come from blended cost (input+output)/2 per 1M tokens: low <= 1.5, mid <= 6, high
+            above. An explicit --model always wins; a reused slug keeps its recorded model.
     effort  --effort > dev.agents.pi-bolt.effort > dev.effort > the engine's default
             (off, minimal, low, medium, high, xhigh, max)
     base    $ORBIT_PI_BOLT > config projects[<root>].pi-bolt > longest rules[].prefix .pi-bolt
@@ -71,7 +76,8 @@ Pi-Bolt runs the base command plus Orbit's minimal flags (inheriting ~/.pi/agent
       replaced by the one picked here.
 
 Labels (read by the mod): orbit.role=dev, orbit.number, orbit.engine, orbit.task, orbit.slug, orbit.lead (the lead's
-$HC_TERMINAL_ID, omitted when unset), orbit.project. Terminal name: dr-<name>, at most 32 chars of [a-z0-9-_].
+$HC_TERMINAL_ID, omitted when unset), orbit.project, orbit.model (the resolved model, when set).
+Terminal name: dr-<name>, at most 32 chars of [a-z0-9-_].
 """
 from __future__ import annotations
 
@@ -113,6 +119,9 @@ HISTORY_TIMEOUT_S = 30.0  # reading that much history is far slower than other h
 FULL_ENGINES = {"pi-bolt": "Pi-Bolt"}
 LEAD_ENGINES = ("pi-bolt",)
 THINKING_LEVELS = ("off", "minimal", "low", "medium", "high", "xhigh", "max")
+TIERS = ("low", "mid", "high")
+TIER_LOW_MAX = 1.5  # blended USD per 1M tokens, (input + output) / 2
+TIER_MID_MAX = 6.0
 IDLE = {"idle", "done"}
 STUCK = {"blocked", "error"}  # the lead must look: exit 3
 SETTINGS_DIR = Path(os.environ.get("HERDR_APP_HOME", Path.home() / ".config" / "herdr-app")) / "data" / "orbit"
@@ -138,6 +147,7 @@ class DevSpec:
     effort: str = ""
     base: list[str] = field(default_factory=list)
     installed: bool = True
+    auto_tier: str = ""  # set when the model was auto-routed; keeps a reused slug on its recorded model
 
 
 def _load_json(path: Path) -> dict | None:
@@ -345,7 +355,7 @@ class DevSettings:
         # Ignore legacy top-level model/effort saved for another engine (e.g. claude/codex).
         legacy_top = dev if not saved_engine or saved_engine == key else {}
         defaults = agent if isinstance(agent, dict) else legacy_top
-        if model is not None and model != "":
+        if model is not None and model != "" and model != "auto":
             model = _validate_model(model)
         spec.model = model if model is not None else _text(defaults.get("model"))
         spec.effort = effort if effort is not None else _text(defaults.get("effort"))
@@ -380,12 +390,111 @@ def _validate_model(model: str) -> str:
     )
 
 
+def _blended_cost(cost: object) -> float | None:
+    if not isinstance(cost, dict):
+        return None
+    values = [cost[k] for k in ("input", "output")
+              if isinstance(cost.get(k), (int, float)) and not isinstance(cost.get(k), bool)]
+    return sum(values) / len(values) if values else None
+
+
+def _tier_of(cost: object) -> str | None:
+    blend = _blended_cost(cost)
+    if blend is None:
+        return None
+    return "low" if blend <= TIER_LOW_MAX else "mid" if blend <= TIER_MID_MAX else "high"
+
+
+def _model_costs() -> dict[str, dict]:
+    """Per-1M-token costs from Pi-Bolt's models-store.json and models.json (no subprocess)."""
+    agent = Path(os.environ.get("PI_CODING_AGENT_DIR") or Path.home() / ".pi" / "agent").expanduser()
+    out: dict[str, dict] = {}
+
+    def ingest(provider: str, models: object) -> None:
+        for m in models if isinstance(models, list) else []:
+            if not isinstance(m, dict) or not isinstance(m.get("id"), str) or not m["id"]:
+                continue
+            raw = m.get("cost")
+            if not isinstance(raw, dict):
+                continue
+            cost = {dst: float(raw[src]) for src, dst in
+                    (("input", "input"), ("output", "output"),
+                     ("cacheRead", "cache_read"), ("cacheWrite", "cache_write"))
+                    if isinstance(raw.get(src), (int, float)) and not isinstance(raw.get(src), bool)}
+            if cost:
+                out[f"{provider}/{m['id']}"] = cost
+
+    for provider, entry in _read_json(agent / "models-store.json").items():
+        ingest(provider, entry.get("models") if isinstance(entry, dict) else None)
+    providers = _read_json(agent / "models.json").get("providers")
+    for provider, entry in (providers if isinstance(providers, dict) else {}).items():
+        ingest(provider, entry.get("models") if isinstance(entry, dict) else None)
+    return out
+
+
+def _usage_path() -> Path:
+    cache = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache").expanduser()
+    return cache / "orbit" / "dev-model-usage.json"
+
+
+def _record_model_use(model: str) -> None:
+    """Best-effort last-used timestamp per model, for least-recently-used routing."""
+    if not model:
+        return
+    try:
+        path = _usage_path()
+        usage = _read_json(path)
+        usage[model] = int(time.time() * 1000)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+        tmp.write_text(json.dumps(usage), encoding="utf-8")
+        os.replace(tmp, path)
+    except OSError:
+        pass
+
+
+def _auto_model(tier: str) -> str:
+    """Deterministic pick: least active devs on the model, then on its provider, then least recently used."""
+    allowed = _enabled_models()
+    if not allowed:
+        raise EngineMismatch("orbit-dev: model 'auto' / --tier needs Pi-Bolt enabledModels "
+                             "(run 'orbit-status models --json --details --enabled').")
+    costs = _model_costs()
+    pool = [m for m in allowed if _tier_of(costs.get(m)) == tier]
+    if not pool:
+        raise EngineMismatch(f"orbit-dev: no enabled model in tier {tier!r}; check costs with "
+                             "'orbit-status models --json --details --enabled'.")
+    try:
+        devs = list_devs()
+    except Exception:  # noqa: BLE001  # load hints are best-effort; routing still works without Herdr
+        devs = []
+    active: dict[str, int] = {}
+    provider_active: dict[str, int] = {}
+    for d in devs:
+        model = _text((d.get("labels") or {}).get("orbit.model"))
+        if not model:
+            continue
+        active[model] = active.get(model, 0) + 1
+        provider = model.split("/", 1)[0]
+        provider_active[provider] = provider_active.get(provider, 0) + 1
+    usage = _read_json(_usage_path())
+    return min(pool, key=lambda m: (active.get(m, 0), provider_active.get(m.split("/", 1)[0], 0),
+                                    usage.get(m) if isinstance(usage.get(m), (int, float)) else 0, m))
+
+
 def resolve_spec(root: str, engine: str = "", model: str | None = None, effort: str | None = None,
-                 *, cwd: str = "") -> DevSpec:
+                 *, cwd: str = "", tier: str = "") -> DevSpec:
     """Apply the project's engine permissions before building the dev command."""
     settings = DevSettings(root)
     settings.check_engine(canon(engine) or settings.default)
-    return settings.spec("pi-bolt", cwd, model=model, effort=effort)
+    spec = settings.spec("pi-bolt", cwd, model=model, effort=effort)
+    if tier and tier not in TIERS:
+        raise EngineMismatch("orbit-dev: invalid --tier (low, mid, high)")
+    explicit = model is not None and model != "" and model != "auto"
+    if not explicit and (tier or spec.model == "auto"):
+        spec.auto_tier = tier or "mid"
+        spec.model = _auto_model(spec.auto_tier)
+    return spec
 
 
 def _program_index(argv: list[str], i: int = 0) -> int:
@@ -779,7 +888,8 @@ def stuck(dev: DevTerminal, st: str, log_path: str) -> int:
 def labels_for(spec: DevSpec, task: str, root: str) -> list[str]:
     """The dev's --label arguments (an empty value is never emitted)."""
     pairs = [("orbit.role", "dev"), ("orbit.engine", spec.engine), ("orbit.task", task),
-             ("orbit.lead", os.environ.get("HC_TERMINAL_ID", "")), ("orbit.project", root)]
+             ("orbit.lead", os.environ.get("HC_TERMINAL_ID", "")), ("orbit.project", root),
+             ("orbit.model", spec.model)]
     out: list[str] = []
     for key, value in pairs:
         if value:
@@ -1607,6 +1717,10 @@ def launch_dev(name: str, cwd: str, task: str, root: str, spec: DevSpec, mandate
     devs, when given, are the live devs of every project, read under this lock."""
     dev = DevTerminal(name, root)
     old = dev.lookup(include_dead=True)
+    if spec.auto_tier and old and old.get("state") == "live":
+        sticky = _text((old.get("labels") or {}).get("orbit.model"))
+        if sticky:
+            spec.model = sticky  # keep one model per reused slug
     peers = list_devs(root) if devs is None else [d for d in devs if d["labels"]["orbit.project"] == root]
     reuse = old and old.get("state") == "live"
     items = check_dispatch(dev, mandate, None if reuse else len(peers))
@@ -1640,16 +1754,17 @@ def launch_dev(name: str, cwd: str, task: str, root: str, spec: DevSpec, mandate
             raise StartupGone(f"{term_name(name)} exited at startup")
         if dev.number != number:
             raise RuntimeError(f"{term_name(name)}: dev number mismatch after launch")
+        _record_model_use(spec.model)
     handoff_tickets(dev, items, number)
     return dev, info
 
 
 def start(name: str, cwd: str, task: str = "", effort: str | None = None, model: str | None = None,
-          engine: str = "", dry_run: bool = False, mandate: str = "") -> DevTerminal | str:
+          engine: str = "", dry_run: bool = False, mandate: str = "", tier: str = "") -> DevTerminal | str:
     """Return a verified terminal, or a redacted command preview for --dry-run."""
     cwd = str(Path(cwd).resolve())
     root = project_root(cwd)
-    spec = resolve_spec(root, engine, model, effort, cwd=cwd)
+    spec = resolve_spec(root, engine, model, effort, cwd=cwd, tier=tier)
     if dry_run:
         assigned_tickets(DevTerminal(name, root))
         return preview(run_args(name, cwd, spec, task, root))
@@ -2197,7 +2312,9 @@ def parser() -> argparse.ArgumentParser:
             p.add_argument("--cwd", required=cmd == "run")
             p.add_argument("--task", default="")
             p.add_argument("--engine", metavar="KEY", default="", help="see orbit-dev engines")
-            p.add_argument("--model", help="model id (see orbit-status models)")
+            p.add_argument("--model", help="model id (see orbit-status models); 'auto' routes by tier")
+            p.add_argument("--tier", choices=TIERS, default="",
+                           help="auto-pick the least-loaded enabled model in this cost tier")
             p.add_argument("--effort", help="off, minimal, low, medium, high, xhigh or max")
             p.add_argument("--dry-run", action="store_true", help="preview hc run with redacted environment values, start nothing")
         if cmd in {"ask", "run"}:
@@ -2287,7 +2404,7 @@ def main(argv: list[str] | None = None) -> int:  # pylint: disable=too-many-retu
                         if heading:
                             a.task = re.sub(r"\s+#+$", "", heading[1]).strip()
                             break
-            dev = start(a.name, a.cwd, a.task, a.effort, a.model, a.engine, a.dry_run, a.mandate)
+            dev = start(a.name, a.cwd, a.task, a.effort, a.model, a.engine, a.dry_run, a.mandate, a.tier)
             if isinstance(dev, str) or a.cmd == "start":
                 print(dev if isinstance(dev, str) else term_name(a.name))
                 return 0

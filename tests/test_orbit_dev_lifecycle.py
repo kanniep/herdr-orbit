@@ -519,6 +519,27 @@ def test_start_reuses_live_dev(started, settings, tmp_path):
     assert not hc.sent("run")
 
 
+def test_auto_routed_reuse_keeps_recorded_model(started, settings, tmp_path, monkeypatch):
+    """--tier re-routing must not break reuse: the slug stays on its recorded orbit.model."""
+    hc = started([("idle", 0)])
+    hc.launched(cd.run_args("fix", str(tmp_path), _spec("pi-bolt", model="z/new"), "Task", settings.root))
+    agent = tmp_path / "pi-agent"
+    agent.mkdir(parents=True, exist_ok=True)
+    (agent / "settings.json").write_text(json.dumps({"enabledModels": ["a/keep", "z/new"]}))
+    (agent / "models-store.json").write_text(json.dumps({
+        "a": {"models": [{"id": "keep", "cost": {"input": 1.4, "output": 4.4}}]},
+        "z": {"models": [{"id": "new", "cost": {"input": 1.5, "output": 4.5}}]},
+    }))
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    # Auto-routing alone would pick a/keep; reuse must stay on the slug's recorded z/new.
+    assert cd.resolve_spec(settings.root, tier="mid", cwd=str(tmp_path)).model == "a/keep"
+    dev = cd.start("fix", str(tmp_path), tier="mid")
+    assert not dev.fresh
+    assert not hc.sent("run")
+    with pytest.raises(RuntimeError, match="incompatible"):
+        cd.start("fix", str(tmp_path), model="a/keep")
+
+
 def peer(root, number, *, state="live", role="dev"):
     return {"address": f"t{number}", "state": state,
             "labels": {"orbit.project": str(root), "orbit.role": role, "orbit.number": str(number)}}

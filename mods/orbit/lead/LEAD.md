@@ -92,20 +92,34 @@ Report: write <abs path>/.orbit/runs/<slug>/report.json last:
 | Multi-round | `orbit-dev start <slug> --cwd <wt> --task "<title>"` then `orbit-dev ask <slug> --file <brief> --expect <report> --log <log>` |
 | Models & cost | `orbit-status models --json --details --enabled` |
 | Override model/effort | `--model <provider/model> --effort <off|minimal|low|medium|high|xhigh|max>` on `start` / `run` |
+| Auto-route by cost tier | `--tier low|mid|high` on `start` / `run` (least-loaded enabled model, spread across providers) |
 | Wait / reply / screen | `orbit-dev wait <slug>` / `orbit-dev reply <slug> "<text>"|--file F|--keys ...` / `hc read dr-<slug>` |
 | Async note / inbox | `orbit-dev note <slug> "<text>"|--cancel N` / `orbit-dev inbox <slug> [--json]` |
 | List / stop | `orbit-dev ls` / `orbit-dev stop <slug> --log <log>` |
 
-### Choosing model and effort (cost + intelligence)
+### Choosing model and effort (cost first, spread across providers)
 
-Inspect `orbit-status models --json --details --enabled` once before dispatching to see allowed models (`enabledModels` from Pi-Bolt's `settings.json`, or full catalog if unset), per-1M-token `cost` (`input`, `output`, `cache_read`, `cache_write`), `efforts`, `window`, and `input` modalities (`text` / `image`):
+Inspect `orbit-status models --json --details --enabled` once before dispatching. Enabled models are sorted by
+blended cost ascending; each entry carries per-1M-token `cost`, `cost_blended` ((input+output)/2), a computed
+`tier` (`low` ≤ $1.5, `mid` ≤ $6, `high` above), `efforts`, `window`, `input` modalities (`text` / `image`),
+plus `active_devs` per model and `provider_active` per provider (live devs across this Herdr).
 
-- **Routine / mechanical** (docs, renames, small tests, simple wiring): lowest-cost enabled model + `low` or `medium` effort.
-- **Standard implementation** (typical features, moderate fixes): Settings default (omit `--model`) or balanced mid-cost model + `medium` or `high` effort.
-- **Complex / high-risk** (architecture, subtle/concurrency bugs, security, deep investigations, retry after stall): highest-intelligence enabled model + `high` or `xhigh` effort.
-- **Special needs**: check `window` (large repos) and `input` (`image` for UI/screenshots).
+- **Always pick explicitly** when more than one model is enabled: pass `--model <provider/model> --effort <level>`
+  on every `start`/`run`. Omitting `--model` silently falls back to the lead's default model and piles load onto
+  one provider.
+- **low tier** — routine / mechanical work (docs, renames, small tests, simple wiring): the cheapest enabled model
+  + `low` or `medium` effort.
+- **mid tier** — standard implementation (typical features, moderate fixes): rotate through the mid pool across
+  providers (round-robin; prefer the provider with the lowest `provider_active`) + `medium` or `high` effort.
+- **high tier** — escalation only: hard concurrency/security bugs, architecture, deep investigations, retry after a
+  stall. Justify the escalation in the dispatch note + `high` or `xhigh` effort.
+- **Special needs**: check `window` (large repos) and `input` (`image` for UI/screenshots) before picking.
+- **Let Orbit route**: `--tier low|mid|high` (or the model setting `auto`) picks the least-loaded,
+  least-recently-used enabled model in that tier, spreading across providers. An explicit `--model` always wins;
+  a reused slug keeps its original model.
 
-`orbit-dev` enforces `enabledModels` (exit 2 if unlisted). Keep one model/effort per reused slug. Briefly state chosen model/effort on dispatch or report.
+`orbit-dev` enforces `enabledModels` (exit 2 if unlisted). Keep one model/effort per reused slug. Briefly state the
+chosen model/effort (and the justification for any high-tier escalation) on dispatch or report.
 
 Dispatch all ready tasks in parallel in the background within the slot limit, e.g. `(orbit-dev ask <slug> ... ; echo "exit $?") > .orbit/runs/<slug>/ask.out 2>&1 &`, then poll `orbit-dev wait <slug>`. Check pending/read inbox notes before review or cleanup.
 

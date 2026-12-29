@@ -407,3 +407,84 @@ def test_enabled_models_allowlist_validates_cli_model(settings, monkeypatch):
     # Empty enabledModels falls back to allowing any model string.
     (agent / "settings.json").write_text(json.dumps({"enabledModels": []}))
     assert cd.resolve_spec(settings.root, model="openai/gpt-5").model == "openai/gpt-5"
+
+def _auto_catalog(settings, monkeypatch, enabled, costs, devs=(), usage=None):
+    """enabledModels + per-model costs + faked dev load + a private usage cache."""
+    agent = settings.tmp / "pi-agent"
+    agent.mkdir(parents=True, exist_ok=True)
+    (agent / "settings.json").write_text(json.dumps({"enabledModels": enabled}))
+    store = {}
+    for fid, (inp, out) in costs.items():
+        provider, mid = fid.split("/", 1)
+        store.setdefault(provider, {"models": []})["models"].append(
+            {"id": mid, "cost": {"input": inp, "output": out}})
+    (agent / "models-store.json").write_text(json.dumps(store))
+    monkeypatch.setenv("XDG_CACHE_HOME", str(settings.tmp / "cache"))
+    path = settings.tmp / "cache" / "orbit" / "dev-model-usage.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(usage or {}))
+    monkeypatch.setattr(cd, "list_devs", lambda root=None: list(devs))
+
+
+_AUTO_COSTS = {"p/cheap": (0.3, 1.2), "p/mid": (1.4, 4.4), "q/mid": (1.5, 4.5), "r/top": (4, 20)}
+_AUTO_ENABLED = list(_AUTO_COSTS)
+
+
+def test_auto_model_spreads_by_load_then_lru(settings, monkeypatch):
+    devs = [{"labels": {"orbit.model": "p/mid"}}, {"labels": {"orbit.model": "p/mid"}}]
+    _auto_catalog(settings, monkeypatch, _AUTO_ENABLED, _AUTO_COSTS, devs=devs)
+    assert cd.resolve_spec(settings.root, tier="mid").model == "q/mid"  # least-loaded model
+    devs = [{"labels": {"orbit.model": "p/mid"}}, {"labels": {"orbit.model": "q/mid"}},
+            {"labels": {"orbit.model": "p/cheap"}}]
+    _auto_catalog(settings, monkeypatch, _AUTO_ENABLED, _AUTO_COSTS, devs=devs)
+    assert cd.resolve_spec(settings.root, tier="mid").model == "q/mid"  # tie -> least-loaded provider
+    _auto_catalog(settings, monkeypatch, _AUTO_ENABLED, _AUTO_COSTS, usage={"p/mid": 2000, "q/mid": 1000})
+    assert cd.resolve_spec(settings.root, tier="mid").model == "q/mid"  # tie -> least recently used
+    _auto_catalog(settings, monkeypatch, _AUTO_ENABLED, _AUTO_COSTS)
+    assert cd.resolve_spec(settings.root, tier="mid").model == "p/mid"  # tie -> id
+    assert cd.resolve_spec(settings.root, tier="low").model == "p/cheap"
+    assert cd.resolve_spec(settings.root, tier="high").model == "r/top"
+    assert cd.resolve_spec(settings.root, tier="mid").auto_tier == "mid"
+
+
+def test_tier_flag_and_auto_setting_precedence(settings, monkeypatch):
+    _auto_catalog(settings, monkeypatch, _AUTO_ENABLED, _AUTO_COSTS)
+    settings.write(state={"projects": {settings.root: {
+        "dev": {"engine": "pi-bolt", "agents": {"pi-bolt": {"model": "auto"}}},
+    }}})
+    assert cd.resolve_spec(settings.root).model == "p/mid"  # settings 'auto' routes to the mid tier
+    assert cd.resolve_spec(settings.root, tier="low").model == "p/cheap"
+    explicit = cd.resolve_spec(settings.root, model="r/top", tier="low")
+    assert explicit.model == "r/top" and explicit.auto_tier == ""  # explicit --model wins
+    with pytest.raises(cd.EngineMismatch, match="tier"):
+        cd.resolve_spec(settings.root, tier="bogus")
+    (settings.tmp / "pi-agent" / "settings.json").write_text(json.dumps({"enabledModels": []}))
+    with pytest.raises(cd.EngineMismatch, match="enabledModels"):
+        cd.resolve_spec(settings.root, tier="mid")
+
+
+def test_auto_model_requires_costs_and_tier_pool(settings, monkeypatch):
+    _auto_catalog(settings, monkeypatch, ["p/mid"], {})  # no cost metadata -> no tier
+    with pytest.raises(cd.EngineMismatch, match="tier"):
+        cd.resolve_spec(settings.root, tier="mid")
+
+
+def test_labels_record_model_and_usage_tracks_lru(settings, monkeypatch):
+    monkeypatch.setenv("XDG_CACHE_HOME", str(settings.tmp / "cache"))
+    spec = cd.DevSpec(engine="pi-bolt", base=["pi-bolt"], model="p/mid")
+    labels = dict(p.split("=", 1) for p in cd.labels_for(spec, "Task", settings.root) if "=" in p)
+    assert labels["orbit.model"] == "p/mid"
+    plain = cd.DevSpec(engine="pi-bolt", base=["pi-bolt"])
+    assert "orbit.model" not in dict(p.split("=", 1) for p in cd.labels_for(plain, "Task", settings.root) if "=" in p)
+    cd._record_model_use("p/mid")
+    cd._record_model_use("q/mid")
+    usage = json.loads((settings.tmp / "cache" / "orbit" / "dev-model-usage.json").read_text())
+    assert set(usage) == {"p/mid", "q/mid"} and usage["p/mid"] > 0
+
+
+def test_tier_flag_parses_and_rejects_unknown():
+    args = cd.parser().parse_args(["start", "fix", "--cwd", "/w", "--tier", "low"])
+    assert args.tier == "low"
+    with pytest.raises(SystemExit):
+        cd.parser().parse_args(["start", "fix", "--cwd", "/w", "--tier", "bogus"])
+
